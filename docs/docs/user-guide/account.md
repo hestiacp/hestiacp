@@ -17,9 +17,12 @@ If you want to generate a secure password, you can use [1Password’s generator]
 ### Two-factor authentication (2FA)
 
 1. In your account settings, check the box labeled **Enable two-factor authentication**.
-2. Click the **<i class="fas fa-fw fa-save"></i> Save** button in the top right.
-3. Scan the QR code using an authentication app.
-4. Save your **Account Recovery Code** somewhere safe, in case you lose access to your authenticator.
+2. Scan the QR code using an authentication app.
+3. Enter the 6-digit code from the app in the **Confirmation code** field. Optionally, give the authenticator a **Device name**.
+4. Click the **<i class="fas fa-fw fa-save"></i> Save** button in the top right. 2FA is only enabled if the code is valid.
+5. Save the **backup codes** somewhere safe. They are only shown once.
+
+Each backup code can be used once instead of the 6-digit code on the login page, in case you lose access to your authenticator. To disable 2FA without your authenticator, click **Lost your device?** on the login page and enter your password and one of your backup codes.
 
 ::: details Need a 2FA app?
 If you do not have an authenticator app, here are a couple of recommendations.

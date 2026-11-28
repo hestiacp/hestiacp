@@ -153,6 +153,21 @@ check_result() {
 	fi
 }
 
+update_apt_repositories() {
+	local attempt
+	for attempt in 1 2 3 4; do
+		if apt-get -o Acquire::http::No-Cache=true -o Acquire::https::No-Cache=true \
+			-o APT::Update::Error-Mode=any -qq update; then
+			return 0
+		fi
+		if [ "$attempt" -lt 4 ]; then
+			echo "Repository update failed; retrying..."
+			sleep $((attempt * 15))
+		fi
+	done
+	return 1
+}
+
 # Source conf in installer
 source_conf() {
 	while IFS='= ' read -r lhs rhs; do
@@ -949,7 +964,8 @@ echo
 
 # Updating system
 echo -ne "Updating currently installed packages, please wait... "
-apt-get -qq update
+update_apt_repositories
+check_result $? 'apt-get update failed'
 apt-get -y upgrade >> $LOG &
 BACK_PID=$!
 
@@ -1185,7 +1201,7 @@ trap 'rm -f /usr/sbin/policy-rc.d' EXIT
 echo "The installer is now downloading and installing all required packages."
 echo -ne "NOTE: This process may take 10 to 15 minutes to complete, please wait... "
 echo
-apt-get -y install $software > $LOG
+apt-get -y install $software > $LOG &
 BACK_PID=$!
 
 # Check if package installation is done, print a spinner

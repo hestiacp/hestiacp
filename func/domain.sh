@@ -499,53 +499,55 @@ is_dns_domain_new() {
 	fi
 }
 
-# Safely parse KEY='value' pairs from dns.conf lines without using eval
-parse_dns_record_line() {
-	local line="$1"
-	local json
-
-	json=$(
-		$HESTIA_PHP -- "$line" << 'EOPHP'
+# Safely parse KEY='value' pairs of all records in a dns.conf file without
+# using eval. One PHP call for the whole file: prints RECORD, TYPE, PRIORITY,
+# VALUE, SUSPENDED, TIME, DATE and TTL of every record, each field terminated
+# by a NUL byte.
+parse_dns_records_file() {
+	$HESTIA_PHP -- "$1" << 'EOPHP'
 <?php
-$line = $argv[1];
+$file = $argv[1];
 $allowed_keys = array('ID','RECORD','TYPE','PRIORITY','VALUE','SUSPENDED','TIME','DATE','TTL');
+$fields = array('RECORD','TYPE','PRIORITY','VALUE','SUSPENDED','TIME','DATE','TTL');
 $pattern = "/([A-Za-z](?:[A-Za-z0-9_]{0,64}[A-Za-z])?)='([^']*)'/";
 
-$matches = [];
-if (!preg_match_all($pattern, $line, $matches, PREG_SET_ORDER)) {
-	fwrite(STDERR, "no key/value pairs");
+$lines = file($file, FILE_IGNORE_NEW_LINES);
+if ($lines === false) {
+	fwrite(STDERR, "could not read $file");
 	exit(1);
 }
 
-$remainder = trim(preg_replace($pattern, '', $line));
-if ($remainder !== '') {
-	fwrite(STDERR, "leftover content");
-	exit(1);
-}
-
-$result = [];
-foreach ($matches as $match) {
-	[, $key, $value] = $match;
-	if (!in_array($key, $allowed_keys, true)) {
-		fwrite(STDERR, "invalid key $key");
+$output = '';
+foreach ($lines as $line) {
+	$matches = [];
+	if (strpos($line, "\0") !== false || !preg_match_all($pattern, $line, $matches, PREG_SET_ORDER)) {
+		fwrite(STDERR, "no key/value pairs in line: $line");
 		exit(1);
 	}
-	$result[$key] = $value;
+
+	$remainder = trim(preg_replace($pattern, '', $line));
+	if ($remainder !== '') {
+		fwrite(STDERR, "leftover content in line: $line");
+		exit(1);
+	}
+
+	$result = [];
+	foreach ($matches as $match) {
+		[, $key, $value] = $match;
+		if (!in_array($key, $allowed_keys, true)) {
+			fwrite(STDERR, "invalid key $key in line: $line");
+			exit(1);
+		}
+		$result[$key] = $value;
+	}
+
+	foreach ($fields as $field) {
+		$output .= ($result[$field] ?? '') . "\0";
+	}
 }
 
-echo json_encode($result, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+echo $output;
 EOPHP
-	)
-	check_result $? "invalid dns record format in $USER_DATA/dns/$domain.conf line: $line" $E_INVALID
-
-	RECORD=$(jq -r '.RECORD // empty' <<< "$json")
-	TYPE=$(jq -r '.TYPE // empty' <<< "$json")
-	PRIORITY=$(jq -r '.PRIORITY // empty' <<< "$json")
-	VALUE=$(jq -r '.VALUE // empty' <<< "$json")
-	SUSPENDED=$(jq -r '.SUSPENDED // empty' <<< "$json")
-	TIME=$(jq -r '.TIME // empty' <<< "$json")
-	DATE=$(jq -r '.DATE // empty' <<< "$json")
-	TTL=$(jq -r '.TTL // empty' <<< "$json")
 }
 
 # Update domain zone
@@ -586,9 +588,17 @@ update_domain_zone() {
                                             3600 )
 " > "$zn_conf"
 
-	while IFS= read -r line; do
-		unset TTL RECORD TYPE PRIORITY VALUE SUSPENDED TIME DATE
-		parse_dns_record_line "$line"
+	local records_tmp
+	records_tmp=$(mktemp)
+	if ! parse_dns_records_file "$USER_DATA/dns/$domain.conf" > "$records_tmp"; then
+		rm -f "$records_tmp"
+		check_result "$E_INVALID" "invalid dns record format in $USER_DATA/dns/$domain.conf"
+	fi
+
+	while IFS= read -r -d '' RECORD && IFS= read -r -d '' TYPE \
+		&& IFS= read -r -d '' PRIORITY && IFS= read -r -d '' VALUE \
+		&& IFS= read -r -d '' SUSPENDED && IFS= read -r -d '' TIME \
+		&& IFS= read -r -d '' DATE && IFS= read -r -d '' TTL; do
 
 		# inherit zone TTL if record lacks explicit TTL value
 		[ -z "$TTL" ] && TTL="$zone_ttl"
@@ -631,7 +641,8 @@ update_domain_zone() {
 			value_for_zone=${VALUE//%quote%/\'}
 			printf "%s\t%s\tIN\t%s\t%s\t%s\n" "$RECORD" "$TTL" "$TYPE" "$PRIORITY" "$value_for_zone" >> "$zn_conf"
 		fi
-	done < "$USER_DATA/dns/$domain.conf"
+	done < "$records_tmp"
+	rm -f "$records_tmp"
 }
 
 # Update zone serial

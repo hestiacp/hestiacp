@@ -257,19 +257,13 @@ fi
 if [[ -f /etc/apparmor.d/tnftp ]]; then
 	echo
 	echo "[ * ] Checking AppArmor rules for ftp backups:"
-	backup_dir="${BACKUP:-/backup}"
-	backup_dir="${backup_dir%/}"
-	mkdir -p /etc/apparmor.d/local
-	if ! grep -qsF "# Configuration added by Hestia" /etc/apparmor.d/local/tnftp; then
-		echo "[ + ] Updating AppArmor rules for tnftp"
-		cat >> /etc/apparmor.d/local/tnftp << EOF
-# Configuration added by Hestia
-$backup_dir/ r,
-$backup_dir/** rw,
-EOF
-		apparmor_parser -r /etc/apparmor.d/tnftp 2> /dev/null
+	if (
+		source "$HESTIA/func/backup.sh"
+		add_tnftp_apparmor_rules "$BACKUP"
+	); then
+		echo "[ - ] AppArmor rules for ftp backups are in place"
 	else
-		echo "[ - ] tnftp already configured, nothing to do"
+		echo "[ ! ] AppArmor rules for ftp backups need a manual check" >&2
 	fi
 fi
 

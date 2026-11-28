@@ -32,6 +32,10 @@ is_object_valid 'user' 'USER' "$user"
 # Perform verification if read-only mode is enabled
 check_hestia_demo_mode
 
+# user_exec runs from /: use absolute paths
+src_file=$(absolute_path "$src_file")
+dst_dir=$(absolute_path "$dst_dir")
+
 # Checking user homedir
 homedir=$(grep "^$user:" /etc/passwd | cut -f 6 -d :)
 if [ -z "$homedir" ]; then
@@ -175,7 +179,9 @@ if [ -n "$(echo "$archive_name" | grep -Ei '\.7z$')" ] && [ -z "$x" ]; then
 	user_exec mkdir -p "$dst_dir" > /dev/null 2>&1
 	# Rename to the cleaned file name so p7zip doesn't reject a leftover URL query string
 	user_exec mv "$src_file" "$dst_dir/$archive_name" > /dev/null 2>&1
-	(cd "$dst_dir" && user_exec p7zip -d -f "$dst_dir/$archive_name") > /dev/null 2>&1
+	# p7zip extracts into the working directory and user_exec runs from /,
+	# so change into the destination as the user itself
+	user_exec sh -c 'cd "$1" && exec p7zip -d -f "$2"' sh "$dst_dir" "$dst_dir/$archive_name" > /dev/null 2>&1
 	rc=$?
 fi
 

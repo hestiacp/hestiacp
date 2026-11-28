@@ -28,6 +28,10 @@ is_object_valid 'user' 'USER' "$user"
 # Perform verification if read-only mode is enabled
 check_hestia_demo_mode
 
+# user_exec runs from /: use absolute paths
+src_file=$(absolute_path "$src_file")
+dst_file=$(absolute_path "$dst_file")
+
 # Checking user homedir
 homedir=$(grep "^$user:" /etc/passwd | cut -f 6 -d :)
 if [ -z "$homedir" ]; then

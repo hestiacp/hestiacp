@@ -30,6 +30,9 @@ is_object_valid 'user' 'USER' "$user"
 # Perform verification if read-only mode is enabled
 check_hestia_demo_mode
 
+# user_exec runs from /: use absolute paths
+archive=$(absolute_path "$archive")
+
 # Checking user homedir
 homedir=$(grep "^$user:" /etc/passwd | cut -f 6 -d :)
 if [ -z "$homedir" ]; then
@@ -61,6 +64,7 @@ i=1
 for src in $*; do
 	if [ "$i" -gt 2 ]; then
 		# Deleting leading home path
+		src=$(absolute_path "$src")
 		src=$(echo "$src" | sed -e "s|/home/$user/||")
 
 		# Creating tar.gz archive

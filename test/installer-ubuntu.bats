@@ -72,3 +72,13 @@ teardown() {
 	run source "$workdir/install.sh"
 	[ "$status" -eq 100 ]
 }
+
+@test "package installation retains standard input" {
+	apt-get() { read -r answer && [ "$answer" = "response" ]; }
+	check_result() { return "$1"; }
+	software=example
+	LOG="$workdir/install.log"
+
+	run source "$workdir/install.sh" <<< "response"
+	[ "$status" -eq 0 ]
+}

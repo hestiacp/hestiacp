@@ -415,24 +415,30 @@ add_mysql_database() {
 		query="CREATE USER \`$dbuser\`@\`%\`
             IDENTIFIED BY '$dbpass_esc'"
 		mysql_query "$query" > /dev/null
+		check_result $? "Unable to create database user for $database"
 
 		query="CREATE USER \`$dbuser\`@localhost
             IDENTIFIED BY '$dbpass_esc'"
 		mysql_query "$query" > /dev/null
+		check_result $? "Unable to create database user for $database"
 
 		query="GRANT ALL ON \`$db_grant\`.* TO \`$dbuser\`@\`%\`"
 		mysql_query "$query" > /dev/null
+		check_result $? "Unable to grant privileges for $database"
 
 		query="GRANT ALL ON \`$db_grant\`.* TO \`$dbuser\`@localhost"
 		mysql_query "$query" > /dev/null
+		check_result $? "Unable to grant privileges for $database"
 	else
 		query="GRANT ALL ON \`$db_grant\`.* TO \`$dbuser\`@\`%\`
             IDENTIFIED BY '$dbpass_esc'"
 		mysql_query "$query" > /dev/null
+		check_result $? "Unable to grant privileges for $database"
 
 		query="GRANT ALL ON \`$db_grant\`.* TO \`$dbuser\`@localhost
             IDENTIFIED BY '$dbpass_esc'"
 		mysql_query "$query" > /dev/null
+		check_result $? "Unable to grant privileges for $database"
 	fi
 
 	if [ "$mysql_fork" = "mysql" ]; then
@@ -566,27 +572,33 @@ change_mysql_password() {
 			# mysql >= 8
 			query="SET PASSWORD FOR \`$DBUSER\`@\`%\` = '$dbpass_esc'"
 			mysql_query "$query" > /dev/null
+			check_result $? "Unable to change password for $database"
 			query="SET PASSWORD FOR \`$DBUSER\`@localhost = '$dbpass_esc'"
 			mysql_query "$query" > /dev/null
+			check_result $? "Unable to change password for $database"
 		else
 			# mysql < 8
 			query="GRANT ALL ON \`$db_grant\`.* TO \`$DBUSER\`@\`%\`
                   IDENTIFIED BY '$dbpass_esc'"
 			mysql_query "$query" > /dev/null
+			check_result $? "Unable to change password for $database"
 
 			query="GRANT ALL ON \`$db_grant\`.* TO \`$DBUSER\`@localhost
                   IDENTIFIED BY '$dbpass_esc'"
 			mysql_query "$query" > /dev/null
+			check_result $? "Unable to change password for $database"
 		fi
 	else
 		# mariadb
 		query="GRANT ALL ON \`$db_grant\`.* TO \`$DBUSER\`@\`%\`
               IDENTIFIED BY '$dbpass_esc'"
 		mysql_query "$query" > /dev/null
+		check_result $? "Unable to change password for $database"
 
 		query="GRANT ALL ON \`$db_grant\`.* TO \`$DBUSER\`@localhost
               IDENTIFIED BY '$dbpass_esc'"
 		mysql_query "$query" > /dev/null
+		check_result $? "Unable to change password for $database"
 	fi
 
 	if [ "$mysql_fork" = "mysql" ]; then

@@ -2396,11 +2396,13 @@ user_exec() {
 # otherwise point somewhere else. Symlinks are not resolved, so commands that
 # act on a link (rm, mv) still act on the link itself. Empty stays empty.
 absolute_path() {
-	local path="$1"
+	local path="$1" cwd
 	if [ -z "$path" ] || [[ "$path" == /* ]]; then
 		printf '%s' "$path"
 	else
-		printf '%s/%s' "$(pwd -P)" "$path"
+		# Strip the trailing slash so running from / doesn't give //path
+		cwd=$(pwd -P)
+		printf '%s/%s' "${cwd%/}" "$path"
 	fi
 }
 

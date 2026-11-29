@@ -130,8 +130,8 @@ if [ -n "$(echo "$archive_name" | grep -Ei '\.zst$')" ] && [ -z "$x" ]; then
 	x='yes'
 	user_exec mkdir -p "$dst_dir" > /dev/null 2>&1
 	# Rename to the cleaned file name so pzstd doesn't reject a leftover URL query string
-	user_exec mv "$src_file" "$dst_dir/$archive_name" > /dev/null 2>&1
-	user_exec pzstd -d -f "$dst_dir/$archive_name" > /dev/null 2>&1
+	user_exec mv "$src_file" "$dst_dir/$archive_name" > /dev/null 2>&1 \
+		&& user_exec pzstd -d -f "$dst_dir/$archive_name" > /dev/null 2>&1
 	rc=$?
 fi
 
@@ -140,8 +140,8 @@ if [ -n "$(echo "$archive_name" | grep -Ei '\.gz$')" ] && [ -z "$x" ]; then
 	x='yes'
 	user_exec mkdir -p "$dst_dir" > /dev/null 2>&1
 	# Rename to the cleaned file name so gzip doesn't reject a leftover URL query string
-	user_exec mv "$src_file" "$dst_dir/$archive_name" > /dev/null 2>&1
-	user_exec gzip -d -f "$dst_dir/$archive_name" > /dev/null 2>&1
+	user_exec mv "$src_file" "$dst_dir/$archive_name" > /dev/null 2>&1 \
+		&& user_exec gzip -d -f "$dst_dir/$archive_name" > /dev/null 2>&1
 	rc=$?
 fi
 
@@ -150,8 +150,8 @@ if [ -n "$(echo "$archive_name" | grep -Ei '\.xz$')" ] && [ -z "$x" ]; then
 	x='yes'
 	user_exec mkdir -p "$dst_dir" > /dev/null 2>&1
 	# Rename to the cleaned file name so xz doesn't reject a leftover URL query string
-	user_exec mv "$src_file" "$dst_dir/$archive_name" > /dev/null 2>&1
-	user_exec xz -d -f "$dst_dir/$archive_name" > /dev/null 2>&1
+	user_exec mv "$src_file" "$dst_dir/$archive_name" > /dev/null 2>&1 \
+		&& user_exec xz -d -f "$dst_dir/$archive_name" > /dev/null 2>&1
 	rc=$?
 fi
 
@@ -160,8 +160,8 @@ if [ -n "$(echo "$archive_name" | grep -Ei '\.bz2?$')" ] && [ -z "$x" ]; then
 	x='yes'
 	user_exec mkdir -p "$dst_dir" > /dev/null 2>&1
 	# Rename to the cleaned file name so bzip2 doesn't reject a leftover URL query string
-	user_exec mv "$src_file" "$dst_dir/$archive_name" # >/dev/null 2>&1
-	user_exec bzip2 -d -f "$dst_dir/$archive_name" > /dev/null 2>&1
+	user_exec mv "$src_file" "$dst_dir/$archive_name" > /dev/null 2>&1 \
+		&& user_exec bzip2 -d -f "$dst_dir/$archive_name" > /dev/null 2>&1
 	rc=$?
 fi
 
@@ -178,10 +178,10 @@ if [ -n "$(echo "$archive_name" | grep -Ei '\.7z$')" ] && [ -z "$x" ]; then
 	x='yes'
 	user_exec mkdir -p "$dst_dir" > /dev/null 2>&1
 	# Rename to the cleaned file name so p7zip doesn't reject a leftover URL query string
-	user_exec mv "$src_file" "$dst_dir/$archive_name" > /dev/null 2>&1
 	# p7zip extracts into the working directory and user_exec runs from /,
 	# so change into the destination as the user itself
-	user_exec sh -c 'cd "$1" && exec p7zip -d -f "$2"' sh "$dst_dir" "$dst_dir/$archive_name" > /dev/null 2>&1
+	user_exec mv "$src_file" "$dst_dir/$archive_name" > /dev/null 2>&1 \
+		&& user_exec sh -c 'cd -- "$1" && exec p7zip -d -f "$2"' sh "$dst_dir" "$dst_dir/$archive_name" > /dev/null 2>&1
 	rc=$?
 fi
 

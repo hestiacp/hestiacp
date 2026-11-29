@@ -645,6 +645,15 @@ function check_ip_not_banned(){
   assert_file_contains "$HESTIA/log/auth.log" "$user 2001:db8::1 failed to login (bats-$session)"
 }
 
+@test "User: Log user login success with system auth.log" {
+  session="bats$(random 12)"
+  run v-log-user-login $user "192.168.2.10" success "$session" "bats-agent" yes
+  assert_success
+  refute_output
+  assert_file_contains "$HESTIA/data/users/$user/auth.log" "IP='192.168.2.10' ACTION='login' STATUS='success' USER_AGENT='bats-agent' SESSION='$session' ACTIVE='yes'"
+  assert_file_contains "$HESTIA/log/auth.log" "$user 192.168.2.10 successfully logged in"
+}
+
 @test "User: Log user login invalid ip" {
   run v-log-user-login $user 192.168.992.10 success "bats$(random 12)" "bats-agent"
   assert_failure $E_INVALID

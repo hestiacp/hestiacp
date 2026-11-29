@@ -1,6 +1,6 @@
 #!/bin/bash
 # info: add wp-cli for a user
-# options: USER
+# options: USER [UPDATE]
 #
 # example: v-add-user-wp-cli user
 #
@@ -21,9 +21,28 @@ fi
 # shellcheck source=/etc/hestiacp/hestia.conf
 source /etc/hestiacp/hestia.conf
 # shellcheck source=/usr/local/hestia/func/main.sh
-source $HESTIA/func/main.sh
+source "$HESTIA/func/main.sh"
 # load config file
 source_conf "$HESTIA/conf/hestia.conf"
+
+# Drop privileges if the user can write to their homedir (users with a shell),
+# otherwise run as root (root-owned homedir: the user can't tamper with it).
+home_exec() {
+	if [ "$HOME_WRITABLE" = 'yes' ]; then
+		user_exec "$@"
+	else
+		"$@"
+	fi
+}
+
+WPCLI_TMP=""
+cleanup_tmp() {
+	if [ -n "$WPCLI_TMP" ] && [ ! -L "$WPCLI_TMP" ] && [ -e "$WPCLI_TMP" ]; then
+		user_exec rm -f -- "$WPCLI_TMP" 2> /dev/null || true
+	fi
+	WPCLI_TMP=""
+}
+trap cleanup_tmp EXIT
 
 #----------------------------------------------------------#
 #                    Verifications                         #
@@ -34,6 +53,8 @@ is_format_valid 'user'
 is_object_valid 'user' 'USER' "$user"
 is_object_unsuspended 'user' 'USER' "$user"
 
+[ -z "$HOMEDIR" ] && check_result "$E_NOTEXIST" "Hestia environment vars not present"
+
 # Perform verification if read-only mode is enabled
 check_hestia_demo_mode
 
@@ -41,37 +62,175 @@ check_hestia_demo_mode
 #                       Action                             #
 #----------------------------------------------------------#
 
-WPCLI_DIR="/home/$user/.wp-cli"
+WPCLI_DIR="$HOMEDIR/$user/.wp-cli"
 WPCLI_BIN="$WPCLI_DIR/wp"
+ALIASES_FILE="$HOMEDIR/$user/.bash_aliases"
+REAL_HOMEDIR="$(readlink -f "$HOMEDIR")"
 
-if [ -f "$WPCLI_BIN" ]; then
-	if [ "$update" = 'yes' ]; then
-		user_exec $WPCLI_BIN cli update --yes
-		exit
-	fi
-	check_result "$E_EXISTS" "For user name '$user' WP-CLI already available!"
-	exit
+if [ -z "$REAL_HOMEDIR" ]; then
+	check_result "$E_NOTEXIST" "Hestia home directory does not exist"
 fi
 
-[ -z "$(readlink -m "$WPCLI_DIR" | egrep "^$HOMEDIR/$user/")" ] && check_result "$E_FORBIDEN" "Path outside of user homedir (WP Cli dir)"
-[ -z "$(readlink -m "$WPCLI_BIN" | egrep "^$HOMEDIR/$user/")" ] && check_result "$E_FORBIDEN" "Path outside of user homedir (WP Cli bin)"
+# Never follow symlinks planted by the user: paths must resolve inside $HOMEDIR/$user
+if [ -L "$WPCLI_DIR" ]; then
+	check_result "$E_FORBIDEN" "WP Cli dir is a symlink"
+fi
+if [ "$(readlink -m "$WPCLI_DIR")" != "$REAL_HOMEDIR/$user/.wp-cli" ]; then
+	check_result "$E_FORBIDEN" "Path outside of user homedir (WP Cli dir)"
+fi
+if [ -e "$WPCLI_DIR" ] && [ ! -d "$WPCLI_DIR" ]; then
+	check_result "$E_FORBIDEN" "WP Cli dir is not a directory"
+fi
+if [ -L "$WPCLI_BIN" ]; then
+	check_result "$E_FORBIDEN" "WP Cli bin is a symlink"
+fi
+if [ "$(readlink -m "$WPCLI_BIN")" != "$REAL_HOMEDIR/$user/.wp-cli/wp" ]; then
+	check_result "$E_FORBIDEN" "Path outside of user homedir (WP Cli bin)"
+fi
+if [ -e "$WPCLI_BIN" ] && [ ! -f "$WPCLI_BIN" ]; then
+	check_result "$E_FORBIDEN" "WP Cli bin is not a regular file"
+fi
+if [ -L "$ALIASES_FILE" ]; then
+	check_result "$E_FORBIDEN" "Aliases file is a symlink"
+fi
+if [ "$(readlink -m "$ALIASES_FILE")" != "$REAL_HOMEDIR/$user/.bash_aliases" ]; then
+	check_result "$E_FORBIDEN" "Path outside of user homedir (.bash_aliases)"
+fi
 
-mkdir -p "$WPCLI_DIR"
-chown $user:$user "$WPCLI_DIR"
+if user_exec test -w "$HOMEDIR/$user"; then
+	HOME_WRITABLE='yes'
+else
+	HOME_WRITABLE='no'
+fi
 
-user_exec wget --tries=3 --timeout=15 --read-timeout=15 --waitretry=3 --no-dns-cache --quiet -O "$WPCLI_BIN" https://raw.githubusercontent.com/wp-cli/builds/gh-pages/phar/wp-cli.phar
-user_exec chmod +x "$WPCLI_BIN"
+if [ ! -d "$WPCLI_DIR" ]; then
+	if ! home_exec mkdir -m 0755 -- "$WPCLI_DIR"; then
+		check_result "$E_DISK" "Unable to create WP Cli dir"
+	fi
+	if [ "$HOME_WRITABLE" = 'no' ]; then
+		if ! chown "$user:$user" "$WPCLI_DIR"; then
+			check_result "$E_DISK" "Unable to set ownership on WP Cli dir"
+		fi
+	fi
+fi
+
+if [ -L "$WPCLI_DIR" ] || [ ! -d "$WPCLI_DIR" ]; then
+	check_result "$E_FORBIDEN" "Invalid WP Cli dir"
+fi
+expected_uid="$(id -u "$user")"
+actual_uid="$(stat -L -c '%u' -- "$WPCLI_DIR")"
+if [ -z "$expected_uid" ] || [ "$actual_uid" != "$expected_uid" ]; then
+	check_result "$E_FORBIDEN" "Unexpected owner on WP Cli dir"
+fi
+
+if [ -f "$WPCLI_BIN" ]; then
+	if existing_out="$(user_exec "$WPCLI_BIN" --version 2> /dev/null)" \
+		&& printf '%s\n' "$existing_out" | grep -qE '^WP-CLI [0-9]'; then
+		if [ "$update" = 'yes' ]; then
+			user_exec "$WPCLI_BIN" cli update --yes
+			exit $?
+		fi
+		check_result "$E_EXISTS" "For user name '$user' WP-CLI already available!"
+		exit "$E_EXISTS"
+	fi
+	# Remove empty or corrupt file so a fresh verified install can proceed
+	if ! home_exec rm -f -- "$WPCLI_BIN"; then
+		check_result "$E_DISK" "Unable to remove broken WP-CLI binary"
+	fi
+fi
+
+if ! latest_url="$(user_exec curl -fsSL --retry 3 --connect-timeout 15 --max-time 30 -o /dev/null -w '%{url_effective}' https://github.com/wp-cli/wp-cli/releases/latest)" \
+	|| [ -z "$latest_url" ]; then
+	check_result "$E_CONNECT" "Failed to resolve latest WP-CLI release"
+fi
+latest_url="${latest_url%/}"
+if [[ "$latest_url" =~ ^https://github\.com/wp-cli/wp-cli/releases/tag/v([0-9]+\.[0-9]+\.[0-9]+([-.][A-Za-z0-9.]+)?)$ ]]; then
+	wp_version="${BASH_REMATCH[1]}"
+else
+	check_result "$E_CONNECT" "Unexpected WP-CLI release URL: $latest_url"
+fi
+
+phar_url="https://github.com/wp-cli/wp-cli/releases/download/v${wp_version}/wp-cli-${wp_version}.phar"
+sha_url="https://github.com/wp-cli/wp-cli/releases/download/v${wp_version}/wp-cli-${wp_version}.phar.sha512"
+
+if ! expected_sha="$(user_exec curl -fsSL --retry 3 --connect-timeout 15 --max-time 30 "$sha_url")" \
+	|| [ -z "$expected_sha" ]; then
+	check_result "$E_CONNECT" "Failed to download WP-CLI checksum"
+fi
+expected_sha="$(printf '%s\n' "$expected_sha" | tr -d '\r' | awk 'NR==1 {print $1}')"
+expected_sha="${expected_sha,,}"
+if [[ ! "$expected_sha" =~ ^[0-9a-f]{128}$ ]]; then
+	check_result "$E_INVALID" "Invalid WP-CLI checksum format"
+fi
+
+if ! WPCLI_TMP="$(user_exec mktemp "$WPCLI_DIR/wp.XXXXXX")" || [ -z "$WPCLI_TMP" ]; then
+	WPCLI_TMP=""
+	check_result "$E_DISK" "Unable to create temporary WP-CLI file"
+fi
+
+if ! user_exec curl -fsSL --retry 3 --connect-timeout 15 --max-time 120 -o "$WPCLI_TMP" "$phar_url"; then
+	cleanup_tmp
+	check_result "$E_CONNECT" "Failed to download WP-CLI binary"
+fi
+
+if [ ! -s "$WPCLI_TMP" ]; then
+	cleanup_tmp
+	check_result "$E_INVALID" "Downloaded WP-CLI binary is empty"
+fi
+
+if ! sha_out="$(user_exec sha512sum "$WPCLI_TMP")"; then
+	cleanup_tmp
+	check_result "$E_INVALID" "Failed to compute WP-CLI checksum"
+fi
+actual_sha="$(printf '%s\n' "$sha_out" | awk 'NR==1 {print $1}')"
+actual_sha="${actual_sha,,}"
+if [ -z "$actual_sha" ] || [ "$actual_sha" != "$expected_sha" ]; then
+	cleanup_tmp
+	check_result "$E_INVALID" "WP-CLI checksum verification failed"
+fi
+
+if ! user_exec chmod 0755 "$WPCLI_TMP"; then
+	cleanup_tmp
+	check_result "$E_DISK" "Unable to set permissions on WP-CLI binary"
+fi
+
+if ! wp_out="$(user_exec "$WPCLI_TMP" --version 2> /dev/null)" \
+	|| ! printf '%s\n' "$wp_out" | grep -qE '^WP-CLI [0-9]'; then
+	cleanup_tmp
+	check_result "$E_INVALID" "Downloaded WP-CLI binary failed verification"
+fi
+
+if ! user_exec mv -f -- "$WPCLI_TMP" "$WPCLI_BIN"; then
+	cleanup_tmp
+	check_result "$E_DISK" "Unable to install WP-CLI binary"
+fi
+WPCLI_TMP=""
 
 # Create .bash_aliases if it does not exist yet (same approach as v-change-user-php-cli),
 # and remove any previous "alias wp=" line before appending a new one, so running
 # this script again does not pile up duplicate aliases.
-ALIASES_FILE=/home/$user/.bash_aliases
 if [ ! -f "$ALIASES_FILE" ]; then
-	touch "$ALIASES_FILE"
-	chown $user:$user "$ALIASES_FILE"
+	if ! home_exec touch "$ALIASES_FILE"; then
+		check_result "$E_DISK" "Unable to create .bash_aliases"
+	fi
+	if [ "$HOME_WRITABLE" = 'no' ]; then
+		if ! chown "$user:$user" "$ALIASES_FILE"; then
+			check_result "$E_DISK" "Unable to set ownership on .bash_aliases"
+		fi
+	fi
 fi
-sed -i "/^alias wp=/d" "$ALIASES_FILE"
-echo "alias wp=/home/"$user"/.wp-cli/wp" >> "$ALIASES_FILE"
+if ! home_exec sed -i "/^alias wp=/d" "$ALIASES_FILE"; then
+	check_result "$E_DISK" "Unable to update .bash_aliases"
+fi
+if [ "$HOME_WRITABLE" = 'yes' ]; then
+	if ! user_exec sh -c 'printf "%s\n" "$1" >> "$2"' _ "alias wp=$WPCLI_BIN" "$ALIASES_FILE"; then
+		check_result "$E_DISK" "Unable to write WP-CLI alias"
+	fi
+else
+	if ! printf '%s\n' "alias wp=$WPCLI_BIN" >> "$ALIASES_FILE"; then
+		check_result "$E_DISK" "Unable to write WP-CLI alias"
+	fi
+fi
 
 #----------------------------------------------------------#
 #                       Hestia                             #

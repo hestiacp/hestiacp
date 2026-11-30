@@ -24,7 +24,7 @@ is_format_valid 'user'
 is_object_valid 'user' 'USER' "$user"
 
 # user_exec runs from /: use absolute paths
-src_file=$(absolute_path "$src_file")
+absolute_path src_file "$src_file"
 
 # Checking user homedir
 homedir=$(grep "^$user:" /etc/passwd | cut -f 6 -d :)

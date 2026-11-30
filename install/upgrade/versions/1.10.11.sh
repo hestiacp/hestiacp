@@ -53,3 +53,11 @@ if [ "$WEB_SYSTEM" = "apache2" ] && ! grep -qs "^ProtectHome=no" /etc/systemd/sy
 	systemctl daemon-reload > /dev/null 2>&1
 	systemctl restart apache2 > /dev/null 2>&1
 fi
+
+# Allow the ftp client (tnftp AppArmor profile) to read/write backup archives
+if ! (
+	source "$HESTIA/func/backup.sh"
+	add_tnftp_apparmor_rules "$BACKUP"
+); then
+	add_upgrade_message "The AppArmor rules for ftp backups could not be added or loaded. Check the upgrade log and the files /etc/apparmor.d/tnftp and /etc/apparmor.d/local/tnftp."
+fi

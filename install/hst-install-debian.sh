@@ -2542,6 +2542,12 @@ chown hestiaweb:hestiaweb $HESTIA/data/sessions
 mkdir -p /backup/
 chmod 755 /backup/
 
+# Allow the ftp client (tnftp AppArmor profile) to read/write backup archives
+(
+	source "$HESTIA/func/backup.sh"
+	add_tnftp_apparmor_rules /backup
+)
+
 # Create cronjob to generate ssl
 echo "@reboot root sleep 10 && rm /etc/cron.d/hestia-ssl && PATH='/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:' && /usr/local/hestia/bin/v-add-letsencrypt-host" > /etc/cron.d/hestia-ssl
 

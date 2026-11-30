@@ -328,6 +328,9 @@ mysql_migrate_legacy_db_grants() {
 	return "$MIGRATION_RESULT"
 }
 EOF
+	cat > "$HESTIA/func/backup.sh" << 'EOF'
+add_tnftp_apparmor_rules() { return 0; }
+EOF
 	upgrade_config_set_value() { :; }
 	add_upgrade_message() { printf 'MESSAGE %s\n' "$1" >> "$QUERY_LOG"; }
 	for MIGRATION_RESULT in 0 1; do

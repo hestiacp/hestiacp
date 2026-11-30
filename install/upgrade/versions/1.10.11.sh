@@ -61,3 +61,14 @@ if ! (
 ); then
 	add_upgrade_message "The AppArmor rules for ftp backups could not be added or loaded. Check the upgrade log and the files /etc/apparmor.d/tnftp and /etc/apparmor.d/local/tnftp."
 fi
+
+# Initialize U_BACKUPS_INCREMENTAL for existing users if unset
+for user_conf in "$HESTIA"/data/users/*/user.conf; do
+	if [ -f "$user_conf" ] && [ ! -L "$user_conf" ] && ! grep -q '^U_BACKUPS_INCREMENTAL=' "$user_conf"; then
+		sed -i "s/^U_BACKUPS=/U_BACKUPS_INCREMENTAL='0'\nU_BACKUPS=/" "$user_conf"
+		if ! grep -q '^U_BACKUPS_INCREMENTAL=' "$user_conf"; then
+			echo "U_BACKUPS_INCREMENTAL='0'" >> "$user_conf"
+		fi
+	fi
+done
+unset user_conf

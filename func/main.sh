@@ -2616,3 +2616,19 @@ delete_chroot_jail() {
 	rm -r /srv/jail/$user/ > /dev/null 2>&1
 	rmdir /srv/jail/$user > /dev/null 2>&1
 }
+
+# Refresh cached Restic snapshot count in user.conf (best-effort; never fail backups/deletes)
+update_user_restic_snapshot_count() {
+	local target_user="$1"
+	local snapshots_json u_snapshots
+	if snapshots_json=$(restic --no-lock --repo "${REPO%/}/$target_user" --password-file "$USER_DATA/restic.conf" --json snapshots 2> /dev/null) \
+		&& u_snapshots=$(printf '%s' "$snapshots_json" | jq -er 'if type == "array" and all(.[]; type == "object" and (.id | type == "string")) then length else error("Invalid Restic snapshot list") end'); then
+		if grep -q "^U_BACKUPS_INCREMENTAL=" "$USER_DATA/user.conf"; then
+			update_user_value "$target_user" '$U_BACKUPS_INCREMENTAL' "$u_snapshots"
+		elif grep -q "^U_BACKUPS=" "$USER_DATA/user.conf"; then
+			sed -i "s/^U_BACKUPS=/U_BACKUPS_INCREMENTAL='$u_snapshots'\nU_BACKUPS=/" "$USER_DATA/user.conf"
+		else
+			echo "U_BACKUPS_INCREMENTAL='$u_snapshots'" >> "$USER_DATA/user.conf"
+		fi
+	fi
+}

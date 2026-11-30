@@ -520,6 +520,8 @@ if [ -n "$MAIL_SYSTEM" ] && [ "$MAIL" != '*' ]; then
 		fi
 		accounts=()
 		for account in *; do
+			# Skip the literal "*" when the domain has no mailboxes
+			[ -e "$account" ] || continue
 			exclusion=$(echo "$MAIL" | tr ',' '\n' | grep "$domain:")
 			exclusion=$(echo "$exclusion" | tr ':' '\n' | grep -E "^$account|\*")
 

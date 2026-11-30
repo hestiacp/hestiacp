@@ -31,7 +31,7 @@ is_object_valid 'user' 'USER' "$user"
 check_hestia_demo_mode
 
 # user_exec runs from /: use absolute paths
-dst_dir=$(absolute_path "$dst_dir")
+absolute_path dst_dir "$dst_dir"
 
 # Checking user homedir
 homedir=$(grep "^$user:" /etc/passwd | cut -f 6 -d :)

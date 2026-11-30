@@ -31,7 +31,7 @@ is_object_valid 'user' 'USER' "$user"
 check_hestia_demo_mode
 
 # user_exec runs from /: use absolute paths
-archive=$(absolute_path "$archive")
+absolute_path archive "$archive"
 
 # Checking user homedir
 homedir=$(grep "^$user:" /etc/passwd | cut -f 6 -d :)
@@ -64,8 +64,8 @@ i=1
 for src in $*; do
 	if [ "$i" -gt 2 ]; then
 		# Deleting leading home path
-		src=$(absolute_path "$src")
-		src=$(echo "$src" | sed -e "s|/home/$user/||")
+		absolute_path src "$src"
+		src=${src#"/home/$user/"}
 
 		# Creating tar.gz archive
 		user_exec tar -rf "${archive/.gz/}" -C /home/$user $src > /dev/null 2>&1

@@ -33,6 +33,35 @@ if [ -f "$hestiaweb_cron" ] && grep -qE '^41 4 \* \* \* sudo /usr/local/hestia/b
 	sed -i -E "s|^41 4 (\* \* \* sudo /usr/local/hestia/bin/v-update-sys-hestia-all)|$min $hour \1|" "$hestiaweb_cron"
 fi
 
+# Repair grants affected by the 1.10.10 migration on MySQL with partial_revokes.
+if [ -f "$HESTIA/conf/mysql.conf" ]; then
+	echo "[ * ] Repairing MySQL database grants"
+	if ! (
+		source "$HESTIA/func/db.sh"
+		mysql_migrate_legacy_db_grants
+	); then
+		echo "[ ! ] Some MySQL database grants could not be repaired; see the upgrade log"
+		add_upgrade_message "Some MySQL database grants could not be repaired. Check the upgrade log for affected databases and connection errors."
+	fi
+fi
+
+# Override sury ProtectHome=read-only so Apache can write to /home
+if [ "$WEB_SYSTEM" = "apache2" ] && ! grep -qs "^ProtectHome=no" /etc/systemd/system/apache2.service.d/hestia.conf; then
+	echo "[ * ] Adding ProtectHome=no override to Apache2 service..."
+	mkdir -p /etc/systemd/system/apache2.service.d
+	echo -e "[Service]\nProtectHome=no" > /etc/systemd/system/apache2.service.d/hestia.conf
+	systemctl daemon-reload > /dev/null 2>&1
+	systemctl restart apache2 > /dev/null 2>&1
+fi
+
+# Allow the ftp client (tnftp AppArmor profile) to read/write backup archives
+if ! (
+	source "$HESTIA/func/backup.sh"
+	add_tnftp_apparmor_rules "$BACKUP"
+); then
+	add_upgrade_message "The AppArmor rules for ftp backups could not be added or loaded. Check the upgrade log and the files /etc/apparmor.d/tnftp and /etc/apparmor.d/local/tnftp."
+fi
+
 # HTTP/3 (QUIC): set "reuseport" once per IP in /etc/nginx/conf.d/<ip>.conf instead of in
 # the first domain config on that IP. Before, the option disappeared whenever that domain
 # was deleted, suspended or moved to another template, and nginx workers then dropped

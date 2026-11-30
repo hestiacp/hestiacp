@@ -32,6 +32,13 @@ VERBOSE='no'
 
 # Define software versions
 HESTIA_INSTALL_VER='1.10.10'
+# Package revision of the "hestia" .deb published for HESTIA_INSTALL_VER.
+# Normally 1; only bump this (and re-run the release workflow's version
+# validation) if the hestia package itself had to be republished at a higher
+# pkgrev without changing HESTIA_INSTALL_VER (e.g. a packaging-only fix).
+# hestia-nginx/hestia-php/hestia-web-terminal are installed unpinned below,
+# so their own pkgrev never affects this installer.
+HESTIA_INSTALL_PKGREV='1'
 
 # Build the full Hestia version
 # Split base version (1.10.0) from channel suffix (~alpha / ~beta), if present
@@ -55,7 +62,7 @@ case "$os" in
 		;;
 esac
 # Final version string, e.g.: 1.10.0-1+deb13~alpha / 1.10.0-1+ubuntu26.04
-HESTIA_INSTALL_BUILD="${HESTIA_BASE_VER}-1+${os_id}${HESTIA_CHANNEL}"
+HESTIA_INSTALL_BUILD="${HESTIA_BASE_VER}-${HESTIA_INSTALL_PKGREV}+${os_id}${HESTIA_CHANNEL}"
 
 # Supported PHP versions
 multiphp_v=("5.6" "7.0" "7.1" "7.2" "7.3" "7.4" "8.0" "8.1" "8.2" "8.3" "8.4" "8.5" "8.6")
@@ -1771,8 +1778,13 @@ if [ "$apache" = 'yes' ]; then
 	# Prevent remote access to server-status page
 	sed -i '/Allow from all/d' /etc/apache2/mods-available/hestia-status.conf
 
+	# Override sury ProtectHome=read-only so Apache can write to /home
+	mkdir -p /etc/systemd/system/apache2.service.d
+	echo -e "[Service]\nProtectHome=no" > /etc/systemd/system/apache2.service.d/hestia.conf
+	systemctl daemon-reload > /dev/null 2>&1
+
 	update-rc.d apache2 defaults > /dev/null 2>&1
-	systemctl start apache2 >> $LOG
+	systemctl restart apache2 >> $LOG
 	check_result $? "apache2 start failed"
 else
 	update-rc.d apache2 disable > /dev/null 2>&1
@@ -2583,6 +2595,12 @@ chown hestiaweb:hestiaweb $HESTIA/data/sessions
 # Create backup folder and set correct permission
 mkdir -p /backup/
 chmod 755 /backup/
+
+# Allow the ftp client (tnftp AppArmor profile) to read/write backup archives
+(
+	source "$HESTIA/func/backup.sh"
+	add_tnftp_apparmor_rules /backup
+)
 
 # Create cronjob to generate ssl
 echo "@reboot root sleep 10 && rm /etc/cron.d/hestia-ssl && PATH='/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:' && /usr/local/hestia/bin/v-add-letsencrypt-host" > /etc/cron.d/hestia-ssl

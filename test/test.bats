@@ -442,6 +442,43 @@ function check_ip_not_banned(){
 		assert_file_exist /etc/systemd/system/$mount_file
 }
 
+@test "User: Add WP-CLI with nologin shell" {
+    # Homedir is root-owned with nologin, so the user cannot create
+    # .wp-cli or .bash_aliases themselves
+    run grep "^$user:" /etc/passwd
+    assert_output --partial 'nologin'
+
+    rm -rf "/home/$user/.wp-cli"
+
+    run v-add-user-wp-cli $user
+    assert_success
+    refute_output
+
+    assert_file_exist "/home/$user/.wp-cli/wp"
+    run stat -c '%U' "/home/$user/.wp-cli" "/home/$user/.wp-cli/wp" "/home/$user/.bash_aliases"
+    assert_success
+    refute_output --partial 'root'
+
+    run setpriv --reuid "$user" --regid "$user" --init-groups -- /home/$user/.wp-cli/wp --version
+    assert_success
+    assert_output --regexp '^WP-CLI [0-9]'
+
+    run grep -c '^alias wp=' "/home/$user/.bash_aliases"
+    assert_output '1'
+}
+
+@test "User: Add WP-CLI with nologin shell again" {
+    run v-add-user-wp-cli $user
+    assert_failure $E_EXISTS
+    assert_output --partial 'WP-CLI already available'
+
+    run grep -c '^alias wp=' "/home/$user/.bash_aliases"
+    assert_output '1'
+
+    rm -rf "/home/$user/.wp-cli"
+    sed -i '/^alias wp=/d' "/home/$user/.bash_aliases"
+}
+
 @test "User: Change user bash with bubblewrap jail" {
     run v-change-user-shell $user jailbash
     assert_success

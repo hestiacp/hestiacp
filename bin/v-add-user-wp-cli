@@ -180,6 +180,17 @@ if [ ! -f "$ALIASES_FILE" ]; then
 		fi
 	fi
 fi
+# Older versions created .bash_aliases as root:root; hand it back to the user so it
+# can be updated via user_exec. Only plain, non-hardlinked files are touched and
+# chown -h never follows a symlink swapped in after the check.
+if [ -f "$ALIASES_FILE" ] && [ ! -L "$ALIASES_FILE" ] \
+	&& [ "$(stat -c %u -- "$ALIASES_FILE")" != "$(id -u "$user")" ]; then
+	if [ "$(stat -c %h -- "$ALIASES_FILE")" -ne 1 ]; then
+		check_result "$E_FORBIDEN" "Aliases file has multiple hard links"
+	fi
+	chown -h "$user:$user" -- "$ALIASES_FILE"
+	check_result $? "Unable to fix ownership of .bash_aliases"
+fi
 aliases="$(user_exec grep -v '^alias wp=' -- "$ALIASES_FILE")"
 if [ $? -gt 1 ]; then
 	check_result "$E_DISK" "Unable to read .bash_aliases"

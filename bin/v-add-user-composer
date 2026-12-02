@@ -64,10 +64,25 @@ fi
 [ -z "$(readlink -m "$COMPOSER_BIN" | egrep "^$HOMEDIR/$user/")" ] && check_result "$E_FORBIDEN" "Path outside of user homedir (Composer bin)"
 [ -z "$(readlink -m "$HOMEDIR/$user/.config/" | egrep "^$HOMEDIR/$user/")" ] && check_result "$E_FORBIDEN" "Path outside of user homedir (.conf)"
 
-mkdir -p "$COMPOSER_DIR"
-chown $user: "$COMPOSER_DIR"
-mkdir -p "$HOMEDIR/$user/.config"
-chown $user: "$HOMEDIR/$user/.config"
+# Try to create the directory as user
+if ! user_exec mkdir -p "$COMPOSER_DIR" > /dev/null 2>&1; then
+	# Create now as root fallback for root-owned homedirs (nologin)
+	if ! { (
+		mkdir -p "$COMPOSER_DIR"
+		chown -h "$user:$user" -- "$COMPOSER_DIR"
+	); }; then
+		check_result "$E_DISK" "Unable to create Composer directory"
+	fi
+fi
+if ! user_exec mkdir -p "$HOMEDIR/$user/.config" > /dev/null 2>&1; then
+	# Create now as root fallback for root-owned homedirs (nologin)
+	if ! { (
+		mkdir -p "$HOMEDIR/$user/.config"
+		chown -h "$user:$user" -- "$HOMEDIR/$user/.config"
+	); }; then
+		check_result "$E_DISK" "Unable to create .config directory"
+	fi
+fi
 
 if [ -L "$ALIASES_FILE" ] || { [ -e "$ALIASES_FILE" ] && [ ! -f "$ALIASES_FILE" ]; }; then
 	check_result "$E_FORBIDEN" "Aliases file is not a regular file"

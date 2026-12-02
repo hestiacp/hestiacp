@@ -2768,9 +2768,14 @@ echo   "1.2.3.4" >> $HESTIA/data/firewall/excludes.conf
 }
 
 @test "Package: Assign user to new Package" {
+    mail_ssl=$(grep "^U_MAIL_SSL=" $HESTIA/data/users/$user/user.conf)
     run v-change-user-package  $user hestiatest
     assert_success
     refute_output
+    # The usage counters must survive the package change
+    run grep "^U_MAIL_SSL=" $HESTIA/data/users/$user/user.conf
+    assert_success
+    assert_output "$mail_ssl"
 }
 
 @test "Package: Create new package (Duplicate)" {

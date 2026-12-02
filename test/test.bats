@@ -735,6 +735,16 @@ function check_ip_not_banned(){
   assert_file_empty "$target"
 }
 
+@test "Access key: Invalid key with newline is not injected in auth.log" {
+  marker="INJECTED$(random 12)"
+  ip="192.168.3.$((RANDOM % 254 + 1))"
+  run v-check-access-key $'abc\n2026-01-01 00:00:00 '"$marker"' 127.0.0.1 v-list-users successfully launched' secret v-list-users "$ip"
+  assert_failure $E_PASSWORD
+  assert_output --partial "Error:"
+  refute grep -q "$marker" "$HESTIA/log/auth.log"
+  assert_file_contains "$HESTIA/log/auth.log" " api $ip failed to login"
+}
+
 #----------------------------------------------------------#
 #                         Cron                             #
 #----------------------------------------------------------#

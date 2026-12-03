@@ -41,6 +41,7 @@ function setup() {
 
 function teardown() {
     rm -rf "${HESTIA:-/usr/local/hestia}/data/keys/apitestkey"*
+    stats_symlink_cleanup
 }
 
 function validate_web_domain() {
@@ -1017,6 +1018,104 @@ function check_ip_not_banned(){
     run v-add-web-domain-stats-user $user $domain test m3g4p4ssw0rd
     assert_success
     refute_output
+}
+
+# The statistics directory is inside the directory of the user who owns the web
+# domain, so the user can replace it or an entry inside it with a symlink at any
+# time. These tests plant such a link and check that the root-run scripts refuse
+# it and keep writing and removing the ordinary case as the user.
+
+function stats_symlink_setup() {
+    STATS="$HOMEDIR/$user/web/$domain/stats"
+    STATS_CANARY=$(mktemp /tmp/hst-stats-canary.XXXXXX)
+    printf 'canary\n' > "$STATS_CANARY"
+    chmod 600 "$STATS_CANARY"
+    chown root:root "$STATS_CANARY"
+    rm -f "$STATS/auth.conf" "$STATS/.htaccess"
+    ln -s "$STATS_CANARY" "$STATS/auth.conf"
+    ln -s "$STATS_CANARY" "$STATS/.htaccess"
+}
+
+function stats_symlink_cleanup() {
+    [ -n "$STATS" ] || return 0
+    if [ -L "$STATS" ] && [ -d "$STATS.orig" ]; then
+        rm -f "$STATS"
+        mv "$STATS.orig" "$STATS"
+    fi
+    [ -L "$STATS/auth.conf" ] && rm -f "$STATS/auth.conf"
+    [ -L "$STATS/.htaccess" ] && rm -f "$STATS/.htaccess"
+    [ -L "$STATS/.htpasswd" ] && rm -f "$STATS/.htpasswd"
+    [ -n "$STATS_CANARY_DIR" ] && rm -rf "$STATS_CANARY_DIR"
+    [ -n "$STATS_CANARY" ] && rm -f "$STATS_CANARY"
+    chmod 551 "$STATS" 2> /dev/null || true
+    return 0
+}
+
+function stats_ordinary_login() {
+    rm -f "$STATS/auth.conf" "$STATS/.htaccess"
+    v-add-web-domain-stats-user $user $domain statsuser 'Passw0rd!2026' no
+}
+
+@test "WEB: Add web domain stats user refuses an auth file that is a symlink" {
+    stats_symlink_setup
+    run v-add-web-domain-stats-user $user $domain statsuser 'Passw0rd!2026' no
+    assert_failure
+    [ "$(cat "$STATS_CANARY")" = "canary" ]
+}
+
+@test "WEB: Add web domain stats user still writes an ordinary statistics login" {
+    stats_symlink_setup
+    rm -f "$STATS/auth.conf" "$STATS/.htaccess"
+    run v-add-web-domain-stats-user $user $domain statsuser 'Passw0rd!2026' no
+    assert_success
+    grep -q '^statsuser:' "$STATS/.htpasswd"
+    [ "$(stat -c '%a' "$STATS")" = "551" ]
+}
+
+@test "WEB: Add web domain stats user refuses a statistics directory that is a symlink" {
+    stats_symlink_setup
+    mv "$STATS" "$STATS.orig"
+    ln -s /tmp "$STATS"
+    run v-add-web-domain-stats-user $user $domain statsuser 'Passw0rd!2026' no
+    assert_failure
+}
+
+@test "WEB: Delete web domain stats user refuses a statistics directory that is a symlink" {
+    stats_symlink_setup
+    stats_ordinary_login
+    STATS_CANARY_DIR=$(mktemp -d /tmp/hst-stats-dir.XXXXXX)
+    printf 'canary\n' > "$STATS_CANARY_DIR/.htpasswd"
+    printf 'canary\n' > "$STATS_CANARY_DIR/.htaccess"
+    printf 'canary\n' > "$STATS_CANARY_DIR/auth.conf"
+    chown root:root "$STATS_CANARY_DIR" "$STATS_CANARY_DIR/.htpasswd" "$STATS_CANARY_DIR/.htaccess" "$STATS_CANARY_DIR/auth.conf"
+    chmod 700 "$STATS_CANARY_DIR"
+    mv "$STATS" "$STATS.orig"
+    ln -s "$STATS_CANARY_DIR" "$STATS"
+    run v-delete-web-domain-stats-user $user $domain no
+    assert_failure
+    [ "$(cat "$STATS_CANARY_DIR/.htpasswd")" = "canary" ]
+    [ "$(cat "$STATS_CANARY_DIR/.htaccess")" = "canary" ]
+    [ "$(cat "$STATS_CANARY_DIR/auth.conf")" = "canary" ]
+}
+
+@test "WEB: Delete web domain stats user still removes an ordinary statistics login" {
+    stats_symlink_setup
+    stats_ordinary_login
+    [ -f "$STATS/.htpasswd" ]
+    run v-delete-web-domain-stats-user $user $domain no
+    assert_success
+    [ ! -e "$STATS/.htpasswd" ]
+}
+
+@test "WEB: Delete web domain stats user unlinks a linked auth file without touching its target" {
+    stats_symlink_setup
+    stats_ordinary_login
+    rm -f "$STATS/.htpasswd"
+    ln -s "$STATS_CANARY" "$STATS/.htpasswd"
+    run v-delete-web-domain-stats-user $user $domain no
+    assert_success
+    [ ! -e "$STATS/.htpasswd" ]
+    [ "$(cat "$STATS_CANARY")" = "canary" ]
 }
 
 @test "WEB: Suspend web domain" {

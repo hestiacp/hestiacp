@@ -1952,6 +1952,17 @@ function check_ip_not_banned(){
     validate_webmail_domain $user $domain 'Welcome to Roundcube Webmail'
 }
 
+@test "Mail: Recount U_MAIL_SSL" {
+    # A wrong counter must be set back to the number of mail domains with SSL
+    sed -i "s/^U_MAIL_SSL=.*/U_MAIL_SSL='99'/" $HESTIA/data/users/$user/user.conf
+    ssl_domains=$(grep -c " SSL='yes'" $HESTIA/data/users/$user/mail.conf)
+    run v-update-user-counters $user
+    assert_success
+    refute_output
+    run grep "^U_MAIL_SSL=" $HESTIA/data/users/$user/user.conf
+    assert_output "U_MAIL_SSL='$ssl_domains'"
+}
+
 @test "MAIL: Add mail domain webmail client (SnappyMail)" {
     if [ -z "$(echo $WEBMAIL_SYSTEM | grep -w "snappymail")" ]; then
         skip "Webmail client SnappyMail not installed"

@@ -130,6 +130,10 @@ acl_check_mail:
   deny    condition = ${if eq{$sender_helo_name}{}}
           message   = HELO required before MAIL
 
+  # 1b. Local submissions (sendmail -bs) and trusted relay hosts
+  #     skip the HELO/DNS checks below
+  accept  hosts     = : +relay_from_hosts
+
   # 2. Reject HELO that is a bare IP address
   drop    !authenticated = *
           condition = ${if isip{$sender_helo_name}}

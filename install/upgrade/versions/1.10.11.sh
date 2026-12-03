@@ -62,6 +62,56 @@ if ! (
 	add_upgrade_message "The AppArmor rules for ftp backups could not be added or loaded. Check the upgrade log and the files /etc/apparmor.d/tnftp and /etc/apparmor.d/local/tnftp."
 fi
 
+# Start checking every X-Spam-Status header for the spam folder
+# A message can bring its own "X-Spam-Status: No" before the "Yes" that Exim
+# adds, and $h_X-Spam-Status: joins them with newlines, so match "Yes" at the
+# start of any line instead of only the first one.
+fix_exim_spam_status_multiline() {
+	local _xss_conf="/etc/exim4/exim4.conf.template"
+	local _xss_filter="/etc/exim4/system.filter"
+	local _xss_new
+
+	# Spam subject tag: only the unchanged default line
+	if [ -f "$_xss_filter" ] && grep -qxF 'if $h_X-Spam-Status: matches ^[Yy]es' "$_xss_filter"; then
+		echo "[ * ] Checking every X-Spam-Status header in the Exim system filter"
+		sed -i 's/^if \$h_X-Spam-Status: matches \^\[Yy\]es$/if $h_X-Spam-Status: matches "(?m)^[Yy]es"/' "$_xss_filter"
+	fi
+
+	# Spam folder router (localuser_spam). Already applied or changed: stay silent
+	if [ ! -f "$_xss_conf" ] || ! grep -qF '{$h_X-Spam-Status:}{\N^Yes\N}{yes}{no}' "$_xss_conf"; then
+		return 0
+	fi
+
+	echo "[ * ] Checking every X-Spam-Status header for the Exim spam folder"
+	_xss_new=$(mktemp) || return 1
+	sed 's/{\$h_X-Spam-Status:}{\\N^Yes\\N}{yes}{no}/{$h_X-Spam-Status:}{\\N(?m)^Yes\\N}{yes}{no}/' "$_xss_conf" > "$_xss_new"
+
+	# Check the new configuration before using it
+	if ! exim4 -C "$_xss_new" -bV > /dev/null 2>&1; then
+		rm -f "$_xss_new"
+		echo "[ ! ] Exim does not accept the new spam folder check, nothing was changed"
+		return 1
+	fi
+
+	# Keeps a copy in exim4.conf.template.vst.back and puts it back if Exim
+	# fails to restart
+	if ! $BIN/v-change-sys-service-config "$_xss_new" exim4 yes > /dev/null 2>&1; then
+		rm -f "$_xss_new"
+		echo "[ ! ] Exim failed to restart with the new spam folder check, the previous configuration was restored"
+		$BIN/v-restart-service exim4 > /dev/null 2>&1
+		return 1
+	fi
+	rm -f "$_xss_new"
+	return 0
+}
+
+if ! fix_exim_spam_status_multiline; then
+	add_upgrade_message "The spam folder check in /etc/exim4/exim4.conf.template could not be updated to read every X-Spam-Status header. Mail keeps working as before. Check the upgrade log for details."
+fi
+unset -f fix_exim_spam_status_multiline 2> /dev/null || true
+
+# End checking every X-Spam-Status header for the spam folder
+
 # Start allowing local submissions in Exim HELO checks
 fix_exim_helo_local_submissions() {
 	local _xhl_conf="${1:-/etc/exim4/exim4.conf.template}"

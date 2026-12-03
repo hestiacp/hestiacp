@@ -209,3 +209,91 @@ fix_exim_helo_local_submissions || echo "[ ! ] Exim local submissions fix was no
 unset -f fix_exim_helo_local_submissions _xhl_build_pattern _xhl_apply_and_restart_exim 2> /dev/null || true
 
 # End allowing local submissions in Exim HELO checks
+
+# Start RFC 3834 checks for mailbox autoreplies
+# Existing setups keep their old exim4.conf.template: add the same lines as
+# the install templates to the autoreplay router and the userautoreply transport.
+fix_exim_autoreply_rfc3834() {
+	local _xar_conf="${1:-/etc/exim4/exim4.conf.template}"
+	local _xar_cond _xar_once_plain _xar_once_lookup _xar_new
+
+	if [ ! -f "$_xar_conf" ]; then
+		return 0
+	fi
+
+	# Already applied: nothing to do, so stay silent
+	if grep -q 'def:h_List-Id:' "$_xar_conf"; then
+		return 0
+	fi
+
+	echo "[ * ] Adding RFC 3834 checks to Exim autoreplies"
+
+	_xar_cond=$(
+		cat << 'EOF'
+  # RFC 3834: do not auto-reply to bounces, automatic or bulk mail, mailing lists or spam
+  condition = ${if or{ \
+      {eq{$sender_address}{}} \
+      {match{$sender_address_local_part}{\N(?i)^(mailer-daemon|postmaster|no-?reply|do-?not-?reply|bounces?)([-+.].*)?$\N}} \
+      {and{{def:h_Auto-Submitted:}{!match{$h_Auto-Submitted:}{\N(?i)^\s*no\s*$\N}}}} \
+      {match{$h_Precedence:}{\N(?i)\b(bulk|list|junk)\b\N}} \
+      {def:h_List-Id:} \
+      {def:h_List-Unsubscribe:} \
+      {match{$h_X-Spam-Status:}{\N(?m)^Yes\N}} \
+    }{no}{yes}}
+EOF
+	)
+	# Templates for Exim 4.94 and later look up the domain and the account,
+	# so the file name is untainted
+	_xar_once_plain='/var/spool/exim4/autoreply.${local_part}@$domain'
+	_xar_once_lookup='/var/spool/exim4/autoreply.${extract{1}{:}{${lookup{$local_part}lsearch{/etc/exim4/domains/${lookup{$domain}dsearch{/etc/exim4/domains/}}/accounts}}}}@${lookup{$domain}dsearch{/etc/exim4/domains/}}'
+
+	_xar_new=$(mktemp) || return 1
+
+	# Insert after the "condition = ${if exists{" line of autoreplay and after
+	# the "to =" line of userautoreply. Fail unless each is found exactly once.
+	if ! XAR_COND="$_xar_cond" XAR_ONCE_PLAIN="$_xar_once_plain" XAR_ONCE_LOOKUP="$_xar_once_lookup" awk '
+		/^[^[:space:]#][^[:space:]]*:[[:space:]]*$/ { block = $1 }
+		{ print }
+		block == "autoreplay:" && $1 == "condition" && index($0, "${if exists{") {
+			print ENVIRON["XAR_COND"]
+			cond++
+		}
+		block == "userautoreply:" && $1 == "file" { lookup = index($0, "dsearch") }
+		block == "userautoreply:" && $1 == "to" {
+			print "  # At most one auto-reply per sender and per day for each mailbox"
+			print "  once = " (lookup ? ENVIRON["XAR_ONCE_LOOKUP"] : ENVIRON["XAR_ONCE_PLAIN"])
+			print "  once_repeat = 1d"
+			once++
+		}
+		END { exit !(cond == 1 && once == 1) }
+	' "$_xar_conf" > "$_xar_new"; then
+		rm -f "$_xar_new"
+		echo "[ ! ] Exim autoreply router or transport not found as expected, nothing was changed"
+		return 1
+	fi
+
+	# Check the new configuration before using it
+	if ! exim4 -C "$_xar_new" -bV > /dev/null 2>&1; then
+		rm -f "$_xar_new"
+		echo "[ ! ] Exim does not accept the new autoreply configuration, nothing was changed"
+		return 1
+	fi
+
+	# Keeps a copy in exim4.conf.template.vst.back and puts it back if Exim
+	# fails to restart
+	if ! $BIN/v-change-sys-service-config "$_xar_new" exim4 yes > /dev/null 2>&1; then
+		rm -f "$_xar_new"
+		echo "[ ! ] Exim failed to restart with the autoreply checks, the previous configuration was restored"
+		$BIN/v-restart-service exim4 > /dev/null 2>&1
+		return 1
+	fi
+	rm -f "$_xar_new"
+	return 0
+}
+
+if ! fix_exim_autoreply_rfc3834; then
+	add_upgrade_message "The RFC 3834 checks for mail autoreplies could not be added to /etc/exim4/exim4.conf.template. Autoreplies keep working as before. Check the upgrade log for details."
+fi
+unset -f fix_exim_autoreply_rfc3834 2> /dev/null || true
+
+# End RFC 3834 checks for mailbox autoreplies

@@ -359,6 +359,16 @@ autoreplay:
   driver = accept
   require_files = /etc/exim4/domains/${lookup{$domain}dsearch{/etc/exim4/domains/}}/autoreply.${local_part}.msg
   condition = ${if exists{/etc/exim4/domains/${lookup{$domain}dsearch{/etc/exim4/domains/}}/autoreply.${local_part}.msg}{yes}{no}}
+  # RFC 3834: do not auto-reply to bounces, automatic or bulk mail, mailing lists or spam
+  condition = ${if or{ \
+      {eq{$sender_address}{}} \
+      {match{$sender_address_local_part}{\N(?i)^(mailer-daemon|postmaster|no-?reply|do-?not-?reply|bounces?)([-+.].*)?$\N}} \
+      {and{{def:h_Auto-Submitted:}{!match{$h_Auto-Submitted:}{\N(?i)^\s*no\s*$\N}}}} \
+      {match{$h_Precedence:}{\N(?i)\b(bulk|list|junk)\b\N}} \
+      {def:h_List-Id:} \
+      {def:h_List-Unsubscribe:} \
+      {match{$h_X-Spam-Status:}{\N(?m)^Yes\N}} \
+    }{no}{yes}}
   retry_use_local_part
   transport = userautoreply
   unseen
@@ -518,6 +528,9 @@ userautoreply:
   headers = Content-Type: text/plain; charset=utf-8;\nContent-Transfer-Encoding: 8bit
   subject = "${if def:h_Subject: {Autoreply: \"${rfc2047:$h_Subject:}\"} {Autoreply Message}}"
   to = "${sender_address}"
+  # At most one auto-reply per sender and per day for each mailbox
+  once = /var/spool/exim4/autoreply.${extract{1}{:}{${lookup{$local_part}lsearch{/etc/exim4/domains/${lookup{$domain}dsearch{/etc/exim4/domains/}}/accounts}}}}@${lookup{$domain}dsearch{/etc/exim4/domains/}}
+  once_repeat = 1d
 
 devnull:
   driver = appendfile

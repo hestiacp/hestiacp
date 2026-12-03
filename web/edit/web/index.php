@@ -1283,6 +1283,13 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 					if (!empty($v_ftp_user_data["v_ftp_email"]) && empty($_SESSION["error_msg"])) {
 						$to = $v_ftp_user_data["v_ftp_email"];
 						$template = get_email_template("ftp_credentials", $_SESSION["language"]);
+						// Older name of this template, still read so existing files keep working
+						if (empty($template)) {
+							$template = get_email_template(
+								"ftpaccount_created",
+								$_SESSION["language"],
+							);
+						}
 						$hostname = get_hostname();
 						$from = !empty($_SESSION["FROM_EMAIL"])
 							? $_SESSION["FROM_EMAIL"]
@@ -1290,10 +1297,6 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 						$from_name = !empty($_SESSION["FROM_NAME"])
 							? $_SESSION["FROM_NAME"]
 							: $_SESSION["APP_NAME"];
-						$template = get_email_template(
-							"ftpaccount_created",
-							$data[$user]["LANGUAGE"],
-						);
 						if (!empty($template)) {
 							preg_match("/<subject>(.*?)<\/subject>/si", $template, $matches);
 							$subject = $matches[1];
@@ -1458,6 +1461,10 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 				if (!empty($v_ftp_user_data["v_ftp_email"]) && empty($_SESSION["error_msg"])) {
 					$to = $v_ftp_user_data["v_ftp_email"];
 					$template = get_email_template("ftp_credentials", $_SESSION["language"]);
+					// Older name of this template, still read so existing files keep working
+					if (empty($template)) {
+						$template = get_email_template("ftpaccount_created", $_SESSION["language"]);
+					}
 					$hostname = get_hostname();
 					$from = !empty($_SESSION["FROM_EMAIL"])
 						? $_SESSION["FROM_EMAIL"]
@@ -1465,7 +1472,6 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 					$from_name = !empty($_SESSION["FROM_NAME"])
 						? $_SESSION["FROM_NAME"]
 						: $_SESSION["APP_NAME"];
-					$template = get_email_template("ftpaccount_created", $data[$user]["LANGUAGE"]);
 					if (!empty($template)) {
 						preg_match("/<subject>(.*?)<\/subject>/si", $template, $matches);
 						$subject = $matches[1];

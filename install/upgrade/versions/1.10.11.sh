@@ -238,7 +238,7 @@ fix_exim_autoreply_rfc3834() {
       {match{$h_Precedence:}{\N(?i)\b(bulk|list|junk)\b\N}} \
       {def:h_List-Id:} \
       {def:h_List-Unsubscribe:} \
-      {match{$h_X-Spam-Status:}{\N^Yes\N}} \
+      {match{$h_X-Spam-Status:}{\N(?m)^Yes\N}} \
     }{no}{yes}}
 EOF
 	)

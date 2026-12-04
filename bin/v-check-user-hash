@@ -110,6 +110,6 @@ fi
 #----------------------------------------------------------#
 
 # Logging
-echo "$date $time $user $ip46 successfully logged in" >> $HESTIA/log/auth.log
+echo "$date $time $user $ip46 verified password" >> $HESTIA/log/auth.log
 
 exit

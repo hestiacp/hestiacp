@@ -342,7 +342,8 @@ function authenticate_user($user, $password, $twofa = "") {
 						" success " .
 						$v_session_id .
 						" " .
-						$v_user_agent,
+						$v_user_agent .
+						" yes",
 					$output,
 					$return_var,
 				);

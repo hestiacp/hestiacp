@@ -205,8 +205,7 @@ if ($csrf_valid && !empty($_POST["user"]) && !empty($_POST["code"]) && !empty($_
 						sleep(5);
 						$error = _("An internal error occurred");
 					} else {
-						$_SESSION["user"] = $_POST["user"];
-						header("Location: /");
+						header("Location: /login/");
 						exit();
 					}
 				} else {

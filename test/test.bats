@@ -2454,6 +2454,53 @@ function stats_ordinary_login() {
 }
 
 #----------------------------------------------------------#
+#     DB password refused by the server                    #
+#----------------------------------------------------------#
+# With a password policy (here MariaDB's simple_password_check: 8 characters,
+# a digit, upper and lower case and a special character), the server can refuse
+# the password. Hestia must report it and not leave half-done changes behind.
+
+function mysql_policy_loaded() {
+    mysql_root_query "SELECT PLUGIN_STATUS FROM information_schema.PLUGINS WHERE PLUGIN_NAME = 'simple_password_check'" | grep -q ACTIVE
+}
+
+@test "MYSQL password policy: Load simple_password_check" {
+    mysql_root_query "INSTALL SONAME 'simple_password_check'" || skip "simple_password_check is not available"
+    run mysql_policy_loaded
+    assert_success
+}
+
+@test "MYSQL password policy: Add database with a refused password" {
+    mysql_policy_loaded || skip "simple_password_check is not loaded"
+    run v-add-database $user policy_db policy_user abcdefgh mysql
+    assert_failure $E_DB
+    # No database left without its user
+    run mysql_root_query "SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = '${user}_policy_db'"
+    assert_output "0"
+    run v-list-database $user "${user}_policy_db"
+    assert_failure $E_NOTEXIST
+}
+
+@test "MYSQL password policy: Change to a refused password keeps the old one" {
+    mysql_policy_loaded || skip "simple_password_check is not loaded"
+    run v-add-database $user policy_db policy_user 'Abcd-1234' mysql
+    assert_success
+    run v-change-database-password $user "${user}_policy_db" abcdefgh
+    assert_failure $E_DB
+    run mysql_user_can_use "${user}_policy_user" 'Abcd-1234' "${user}_policy_db"
+    assert_success
+    run mysql_user_can_use "${user}_policy_user" abcdefgh "${user}_policy_db"
+    assert_failure
+}
+
+@test "MYSQL password policy: Clean up" {
+    v-delete-database $user "${user}_policy_db" > /dev/null 2>&1 || true
+    mysql_root_query "UNINSTALL SONAME 'simple_password_check'" || true
+    run mysql_policy_loaded
+    assert_failure
+}
+
+#----------------------------------------------------------#
 #     DB grants: "_" must not act as a wildcard            #
 #----------------------------------------------------------#
 # A GRANT on `test-5285_wc_db`.* with an unescaped name also covers

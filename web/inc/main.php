@@ -527,8 +527,21 @@ function send_email($to, $subject, $mailtext, $from, $from_name, $to_name = "") 
 
 	$mail->CharSet = "utf-8";
 	$mail->Subject = $subject;
-	$content = $mailtext;
-	$content = nl2br($content);
+	$content = nl2br($mailtext);
+	// Optional layout around every e-mail: data/templates/email/[language/]layout.html,
+	// with {{content}} where the message goes. A template that is already a whole
+	// HTML page is sent as it is.
+	if (stripos($mailtext, "<html") === false) {
+		$layout = get_email_template("layout", $_SESSION["language"] ?? "");
+		if (!empty($layout) && str_contains($layout, "{{content}}")) {
+			$content = translate_email($layout, [
+				"subject" => htmlentities(trim($subject)),
+				"appname" => htmlentities($_SESSION["APP_NAME"] ?? ""),
+				"hostname" => htmlentities(get_hostname()),
+				"content" => $content,
+			]);
+		}
+	}
 	$mail->MsgHTML($content);
 	$mail->Send();
 }

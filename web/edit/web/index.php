@@ -1283,13 +1283,6 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 					if (!empty($v_ftp_user_data["v_ftp_email"]) && empty($_SESSION["error_msg"])) {
 						$to = $v_ftp_user_data["v_ftp_email"];
 						$template = get_email_template("ftp_credentials", $_SESSION["language"]);
-						// Older name of this template, still read so existing files keep working
-						if (empty($template)) {
-							$template = get_email_template(
-								"ftpaccount_created",
-								$_SESSION["language"],
-							);
-						}
 						$hostname = get_hostname();
 						$from = !empty($_SESSION["FROM_EMAIL"])
 							? $_SESSION["FROM_EMAIL"]
@@ -1461,10 +1454,6 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 				if (!empty($v_ftp_user_data["v_ftp_email"]) && empty($_SESSION["error_msg"])) {
 					$to = $v_ftp_user_data["v_ftp_email"];
 					$template = get_email_template("ftp_credentials", $_SESSION["language"]);
-					// Older name of this template, still read so existing files keep working
-					if (empty($template)) {
-						$template = get_email_template("ftpaccount_created", $_SESSION["language"]);
-					}
 					$hostname = get_hostname();
 					$from = !empty($_SESSION["FROM_EMAIL"])
 						? $_SESSION["FROM_EMAIL"]

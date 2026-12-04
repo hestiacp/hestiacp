@@ -51,6 +51,13 @@ check_hestia_demo_mode
 get_domain_values 'mail'
 accounts=$(wc -l "$USER_DATA/mail/$domain.conf" | cut -f 1 -d ' ')
 
+# Delete SSL certificates and configuration
+# Must run before the mail config directory is removed: it restarts the
+# web/proxy server, and the webmail vhosts must still exist at that point
+if [ "$SSL" = 'yes' ] || [ -e "$HOMEDIR/$user/conf/mail/$domain/ssl/$domain.crt" ]; then
+	$BIN/v-delete-mail-domain-ssl "$user" "$domain"
+fi
+
 # Deleting exim configuration files
 if [[ "$MAIL_SYSTEM" =~ exim ]]; then
 	rm -f /etc/$MAIL_SYSTEM/domains/$domain_idn
@@ -70,11 +77,6 @@ if [ "$DKIM" = 'yes' ] && [ -e "$USER_DATA/dns/$domain.conf" ]; then
 	for id in $dkim_records; do
 		$BIN/v-delete-dns-record "$user" "$domain" "$id" '' 'yes'
 	done
-fi
-
-# Delete SSL certificates and configuration
-if [ "$SSL" = 'yes' ] || [ -e "$HOMEDIR/$user/conf/mail/$domain/ssl/$domain.crt" ]; then
-	$BIN/v-delete-mail-domain-ssl "$user" "$domain"
 fi
 
 # Delete webmail configuration if it exists

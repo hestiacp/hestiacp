@@ -42,7 +42,7 @@ E-mail templates live in `/usr/local/hestia/data/templates/email/` and are kept 
 
 ### One e-mail
 
-These e-mails, sent from the web interface, can be replaced: `account_ready`, `reset_password`, `email_credentials`, `database_credentials` and `ftpaccount_created` (the FTP e-mail; its example is `ftp_credentials.html`). The first `<subject>…</subject>` in the file is the subject. Words between double braces, such as `{{user}}`, are filled in by Hestia; the examples show the ones each e-mail has.
+These e-mails, sent from the web interface, can be replaced: `account_ready`, `reset_password`, `email_credentials`, `database_credentials` and `ftp_credentials`. The first `<subject>…</subject>` in the file is the subject. Words between double braces, such as `{{user}}`, are filled in by Hestia; the examples show the ones each e-mail has.
 
 Every line break in a template becomes a line break in the e-mail. Write an HTML template on one line, or it will have extra empty lines.
 

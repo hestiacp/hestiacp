@@ -80,9 +80,10 @@ if [ -z "$mail" ]; then
 else
 	$BIN/v-delete-mail-domain-ssl "$user" "$domain" "$restart" > /dev/null 2>&1
 fi
+rc=$?
 
-if [ $? -ne "$E_NOTEXIST" ]; then
-	check_result $? "SSL delete" > /dev/null
+if [ "$rc" -ne "$E_NOTEXIST" ]; then
+	check_result "$rc" "SSL delete" > /dev/null
 fi
 
 #----------------------------------------------------------#

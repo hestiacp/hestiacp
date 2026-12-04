@@ -77,41 +77,16 @@ fi
 # Delete SSL
 if [ -z "$mail" ]; then
 	$BIN/v-delete-web-domain-ssl "$user" "$domain" "$restart" > /dev/null 2>&1
+	check_result $? "Web SSL delete failed" > /dev/null
 else
 	$BIN/v-delete-mail-domain-ssl "$user" "$domain" "$restart" > /dev/null 2>&1
-fi
-
-if [ $? -ne "$E_NOTEXIST" ]; then
-	check_result $? "SSL delete" > /dev/null
+	check_result $? "Mail SSL delete failed" > /dev/null
 fi
 
 #----------------------------------------------------------#
 #                       Hestia                             #
 #----------------------------------------------------------#
 
-# Updating letsencrypt flag
-if [ -z "$mail" ]; then
-	update_object_value 'web' 'DOMAIN' "$domain" '$LETSENCRYPT' 'no'
-else
-	update_object_value 'mail' 'DOMAIN' "$domain" '$LETSENCRYPT' 'no'
-fi
-
-# Restarting web
-$BIN/v-restart-web "$restart"
-check_result $? "Web restart failed" > /dev/null
-
-if [ -n "$PROXY_SYSTEM" ]; then
-	$BIN/v-restart-web "$restart" > /dev/null
-	check_result $? "Proxy restart failed" > /dev/null
-fi
-
-if [ -n "$mail" ]; then
-	# Restarting mail
-	$BIN/v-restart-mail "$restart"
-	check_result $? "Mail restart failed" > /dev/null
-fi
-
 # Logging
 log_event "$OK" "$ARGUMENTS"
-
 exit

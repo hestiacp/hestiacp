@@ -366,6 +366,12 @@ function check_ip_not_banned(){
 	assert_output --partial 'Error: invalid user format'
 }
 
+@test "User: Add new user Failed 8" {
+	run v-add-user 'ja|ap'  $user $user@hestiacp2.com default "Super Test"
+	assert_failure $E_INVALID
+	assert_output --partial 'Error: invalid user format'
+}
+
 
 @test "User: Add new user Success 1" {
 	run v-add-user 'jaap01'  $user $user@hestiacp2.com default "Super Test"
@@ -733,6 +739,16 @@ function check_ip_not_banned(){
   if [ -e "$authlog.bats" ]; then mv "$authlog.bats" "$authlog"; fi
   assert_failure $E_FORBIDEN
   assert_file_empty "$target"
+}
+
+@test "Access key: Invalid key with newline is not injected in auth.log" {
+  marker="INJECTED$(random 12)"
+  ip="192.168.3.$((RANDOM % 254 + 1))"
+  run v-check-access-key $'abc\n2026-01-01 00:00:00 '"$marker"' 127.0.0.1 v-list-users successfully launched' secret v-list-users "$ip"
+  assert_failure $E_PASSWORD
+  assert_output --partial "Error:"
+  refute grep -q "$marker" "$HESTIA/log/auth.log"
+  assert_file_contains "$HESTIA/log/auth.log" " api $ip failed to login"
 }
 
 #----------------------------------------------------------#
@@ -2950,6 +2966,16 @@ echo   "1.2.3.4" >> $HESTIA/data/firewall/excludes.conf
   run v-list-user-backups $user plain
   assert_success
   assert_output --partial "$user"
+}
+
+@test "Backup: Invalid backup name" {
+  run v-delete-user-backup $user "../../etc/passwd"
+  assert_failure $E_INVALID
+  assert_output --partial 'Error: invalid backup format'
+
+  run v-delete-user-backup $user "$user.2026-12-03.tar;id"
+  assert_failure $E_INVALID
+  assert_output --partial 'Error: invalid backup format'
 }
 
 @test "Backup: Delete backups" {

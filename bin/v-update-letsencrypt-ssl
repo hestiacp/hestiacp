@@ -123,6 +123,10 @@ for user in $("$BIN/v-list-users" list); do
 				((fail_counter++))
 				update_object_value 'web' 'DOMAIN' "$domain" '$LETSENCRYPT_FAIL_COUNT' "$fail_counter"
 			else
+				# Reset fail counter to 0
+				if [[ -n "$fail_counter" ]]; then
+					update_object_value 'web' 'DOMAIN' "$domain" '$LETSENCRYPT_FAIL_COUNT' '0'
+				fi
 				$BIN/v-log-action "$user" "Info" "Web" "Let's Encrypt SSL certificate renewed (Domain: $domain)."
 			fi
 
@@ -184,7 +188,7 @@ for user in $("$BIN/v-list-users" list); do
 			else
 				# Reset fail counter to 0
 				if [[ -n "$fail_counter" ]]; then
-					update_object_value 'web' 'DOMAIN' "$domain" '$LETSENCRYPT_FAIL_COUNT' '0'
+					update_object_value 'mail' 'DOMAIN' "$domain" '$LETSENCRYPT_FAIL_COUNT' '0'
 				fi
 				$BIN/v-log-action "$user" "Info" "Web" "Let's Encrypt SSL certificate renewed (Domain: $domain)."
 			fi

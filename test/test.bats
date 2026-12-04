@@ -366,6 +366,12 @@ function check_ip_not_banned(){
 	assert_output --partial 'Error: invalid user format'
 }
 
+@test "User: Add new user Failed 8" {
+	run v-add-user 'ja|ap'  $user $user@hestiacp2.com default "Super Test"
+	assert_failure $E_INVALID
+	assert_output --partial 'Error: invalid user format'
+}
+
 
 @test "User: Add new user Success 1" {
 	run v-add-user 'jaap01'  $user $user@hestiacp2.com default "Super Test"
@@ -2960,6 +2966,16 @@ echo   "1.2.3.4" >> $HESTIA/data/firewall/excludes.conf
   run v-list-user-backups $user plain
   assert_success
   assert_output --partial "$user"
+}
+
+@test "Backup: Invalid backup name" {
+  run v-delete-user-backup $user "../../etc/passwd"
+  assert_failure $E_INVALID
+  assert_output --partial 'Error: invalid backup format'
+
+  run v-delete-user-backup $user "$user.2026-12-03.tar;id"
+  assert_failure $E_INVALID
+  assert_output --partial 'Error: invalid backup format'
 }
 
 @test "Backup: Delete backups" {

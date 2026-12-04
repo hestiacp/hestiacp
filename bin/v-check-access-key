@@ -58,9 +58,14 @@ shell_list() {
 abort_missmatch() {
 	echo "Error: $2"
 
-	# Check if access_key_id max 20 chars and only contains alphanumeric characters
-	if [[ ! $access_key_id =~ ^[A-Za-z0-9]{1,20}$ ]]; then
+	# Check if access_key_id is exactly 20 alphanumeric characters
+	if [[ ! $access_key_id =~ ^[A-Za-z0-9]{20}$ ]]; then
 		access_key_id="api"
+	fi
+
+	# Check if ip46 only contains IPv4/IPv6 characters, so it cannot inject log lines
+	if [[ ! $ip46 =~ ^[0-9A-Fa-f.:]{1,45}$ ]]; then
+		ip46="invalid"
 	fi
 
 	echo "$date $time ${access_key_id:-api} $ip46 failed to login" >> $HESTIA/log/auth.log

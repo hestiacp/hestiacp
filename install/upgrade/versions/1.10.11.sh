@@ -347,3 +347,11 @@ fi
 unset -f fix_exim_autoreply_rfc3834 2> /dev/null || true
 
 # End RFC 3834 checks for mailbox autoreplies
+
+# Ensure ProFTPD AppArmor local rules allow listing ~/web and capability chown (#6047)
+if [[ "$FTP_SYSTEM" =~ proftpd ]] && [[ -e /etc/apparmor.d/proftpd || -L /etc/apparmor.d/proftpd ]]; then
+	(
+		source "$HESTIA/func/syshealth.sh"
+		add_proftpd_apparmor_rules --restart
+	) || true
+fi

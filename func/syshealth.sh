@@ -664,3 +664,82 @@ syshealth_adapt_nginx_resolver() {
 		fi
 	fi
 }
+
+# Ensure ProFTPD AppArmor local rules allow certificates, socket, ~/web listing,
+# and capability chown (#6047). Set PROFTPD_APPARMOR_PROFILE or
+# PROFTPD_APPARMOR_LOCAL to override paths. Pass --restart to restart proftpd
+# when rules change.
+add_proftpd_apparmor_rules() {
+	local profile="${PROFTPD_APPARMOR_PROFILE:-/etc/apparmor.d/proftpd}"
+	local rules_file="${PROFTPD_APPARMOR_LOCAL:-/etc/apparmor.d/local/proftpd}"
+	local local_dir
+	local_dir="$(dirname "$rules_file")"
+	local restart_on_change=false
+	local tmp_file ok=true missing=false rule
+
+	PROFTPD_APPARMOR_UPDATED=false
+	if [ "${1:-}" = "--restart" ]; then
+		restart_on_change=true
+	fi
+
+	if [[ -L "$profile" || -L "$local_dir" || -L "$rules_file" ]]; then
+		echo "[ ! ] Warning: Refusing to follow symlink under /etc/apparmor.d for proftpd" >&2
+		return 1
+	fi
+
+	local -a rules=(
+		"# Configuration added by Hestia"
+		"/usr/local/hestia/ssl/certificate.crt r,"
+		"/usr/local/hestia/ssl/certificate.key r,"
+		"/run/proftpd.sock rw,"
+		"@{HOME}/web/ r,"
+		"capability chown,"
+	)
+
+	if [[ ! -f "$rules_file" ]]; then
+		missing=true
+	else
+		for rule in "${rules[@]}"; do
+			if ! grep -qxF -- "$rule" "$rules_file"; then
+				missing=true
+				break
+			fi
+		done
+	fi
+	[[ "$missing" = true ]] || return 0
+
+	if ! mkdir -p "$local_dir" || [[ -L "$local_dir" ]] || ! tmp_file="$(umask 077 && mktemp "$local_dir/.proftpd.XXXXXX")"; then
+		echo "[ ! ] Warning: Failed to update AppArmor rules for ProFTPd" >&2
+		return 1
+	fi
+
+	if [[ -f "$rules_file" ]]; then
+		if ! cat "$rules_file" > "$tmp_file"; then
+			ok=false
+		elif [[ -s "$tmp_file" ]] && [[ -n "$(tail -c 1 "$tmp_file")" ]]; then
+			printf '\n' >> "$tmp_file" || ok=false
+		fi
+	fi
+
+	for rule in "${rules[@]}"; do
+		if [[ "$ok" = true ]] && ! grep -qxF -- "$rule" "$tmp_file"; then
+			printf '%s\n' "$rule" >> "$tmp_file" || ok=false
+		fi
+	done
+
+	if [[ "$ok" = true ]] && chmod 644 "$tmp_file" && [[ ! -L "$rules_file" ]] && mv -f "$tmp_file" "$rules_file"; then
+		echo "[ + ] Updating AppArmor rules for ProFTPd"
+		PROFTPD_APPARMOR_UPDATED=true
+		if command -v apparmor_parser > /dev/null 2>&1 && [[ -f "$profile" ]]; then
+			apparmor_parser -r "$profile" > /dev/null 2>&1 || true
+		fi
+		if [[ "$restart_on_change" = true ]] && command -v systemctl > /dev/null 2>&1; then
+			systemctl restart proftpd > /dev/null 2>&1 || true
+		fi
+		return 0
+	fi
+
+	rm -f "$tmp_file"
+	echo "[ ! ] Warning: Failed to update AppArmor rules for ProFTPd" >&2
+	return 1
+}

@@ -372,29 +372,49 @@ if [ -n "$WEB_SYSTEM" ] && [ "$WEB" != '*' ]; then
 		fi
 
 		# Define exclude arguments
-		exclusion=$(echo -e "$WEB" | tr ',' '\n' | grep "^$domain\|\*:")
 		set -f
 		fargs=()
 		fargs+=(--exclude='./logs/*')
-		if [ -n "$exclusion" ]; then
+		# Every exclusion entry is handled on its own, so that a glob in a path
+		# is never mistaken for the '*' that stands for all domains.
+		for exclusion in $(echo -e "$WEB" | tr ',' '\n'); do
+			[ -z "$exclusion" ] && continue
 
-			if [[ "$exclusion" =~ '*' ]]; then
-				exclusion="${exclusion/\*/$domain}"
+			# The domain part is everything before the first ':'
+			exclusion_domain="${exclusion%%:*}"
+			if [ "$exclusion_domain" = '*' ]; then
+				# Applies to every domain
+				exclusion_paths="${exclusion#*:}"
+			elif [ "$exclusion_domain" = "$domain" ]; then
+				exclusion_paths="${exclusion#*:}"
+			else
+				continue
 			fi
 
-			xdirs="$(echo -e "$exclusion" | tr ':' '\n' | grep -v $domain)"
-			for xpath in $xdirs; do
-				if [ -d "$xpath" ]; then
-					fargs+=(--exclude=$xpath/*)
+			# An entry without a path excludes the domain itself, that case is
+			# handled further up
+			[ "$exclusion_paths" = "$exclusion" ] && continue
+			[ -z "$exclusion_paths" ] && continue
+
+			for xpath in $(echo -e "$exclusion_paths" | tr ':' '\n'); do
+				[ -z "$xpath" ] && continue
+				if [[ "$xpath" == *'*'* || "$xpath" == *'?'* || "$xpath" == *'['* ]]; then
+					# A pattern is handed over to tar as is, tar matches it
+					# against the file names it walks
+					fargs+=(--exclude="$xpath")
+					echo "$(date "+%F %T") excluding pattern $xpath"
+					msg="$msg\n$(date "+%F %T") excluding pattern $xpath"
+				elif [ -d "$xpath" ]; then
+					fargs+=(--exclude="$xpath"/*)
 					echo "$(date "+%F %T") excluding directory $xpath"
 					msg="$msg\n$(date "+%F %T") excluding directory $xpath"
 				else
 					echo "$(date "+%F %T") excluding file $xpath"
 					msg="$msg\n$(date "+%F %T") excluding file $xpath"
-					fargs+=(--exclude=$xpath)
+					fargs+=(--exclude="$xpath")
 				fi
 			done
-		fi
+		done
 		set +f
 
 		# Backup files

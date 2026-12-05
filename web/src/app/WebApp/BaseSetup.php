@@ -46,9 +46,8 @@ abstract class BaseSetup implements InstallerInterface
     {
         $this->appcontext->deleteFile($target->getDocRoot('robots.txt'));
         $this->appcontext->deleteFile($target->getDocRoot('index.html'));
-
-        $this->retrieveResources($target, $options);
         $this->setupDatabase($target->database);
+        $this->retrieveResources($target, $options);
         $this->setupWebServer($target->domain->domainName, $options['php_version']);
         $this->setupApplication($target, $options);
     }

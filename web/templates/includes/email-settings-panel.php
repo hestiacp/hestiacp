@@ -91,7 +91,7 @@
 			<?php } ?>
 		</ul>
 	<?php } ?>
-	<?php if (is_firewall_tcp_port_open(465) || is_firewall_tcp_port_open(587) || is_firewall_tcp_port_open(25)) { ?>
+	<?php if (is_firewall_tcp_port_open(465) || is_firewall_tcp_port_open(587)) { ?>
 		<h2 class="u-text-H3 u-mb10"><?= _("SMTP Settings") ?></h2>
 		<ul class="values-list">
 			<li class="values-list-item">
@@ -108,12 +108,6 @@
 				<li class="values-list-item">
 					<span class="values-list-label">STARTTLS</span>
 					<span class="values-list-value"><?= _("Port") ?> 587</span>
-				</li>
-			<?php } ?>
-			<?php if (is_firewall_tcp_port_open(25)) { ?>
-				<li class="values-list-item">
-					<span class="values-list-label"><?= _("No encryption") ?></span>
-					<span class="values-list-value"><?= _("Port") ?> 25</span>
 				</li>
 			<?php } ?>
 		</ul>

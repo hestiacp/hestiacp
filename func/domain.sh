@@ -1273,16 +1273,19 @@ process_quic_reuseport_ip() {
 	is_nginx_http3_supported || return 0
 	grep -qE '^\s*listen\s+\S+\s+quic\b' "$conf" && return 0
 	listen=$(grep -E '^\s*listen\s.*\bdefault_server\b' "$conf" | grep -m1 -E '\bssl\b' | awk '{print $2}')
-	[ -n "$listen" ] || return 0
+	# Only "address:port" listeners: a bare port can't be split into both
+	[[ "$listen" == *:* ]] || return 0
 	is_quic_port_free "${listen%:*}" "${listen##*:}" || return 0
 
 	backup=$(mktemp)
 	cat "$conf" > "$backup"
 	sed -i -E '/^\s*listen\s+\S+\s.*\bdefault_server\b.*\bssl\b|^\s*listen\s+\S+\s.*\bssl\b.*\bdefault_server\b/{h;s/^(\s*listen\s+)(\S+).*/\1\2 quic reuseport;/;G}' "$conf"
 
-	# The admin may already set "reuseport" for this address in a custom config.
-	# A second one is an error that keeps nginx from starting, so leave it there.
-	if nginx -t 2>&1 | grep -q 'duplicate listen options'; then
+	# Keep the change only if nginx still accepts the configuration. The admin
+	# may already set "reuseport" for this address in a custom config, and a
+	# second one is a "duplicate listen options" error that keeps nginx from
+	# starting; any other failure must not be left behind either.
+	if ! nginx -t > /dev/null 2>&1; then
 		cat "$backup" > "$conf"
 	fi
 	rm -f "$backup"
@@ -1325,6 +1328,8 @@ write_web_http3_config() {
 
 	# Address and port of the first SSL listener of the rendered template
 	listen=$(grep -m1 -oE '^\s*listen\s+[^ ;]+\s[^;]*\bssl\b' "$sconf" | awk '{print $2}')
+	# A listener without an address ("listen 443 ssl;") would give "443:443"
+	[[ "$listen" == *:* ]] || return 0
 	address="${listen%:*}"
 	port="${listen##*:}"
 	if [ -z "$address" ] || ! [[ "$port" =~ ^[0-9]+$ ]] \

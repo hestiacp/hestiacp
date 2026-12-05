@@ -66,6 +66,18 @@ if (!empty($v_ssl)) {
 	$v_ssl_hsts = $data[$v_domain]["SSL_HSTS"];
 }
 $v_ssl_http3 = $data[$v_domain]["SSL_HTTP3"] ?? "no";
+
+// HTTP/3 needs nginx built with the http_v3_module. A domain that already has it
+// keeps the option visible, so that it can still be disabled.
+$v_http3_available = $v_ssl_http3 == "yes";
+if (
+	!$v_http3_available &&
+	($_SESSION["PROXY_SYSTEM"] == "nginx" || $_SESSION["WEB_SYSTEM"] == "nginx")
+) {
+	exec("/usr/sbin/nginx -V 2>&1", $nginx_build);
+	$v_http3_available = strpos(implode(" ", $nginx_build), "http_v3_module") !== false;
+	unset($nginx_build);
+}
 $v_letsencrypt = $data[$v_domain]["LETSENCRYPT"];
 if (empty($v_letsencrypt)) {
 	$v_letsencrypt = "no";

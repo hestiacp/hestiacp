@@ -644,6 +644,20 @@ function validate_password($password) {
 	return preg_match('/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(.){8,}$/', $password);
 }
 
+/**
+ * Webmail address of a mail domain, or "" when webmail is off for it
+ *
+ * @param array $mail_domain one domain from v-list-mail-domain json
+ * @return string
+ */
+function get_mail_domain_webmail_url($mail_domain) {
+	if (empty($mail_domain["WEBMAIL"]) || $mail_domain["WEBMAIL"] === "disabled") {
+		return "";
+	}
+	$scheme = ($mail_domain["SSL"] ?? "") === "yes" ? "https://" : "http://";
+	return $scheme . $mail_domain["WEBMAIL_ALIAS"];
+}
+
 function unset_alerts() {
 	if (!empty($_SESSION["unset_alerts"])) {
 		if (!empty($_SESSION["error_msg"])) {

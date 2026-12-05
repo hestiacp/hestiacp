@@ -21,11 +21,11 @@
 			</button>
 		</div>
 	</div>
-	<?php if ($_SESSION["WEBMAIL_SYSTEM"]) { ?>
+	<?php if ($_SESSION["WEBMAIL_SYSTEM"] && !empty($v_webmail_url)) { ?>
 		<div class="u-mb10">
 			<label for="email_settings_webmail"><?= _("Webmail") ?></label>
 			<div class="clipboard">
-				<input type="text" class="form-control clipboard-input js-copy-input" name="email_settings_webmail" id="email_settings_webmail" value="http://<?= htmlentities($v_webmail_alias) ?>" readonly>
+				<input type="text" class="form-control clipboard-input js-copy-input" name="email_settings_webmail" id="email_settings_webmail" value="<?= htmlentities($v_webmail_url) ?>" readonly>
 				<button type="button" class="clipboard-button js-copy-button" title="<?= _("Copy to clipboard") ?>">
 					<i class="fas fa-copy"></i>
 				</button>

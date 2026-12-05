@@ -27,6 +27,7 @@ if (!empty($v_domain)) {
 	$data = json_decode(implode("", $output), true);
 	unset($output);
 	$v_webmail_alias = $data[$v_domain]["WEBMAIL_ALIAS"];
+	$v_webmail_url = get_mail_domain_webmail_url($data[$v_domain]);
 }
 
 // Check POST request for mail domain

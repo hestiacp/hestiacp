@@ -46,12 +46,12 @@ if [ -f "/usr/share/phpmyadmin/hestia-sso.php" ]; then
 	exit 2
 fi
 
-if [ -f "/usr/local/hesta/web/api/index.php" ]; then
+if [ ! -f "$HESTIA/web/api/index.php" ]; then
 	echo "Error: API script not installed"
 	exit 2
 fi
 
-if [ "API_SYSTEM" = "0" ]; then
+if [ "$API_SYSTEM" = "0" ]; then
 	echo "Error: API is not enabled"
 	exit 2
 fi

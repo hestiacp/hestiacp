@@ -1327,10 +1327,6 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 						$from_name = !empty($_SESSION["FROM_NAME"])
 							? $_SESSION["FROM_NAME"]
 							: $_SESSION["APP_NAME"];
-						$template = get_email_template(
-							"ftpaccount_created",
-							$data[$user]["LANGUAGE"],
-						);
 						if (!empty($template)) {
 							preg_match("/<subject>(.*?)<\/subject>/si", $template, $matches);
 							$subject = $matches[1];
@@ -1502,7 +1498,6 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 					$from_name = !empty($_SESSION["FROM_NAME"])
 						? $_SESSION["FROM_NAME"]
 						: $_SESSION["APP_NAME"];
-					$template = get_email_template("ftpaccount_created", $data[$user]["LANGUAGE"]);
 					if (!empty($template)) {
 						preg_match("/<subject>(.*?)<\/subject>/si", $template, $matches);
 						$subject = $matches[1];

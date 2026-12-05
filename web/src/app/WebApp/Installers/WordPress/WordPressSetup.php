@@ -26,6 +26,7 @@ class WordPressSetup extends BaseSetup {
                 "type" => "select",
                 "value" => "en_US",
                 "options" => [
+                    "ar" => "Arabic",
                     "cs_CZ" => "Czech",
                     "de_DE" => "German",
                     "es_ES" => "Spanish",

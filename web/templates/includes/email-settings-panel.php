@@ -41,61 +41,81 @@
 			</button>
 		</div>
 	</div>
-	<h2 class="u-text-H3 u-mb10"><?= _("IMAP Settings") ?></h2>
-	<ul class="values-list u-mb20">
-		<li class="values-list-item">
-			<span class="values-list-label"><?= _("Authentication") ?></span>
-			<span class="values-list-value"><?= _("Normal password") ?></span>
-		</li>
-		<li class="values-list-item">
-			<span class="values-list-label">SSL/TLS</span>
-			<span class="values-list-value"><?= _("Port") ?> 993</span>
-		</li>
-		<li class="values-list-item">
-			<span class="values-list-label">STARTTLS</span>
-			<span class="values-list-value"><?= _("Port") ?> 143</span>
-		</li>
-		<li class="values-list-item">
-			<span class="values-list-label"><?= _("No encryption") ?></span>
-			<span class="values-list-value"><?= _("Port") ?> 143</span>
-		</li>
-	</ul>
-	<h2 class="u-text-H3 u-mb10"><?= _("POP3 Settings") ?></h2>
-	<ul class="values-list u-mb20">
-		<li class="values-list-item">
-			<span class="values-list-label"><?= _("Authentication") ?></span>
-			<span class="values-list-value"><?= _("Normal password") ?></span>
-		</li>
-		<li class="values-list-item">
-			<span class="values-list-label">SSL/TLS</span>
-			<span class="values-list-value"><?= _("Port") ?> 995</span>
-		</li>
-		<li class="values-list-item">
-			<span class="values-list-label">STARTTLS</span>
-			<span class="values-list-value"><?= _("Port") ?> 110</span>
-		</li>
-		<li class="values-list-item">
-			<span class="values-list-label"><?= _("No encryption") ?></span>
-			<span class="values-list-value"><?= _("Port") ?> 110</span>
-		</li>
-	</ul>
-	<h2 class="u-text-H3 u-mb10"><?= _("SMTP Settings") ?></h2>
-	<ul class="values-list">
-		<li class="values-list-item">
-			<span class="values-list-label"><?= _("Authentication") ?></span>
-			<span class="values-list-value"><?= _("Normal password") ?></span>
-		</li>
-		<li class="values-list-item">
-			<span class="values-list-label">SSL/TLS</span>
-			<span class="values-list-value"><?= _("Port") ?> 465</span>
-		</li>
-		<li class="values-list-item">
-			<span class="values-list-label">STARTTLS</span>
-			<span class="values-list-value"><?= _("Port") ?> 587</span>
-		</li>
-		<li class="values-list-item">
-			<span class="values-list-label"><?= _("No encryption") ?></span>
-			<span class="values-list-value"><?= _("Port") ?> 25</span>
-		</li>
-	</ul>
+	<?php if (is_firewall_tcp_port_open(993) || is_firewall_tcp_port_open(143)) { ?>
+		<h2 class="u-text-H3 u-mb10"><?= _("IMAP Settings") ?></h2>
+		<ul class="values-list u-mb20">
+			<li class="values-list-item">
+				<span class="values-list-label"><?= _("Authentication") ?></span>
+				<span class="values-list-value"><?= _("Normal password") ?></span>
+			</li>
+			<?php if (is_firewall_tcp_port_open(993)) { ?>
+				<li class="values-list-item">
+					<span class="values-list-label">SSL/TLS</span>
+					<span class="values-list-value"><?= _("Port") ?> 993</span>
+				</li>
+			<?php } ?>
+			<?php if (is_firewall_tcp_port_open(143)) { ?>
+				<li class="values-list-item">
+					<span class="values-list-label">STARTTLS</span>
+					<span class="values-list-value"><?= _("Port") ?> 143</span>
+				</li>
+				<li class="values-list-item">
+					<span class="values-list-label"><?= _("No encryption") ?></span>
+					<span class="values-list-value"><?= _("Port") ?> 143</span>
+				</li>
+			<?php } ?>
+		</ul>
+	<?php } ?>
+	<?php if (is_firewall_tcp_port_open(995) || is_firewall_tcp_port_open(110)) { ?>
+		<h2 class="u-text-H3 u-mb10"><?= _("POP3 Settings") ?></h2>
+		<ul class="values-list u-mb20">
+			<li class="values-list-item">
+				<span class="values-list-label"><?= _("Authentication") ?></span>
+				<span class="values-list-value"><?= _("Normal password") ?></span>
+			</li>
+			<?php if (is_firewall_tcp_port_open(995)) { ?>
+				<li class="values-list-item">
+					<span class="values-list-label">SSL/TLS</span>
+					<span class="values-list-value"><?= _("Port") ?> 995</span>
+				</li>
+			<?php } ?>
+			<?php if (is_firewall_tcp_port_open(110)) { ?>
+				<li class="values-list-item">
+					<span class="values-list-label">STARTTLS</span>
+					<span class="values-list-value"><?= _("Port") ?> 110</span>
+				</li>
+				<li class="values-list-item">
+					<span class="values-list-label"><?= _("No encryption") ?></span>
+					<span class="values-list-value"><?= _("Port") ?> 110</span>
+				</li>
+			<?php } ?>
+		</ul>
+	<?php } ?>
+	<?php if (is_firewall_tcp_port_open(465) || is_firewall_tcp_port_open(587) || is_firewall_tcp_port_open(25)) { ?>
+		<h2 class="u-text-H3 u-mb10"><?= _("SMTP Settings") ?></h2>
+		<ul class="values-list">
+			<li class="values-list-item">
+				<span class="values-list-label"><?= _("Authentication") ?></span>
+				<span class="values-list-value"><?= _("Normal password") ?></span>
+			</li>
+			<?php if (is_firewall_tcp_port_open(465)) { ?>
+				<li class="values-list-item">
+					<span class="values-list-label">SSL/TLS</span>
+					<span class="values-list-value"><?= _("Port") ?> 465</span>
+				</li>
+			<?php } ?>
+			<?php if (is_firewall_tcp_port_open(587)) { ?>
+				<li class="values-list-item">
+					<span class="values-list-label">STARTTLS</span>
+					<span class="values-list-value"><?= _("Port") ?> 587</span>
+				</li>
+			<?php } ?>
+			<?php if (is_firewall_tcp_port_open(25)) { ?>
+				<li class="values-list-item">
+					<span class="values-list-label"><?= _("No encryption") ?></span>
+					<span class="values-list-value"><?= _("Port") ?> 25</span>
+				</li>
+			<?php } ?>
+		</ul>
+	<?php } ?>
 </div>

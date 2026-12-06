@@ -87,7 +87,7 @@ if ! nginx_check=$(nginx -t 2>&1); then
 fi
 
 # HTTP/3 runs over UDP
-add_web_http3_firewall_rule "$quic_port"
+add_http3_firewall_rule "$quic_port"
 
 #----------------------------------------------------------#
 #                       Hestia                             #

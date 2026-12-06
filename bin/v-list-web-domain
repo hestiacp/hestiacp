@@ -184,6 +184,9 @@ is_object_valid 'web' 'DOMAIN' "$domain"
 # Parsing domain
 parse_object_kv_list $(grep "DOMAIN='$domain'" $USER_DATA/web.conf)
 
+# Web domains without the key have never had HTTP/3 enabled
+SSL_HTTP3="${SSL_HTTP3:-no}"
+
 if [ -n "$CUSTOM_DOCROOT" ]; then
 	DOCROOT="$CUSTOM_DOCROOT"
 else

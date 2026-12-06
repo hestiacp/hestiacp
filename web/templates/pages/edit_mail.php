@@ -127,6 +127,17 @@
 						</option>
 					</select>
 				</div>
+				<?php if ($v_http3_available) { ?>
+					<div class="form-check u-mb10">
+						<input class="form-check-input" type="checkbox" name="v_ssl_http3" id="v_ssl_http3" <?php if ($v_ssl_http3 == 'yes') echo 'checked' ?>>
+						<label for="v_ssl_http3">
+							<?= tohtml( _("Enable HTTP/3 (QUIC) for webmail")) ?>
+							<a href="https://en.wikipedia.org/wiki/HTTP/3" target="_blank">
+								<i class="fas fa-question-circle"></i>
+							</a>
+						</label>
+					</div>
+				<?php } ?>
 				<div class="alert alert-info u-mb20" role="alert">
 					<i class="fas fa-exclamation"></i>
 					<div>

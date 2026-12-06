@@ -95,6 +95,20 @@ if (!empty($_GET["domain"]) && empty($_GET["account"])) {
 		$v_letsencrypt = "no";
 	}
 
+	$v_ssl_http3 = $data[$v_domain]["SSL_HTTP3"] ?? "no";
+
+	// HTTP/3 for the webmail needs nginx built with the http_v3_module. A domain
+	// that already has it keeps the option visible, so that it can still be disabled.
+	$v_http3_available = $v_ssl_http3 == "yes";
+	if (
+		!$v_http3_available &&
+		($_SESSION["PROXY_SYSTEM"] == "nginx" || $_SESSION["WEB_SYSTEM"] == "nginx")
+	) {
+		exec("/usr/sbin/nginx -V 2>&1", $nginx_build);
+		$v_http3_available = strpos(implode(" ", $nginx_build), "http_v3_module") !== false;
+		unset($nginx_build);
+	}
+
 	$v_ssl_key_algo = strtolower($data[$v_domain]["SSL_KEY_ALGO"] ?? "");
 	if (
 		empty($v_ssl_key_algo) ||
@@ -652,6 +666,7 @@ if (
 		$v_letsencrypt = "no";
 		$v_letsencrypt_deleted = "yes";
 		$v_ssl = "no";
+		$v_ssl_http3 = "no";
 		$restart_mail = "yes";
 	}
 
@@ -668,6 +683,7 @@ if (
 		$v_ssl_key = "";
 		$v_ssl_ca = "";
 		$v_ssl = "no";
+		$v_ssl_http3 = "no";
 		$restart_mail = "yes";
 	}
 
@@ -825,6 +841,37 @@ if (
 			}
 			rmdir($tmpdir);
 		}
+	}
+
+	// Add HTTP/3 to the webmail
+	if (
+		!empty($_POST["v_ssl_http3"]) &&
+		!empty($_POST["v_ssl"]) &&
+		$v_ssl_http3 != "yes" &&
+		empty($_SESSION["error_msg"])
+	) {
+		exec(
+			HESTIA_CMD . "v-add-mail-domain-ssl-http3 " . $user . " " . quoteshellarg($v_domain),
+			$output,
+			$return_var,
+		);
+		check_return_code($return_var, $output);
+		unset($output);
+		if ($return_var == 0) {
+			$v_ssl_http3 = "yes";
+		}
+	}
+
+	// Delete HTTP/3 from the webmail
+	if ($v_ssl_http3 == "yes" && empty($_POST["v_ssl_http3"]) && empty($_SESSION["error_msg"])) {
+		exec(
+			HESTIA_CMD . "v-delete-mail-domain-ssl-http3 " . $user . " " . quoteshellarg($v_domain),
+			$output,
+			$return_var,
+		);
+		check_return_code($return_var, $output);
+		unset($output);
+		$v_ssl_http3 = "no";
 	}
 
 	// Add SMTP Relay Support

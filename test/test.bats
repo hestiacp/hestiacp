@@ -1224,6 +1224,17 @@ function stats_ordinary_login() {
     refute_output
 }
 
+# Delete the UDP rules added for HTTP/3
+function delete_http3_firewall_rules() {
+    # Deleting a rule renumbers the rules after it, so look the rule up each time
+    while rule=$(grep -m1 "COMMENT='HTTP3'" "$HESTIA/data/firewall/rules.conf" | grep -o "^RULE='[0-9]*'" | cut -d "'" -f 2) && [ -n "$rule" ]; do
+        run v-delete-firewall-rule "$rule"
+        assert_success
+        refute_output
+    done
+    assert_file_not_contains "$HESTIA/data/firewall/rules.conf" "COMMENT='HTTP3'"
+}
+
 @test "WEB: Enable HTTP/3" {
     if ! nginx -V 2>&1 | grep -q http_v3_module; then
         skip "nginx without http_v3_module"
@@ -1261,6 +1272,20 @@ function stats_ordinary_login() {
         skip "nginx without http_v3_module"
     fi
     assert_file_contains "$HOMEDIR/$user/conf/web/$domain/nginx.ssl.conf_http3" ":443 quic;"
+}
+
+@test "WEB: HTTP/3 rebuild opens UDP 443 again" {
+    if ! nginx -V 2>&1 | grep -q http_v3_module; then
+        skip "nginx without http_v3_module"
+    fi
+    if [ -z "$FIREWALL_SYSTEM" ]; then
+        skip "Firewall not enabled"
+    fi
+
+    delete_http3_firewall_rules
+    run v-rebuild-web-domain $user $domain
+    assert_success
+    assert_file_contains "$HESTIA/data/firewall/rules.conf" "PROTOCOL='UDP' PORT='443'"
 }
 
 @test "WEB: HTTP/3 with a template that has its own QUIC listener" {
@@ -1307,13 +1332,7 @@ function stats_ordinary_login() {
     # firewall tests further down see the default rule numbers.
     if [ -n "$FIREWALL_SYSTEM" ]; then
         assert_file_contains "$HESTIA/data/firewall/rules.conf" "COMMENT='HTTP3'"
-        # Deleting a rule renumbers the rules after it, so look the rule up each time
-        while rule=$(grep -m1 "COMMENT='HTTP3'" "$HESTIA/data/firewall/rules.conf" | grep -o "^RULE='[0-9]*'" | cut -d "'" -f 2) && [ -n "$rule" ]; do
-            run v-delete-firewall-rule "$rule"
-            assert_success
-            refute_output
-        done
-        assert_file_not_contains "$HESTIA/data/firewall/rules.conf" "COMMENT='HTTP3'"
+        delete_http3_firewall_rules
     fi
 }
 
@@ -2168,6 +2187,82 @@ function stats_ordinary_login() {
     refute_output
 
     validate_webmail_domain $user $domain 'Welcome to Roundcube Webmail'
+}
+
+@test "MAIL: Enable webmail HTTP/3" {
+    if ! nginx -V 2>&1 | grep -q http_v3_module; then
+        skip "nginx without http_v3_module"
+    fi
+
+    run v-add-mail-domain-ssl-http3 $user $domain
+    assert_success
+    refute_output
+
+    http3conf="$HOMEDIR/$user/conf/mail/$domain/nginx.ssl.conf_http3"
+    assert_file_exist "$http3conf"
+    assert_file_contains "$http3conf" ":443 quic;"
+    assert_file_contains "$http3conf" "add_header Alt-Svc 'h3=\":443\"; ma=86400' always;"
+
+    run nginx -t
+    assert_success
+
+    run v-list-mail-domain $user $domain json
+    assert_output --partial '"SSL_HTTP3": "yes"'
+
+    # Last column of the plain list
+    run bash -c "v-list-mail-domains $user plain | awk -F'\t' -v d='$domain' '\$1 == d {print \$NF}'"
+    assert_output "yes"
+}
+
+@test "MAIL: Webmail HTTP/3 survives a webmail client change and a rebuild" {
+    if ! nginx -V 2>&1 | grep -q http_v3_module; then
+        skip "nginx without http_v3_module"
+    fi
+    http3conf="$HOMEDIR/$user/conf/mail/$domain/nginx.ssl.conf_http3"
+
+    # Disabling webmail removes the listener but keeps the setting
+    run v-delete-mail-domain-webmail $user $domain yes
+    assert_success
+    assert_file_not_exist "$http3conf"
+    run v-list-mail-domain $user $domain json
+    assert_output --partial '"SSL_HTTP3": "yes"'
+
+    run v-add-mail-domain-webmail $user $domain "roundcube" "yes"
+    assert_success
+    assert_file_contains "$http3conf" ":443 quic;"
+
+    # A rebuild also opens UDP 443 again if the rule was deleted
+    if [ -n "$FIREWALL_SYSTEM" ]; then
+        delete_http3_firewall_rules
+    fi
+    run v-rebuild-mail-domain $user $domain
+    assert_success
+    assert_file_contains "$http3conf" ":443 quic;"
+    if [ -n "$FIREWALL_SYSTEM" ]; then
+        assert_file_contains "$HESTIA/data/firewall/rules.conf" "PROTOCOL='UDP' PORT='443'"
+    fi
+
+    run nginx -t
+    assert_success
+}
+
+@test "MAIL: Disable webmail HTTP/3" {
+    if ! nginx -V 2>&1 | grep -q http_v3_module; then
+        skip "nginx without http_v3_module"
+    fi
+
+    run v-delete-mail-domain-ssl-http3 $user $domain
+    assert_success
+    refute_output
+    assert_file_not_exist "$HOMEDIR/$user/conf/mail/$domain/nginx.ssl.conf_http3"
+
+    run v-list-mail-domain $user $domain json
+    assert_output --partial '"SSL_HTTP3": "no"'
+
+    # Remove the UDP rule so the firewall tests see the default rule numbers
+    if [ -n "$FIREWALL_SYSTEM" ]; then
+        delete_http3_firewall_rules
+    fi
 }
 
 @test "Mail: Recount U_MAIL_SSL" {

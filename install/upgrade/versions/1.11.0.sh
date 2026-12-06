@@ -103,5 +103,5 @@ if [ -n "$FIREWALL_SYSTEM" ] && [ "$FIREWALL_SYSTEM" != "no" ] \
 	# shellcheck source=/usr/local/hestia/func/domain.sh
 	source $HESTIA/func/domain.sh
 	echo "[ * ] Opening UDP port 443 in the firewall for HTTP/3"
-	add_web_http3_firewall_rule 443
+	add_http3_firewall_rule 443
 fi

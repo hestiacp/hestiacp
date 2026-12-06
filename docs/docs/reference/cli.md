@@ -636,6 +636,27 @@ is a path to a directory where 2 or 3 ssl files can be found. Certificate file
 mail.domain.tld.crt and its key mail.domain.tld.key are mandatory. Certificate
 authority mail.domain.tld.ca file is optional.
 
+## v-add-mail-domain-ssl-http3
+
+[Source](https://github.com/hestiacp/hestiacp/blob/release/bin/v-add-mail-domain-ssl-http3)
+
+enable HTTP/3 (QUIC) for the webmail of a mail domain
+
+**Options**: `USER` `DOMAIN` `[RESTART]` `[QUIET]`
+
+**Examples**:
+
+```bash
+v-add-mail-domain-ssl-http3 admin example.com
+```
+
+This function enables HTTP/3 for the webmail of a mail domain with SSL:
+nginx gets a QUIC listener on the HTTPS port of the webmail and announces
+HTTP/3 to browsers with an Alt-Svc header. It works with every webmail
+client and template. When the firewall is enabled, UDP on the HTTPS port is
+opened as well, since HTTP/3 runs over UDP. Requires nginx with the
+http_v3_module.
+
 ## v-add-mail-domain-webmail
 
 [Source](https://github.com/hestiacp/hestiacp/blob/release/bin/v-add-mail-domain-webmail)
@@ -1240,6 +1261,26 @@ Adding hsts to a domain
 **Options**: `USER` `DOMAIN` `[RESTART]` `[QUIET]`
 
 This function enables HSTS for the requested domain.
+
+## v-add-web-domain-ssl-http3
+
+[Source](https://github.com/hestiacp/hestiacp/blob/release/bin/v-add-web-domain-ssl-http3)
+
+enable HTTP/3 (QUIC) for a web domain
+
+**Options**: `USER` `DOMAIN` `[RESTART]` `[QUIET]`
+
+**Examples**:
+
+```bash
+v-add-web-domain-ssl-http3 admin example.com
+```
+
+This function enables HTTP/3 for a web domain with SSL: nginx gets a QUIC
+listener on the HTTPS port of the domain and announces HTTP/3 to browsers
+with an Alt-Svc header. It works with every web and proxy template. When the
+firewall is enabled, UDP on the HTTPS port is opened as well, since HTTP/3
+runs over UDP. Requires nginx with the http_v3_module.
 
 ## v-add-web-domain-ssl-preset
 
@@ -3267,6 +3308,24 @@ v-delete-mail-domain-ssl user demo.com
 
 This function delete ssl certificates.
 
+## v-delete-mail-domain-ssl-http3
+
+[Source](https://github.com/hestiacp/hestiacp/blob/release/bin/v-delete-mail-domain-ssl-http3)
+
+disable HTTP/3 (QUIC) for the webmail of a mail domain
+
+**Options**: `USER` `DOMAIN` `[RESTART]` `[QUIET]`
+
+**Examples**:
+
+```bash
+v-delete-mail-domain-ssl-http3 admin example.com
+```
+
+This function disables HTTP/3 for the webmail of a mail domain: the QUIC
+listener and the Alt-Svc header are removed. The firewall rule for UDP is
+kept, other domains may still use it.
+
 ## v-delete-mail-domain-webmail
 
 [Source](https://github.com/hestiacp/hestiacp/blob/release/bin/v-delete-mail-domain-webmail)
@@ -3943,6 +4002,25 @@ v-delete-web-domain-ssl-hsts user domain.tld
 ```
 
 This function removes force SSL configurations.
+
+## v-delete-web-domain-ssl-http3
+
+[Source](https://github.com/hestiacp/hestiacp/blob/release/bin/v-delete-web-domain-ssl-http3)
+
+disable HTTP/3 (QUIC) for a web domain
+
+**Options**: `USER` `DOMAIN` `[RESTART]` `[QUIET]`
+
+**Examples**:
+
+```bash
+v-delete-web-domain-ssl-http3 admin example.com
+```
+
+This function disables HTTP/3 for a web domain: the QUIC listener and the
+Alt-Svc header are removed. Templates with their own QUIC listener (such as
+wordpress-http3) keep serving HTTP/3. The firewall rule for UDP is kept,
+other domains may still use it.
 
 ## v-delete-web-domain-stats
 

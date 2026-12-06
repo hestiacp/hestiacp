@@ -129,6 +129,66 @@
 				<div x-cloak x-show="useIpAllowList" id="ip-allowlist" class="u-mt10">
 					<input type="text" class="form-control" name="v_login_allowed_ips" value="<?= tohtml(trim($v_login_allowed_ips, "'")) ?>" placeholder="<?= tohtml( _("For example")) ?>: 127.0.0.1,192.168.1.100">
 				</div>
+				<div x-cloak x-show="!loginDisabled" id="passkeys" class="u-mt20">
+					<p class="form-label"><?= tohtml( _("Passkeys")) ?></p>
+					<p class="hint u-mb10">
+						<?= tohtml( _("Log in without a password, with the fingerprint, face recognition or PIN of your device or with a security key.")) ?>
+					</p>
+					<?php if (!empty($passkeys)) { ?>
+						<ul class="u-mb10">
+							<?php foreach ($passkeys as $passkey_id => $passkey) { ?>
+								<li class="u-side-by-side u-mb5">
+									<span>
+										<i class="fas fa-fingerprint u-mr5"></i><?= tohtml($passkey["NAME"]) ?>
+										<span class="hint">
+											(<?= tohtml($passkey["RP_ID"]) ?>,
+											<?= tohtml( _("Added")) ?>: <?= tohtml(translate_date($passkey["DATE"])) ?>,
+											<?= tohtml( _("Last used")) ?>: <?= tohtml($passkey["LAST_USED"] !== "" ? translate_date($passkey["LAST_USED"]) : _("Never")) ?>)
+										</span>
+									</span>
+									<a
+										class="js-confirm-action"
+										href="/delete/passkey/?<?= tohtml(http_build_query(["id" => $passkey_id, "token" => $_SESSION["token"]])) ?>"
+										title="<?= tohtml( _("Delete")) ?>"
+										data-confirm-title="<?= tohtml( _("Delete")) ?>"
+										data-confirm-message="<?= tohtml(sprintf(_("Are you sure you want to delete passkey %s?"), tohtml($passkey["NAME"]))) ?>"
+									>
+										<i class="fas fa-trash icon-red"></i>
+										<span class="u-hidden-visually"><?= tohtml( _("Delete")) ?></span>
+									</a>
+								</li>
+							<?php } ?>
+						</ul>
+					<?php } ?>
+					<?php if ($_SESSION["look"] !== "") { ?>
+						<p class="hint"><?= tohtml( _("Passkeys can only be added to your own account.")) ?></p>
+					<?php } elseif (!$passkeys_available) { ?>
+						<p class="hint"><?= tohtml( _("Passkeys can only be used when the Control Panel is opened with its domain name.")) ?></p>
+					<?php } elseif ($read_only !== true) { ?>
+						<p class="hint u-hidden js-passkey-unsupported"><?= tohtml( _("Your browser does not support passkeys.")) ?></p>
+						<div
+							class="u-hidden js-passkey-register"
+							data-url="/add/passkey/"
+							data-redirect="/edit/user/?<?= tohtml(http_build_query(["token" => $_SESSION["token"]])) ?>"
+							data-error="<?= tohtml( _("Unable to add the passkey.")) ?>"
+							data-error-exists="<?= tohtml( _("This passkey has already been added.")) ?>"
+						>
+							<label for="v_passkey_name" class="form-label">
+								<?= tohtml( _("Passkey Name")) ?> <span class="optional">(<?= tohtml( _("Optional")) ?>)</span>
+							</label>
+							<div class="u-side-by-side">
+								<input type="text" class="form-control u-mr10" id="v_passkey_name" maxlength="64" autocomplete="off" placeholder="<?= tohtml( _("For example")) ?>: Laptop">
+								<button type="button" class="button button-secondary u-text-no-wrap js-passkey-add">
+									<i class="fas fa-plus icon-green"></i><?= tohtml( _("Add Passkey")) ?>
+								</button>
+							</div>
+							<div class="inline-alert inline-alert-danger u-mt10 u-hidden js-passkey-error" role="alert">
+								<i class="fas fa-circle-exclamation"></i>
+								<p></p>
+							</div>
+						</div>
+					<?php } ?>
+				</div>
 			</div>
 			<div class="u-mb10">
 				<label for="v_language" class="form-label"><?= tohtml( _("Language")) ?></label>

@@ -5,6 +5,7 @@
         "robthree/twofactorauth": "3.0.3",
         "divinity76/cloudflare-ip-validator": "1.0.1",
         "symfony/html-sanitizer": "^8.2.0",
-        "bacon/bacon-qr-code": "3.1.1"
+        "bacon/bacon-qr-code": "3.1.1",
+        "lbuchs/webauthn": "2.2.0"
     }
 }

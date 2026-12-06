@@ -1,0 +1,121 @@
+#!/bin/bash
+# info: add a passkey to a user
+# options: USER RP_ID ORIGIN USER_HANDLE CHALLENGE CLIENT_DATA ATTESTATION [NAME]
+#
+# example: v-add-user-passkey admin panel.example.com https://panel.example.com:8083 aGFuZGxl Y2hhbGxlbmdl eyJ0eXBlIjoi... o2NmbXRkbm9uZ... Laptop
+#
+# This function verifies the response of a passkey (WebAuthn) registration and
+# saves the new passkey of the user. It is used by the Control Panel, USER_HANDLE,
+# CHALLENGE, CLIENT_DATA and ATTESTATION are base64url encoded values of the
+# registration ceremony that runs in the browser.
+
+#----------------------------------------------------------#
+#                Variables & Functions                     #
+#----------------------------------------------------------#
+
+# Argument definition
+user=$1
+rp_id=$2
+origin=$3
+user_handle=$4
+challenge=$5
+client_data=$6
+attestation=$7
+name=${8-Passkey}
+
+# Includes
+# shellcheck source=/etc/hestiacp/hestia.conf
+source /etc/hestiacp/hestia.conf
+# shellcheck source=/usr/local/hestia/func/main.sh
+source $HESTIA/func/main.sh
+# shellcheck source=/usr/local/hestia/func/passkey.sh
+source $HESTIA/func/passkey.sh
+# load config file
+source_conf "$HESTIA/conf/hestia.conf"
+
+#----------------------------------------------------------#
+#                    Verifications                         #
+#----------------------------------------------------------#
+
+check_args '7' "$#" 'USER RP_ID ORIGIN USER_HANDLE CHALLENGE CLIENT_DATA ATTESTATION [NAME]'
+is_format_valid 'user'
+is_object_valid 'user' 'USER' "$user"
+is_object_unsuspended 'user' 'USER' "$user"
+is_passkey_rp_format_valid "$rp_id" "$origin"
+is_passkey_base64url_format_valid "$user_handle" 'user_handle' 86
+is_passkey_base64url_format_valid "$challenge" 'challenge' 128
+is_passkey_base64url_format_valid "$client_data" 'client_data' 8192
+is_passkey_base64url_format_valid "$attestation" 'attestation' 65536
+is_passkey_name_format_valid "$name"
+
+# Perform verification if read-only mode is enabled
+check_hestia_demo_mode
+
+conf="$USER_DATA/passkeys.conf"
+if [ -L "$conf" ]; then
+	check_result "$E_FORBIDEN" "$conf is a symlink"
+fi
+
+if [ -f "$conf" ] && [ "$(grep -c "^ID=" "$conf")" -ge "$PASSKEY_LIMIT" ]; then
+	check_result "$E_LIMIT" "Passkey limit of $PASSKEY_LIMIT is reached"
+fi
+
+# All passkeys of a user share the same user handle
+if [ -f "$conf" ]; then
+	current_handle=$(grep -o " USER_HANDLE='[^']*'" "$conf" | head -n 1 | cut -f 2 -d \')
+	if [ -n "$current_handle" ] && [ "$current_handle" != "$user_handle" ]; then
+		check_result "$E_INVALID" "user_handle does not match the existing passkeys"
+	fi
+fi
+
+#----------------------------------------------------------#
+#                       Action                             #
+#----------------------------------------------------------#
+
+# Verify the registration response
+result=$("$HESTIA_PHP" "$HESTIA/func/internal/passkey.php" register "$rp_id" "$origin" "$challenge" "$client_data" "$attestation")
+if [ $? -ne 0 ]; then
+	check_result "$E_INVALID" "${result#Error: }"
+fi
+IFS=$'\t' read -r credential_id public_key sign_count <<< "$result"
+
+if ! [[ "$credential_id" =~ ^[A-Za-z0-9_-]{1,1364}$ ]] || ! [[ "$public_key" =~ ^[A-Za-z0-9+/=]+$ ]] \
+	|| ! [[ "$sign_count" =~ ^[0-9]+$ ]]; then
+	check_result "$E_PARSING" "Unable to parse the passkey verification result"
+fi
+
+if grep -qF " CREDENTIAL_ID='$credential_id' " "$HESTIA"/data/users/*/passkeys.conf 2> /dev/null; then
+	check_result "$E_EXISTS" "This passkey has already been added"
+fi
+
+# Defining passkey id
+id=1
+if [ -f "$conf" ]; then
+	last_id=$(grep -o "^ID='[0-9]*'" "$conf" | cut -f 2 -d \' | sort -n | tail -n 1)
+	if [ -n "$last_id" ]; then
+		id=$((last_id + 1))
+	fi
+fi
+
+# Generating timestamp
+time_n_date=$(date +'%T %F')
+time=$(echo "$time_n_date" | cut -f 1 -d \ )
+date=$(echo "$time_n_date" | cut -f 2 -d \ )
+
+str="ID='$id' NAME='$name' CREDENTIAL_ID='$credential_id' USER_HANDLE='$user_handle'"
+str="$str PUBLIC_KEY='$public_key' SIGN_COUNT='$sign_count' RP_ID='$rp_id' LAST_USED=''"
+str="$str TIME='$time' DATE='$date'"
+
+(umask 117 && echo "$str" >> "$conf")
+chmod 660 "$conf"
+
+#----------------------------------------------------------#
+#                       Hestia                             #
+#----------------------------------------------------------#
+
+# Logging
+$BIN/v-log-action "system" "Info" "Security" "Passkey added (User: $user, Name: $name)."
+$BIN/v-log-action "$user" "Info" "Security" "Passkey added (Name: $name)."
+log_event "$OK" "$user $rp_id $name"
+
+exit

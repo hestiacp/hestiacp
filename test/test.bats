@@ -1542,6 +1542,44 @@ function stats_ordinary_login() {
     refute_output
 }
 
+@test "WEB: Add web domain with a selected ipv6" {
+    run v-add-sys-ip "2001:db8:2::3" 64 $interface $user
+    assert_success
+    refute_output
+
+    run v-add-web-domain $user "ipv6c.${domain}" 198.18.0.125 yes '' '' "2001:db8:zzzz::1"
+    assert_failure $E_INVALID
+
+    run v-add-web-domain $user "ipv6c.${domain}" 198.18.0.125 yes '' '' "2001:db8:2::99"
+    assert_failure $E_NOTEXIST
+
+    # Without the argument the domain would get 2001:db8:2::20
+    run v-add-web-domain $user "ipv6c.${domain}" 198.18.0.125 yes '' '' "2001:db8:2::3"
+    assert_success
+    refute_output
+    assert_file_contains $HESTIA/data/users/$user/web.conf "DOMAIN='ipv6c.${domain}' IP='198.18.0.125' IP6='2001:db8:2::3'"
+    assert_file_contains $HESTIA/data/ips/2001:db8:2::3 "U_WEB_DOMAINS='1'"
+    run grep -F "[2001:db8:2::3]:" "$HOMEDIR/$user/conf/web/ipv6c.${domain}/nginx.conf"
+    assert_success
+
+    run v-delete-web-domain $user "ipv6c.${domain}"
+    assert_success
+    refute_output
+
+    run v-add-web-domain $user "ipv6c.${domain}" 198.18.0.125 yes '' '' none
+    assert_success
+    refute_output
+    assert_file_contains $HESTIA/data/users/$user/web.conf "DOMAIN='ipv6c.${domain}' IP='198.18.0.125' IP6=''"
+
+    run v-delete-web-domain $user "ipv6c.${domain}"
+    assert_success
+    refute_output
+
+    run v-delete-sys-ip "2001:db8:2::3"
+    assert_success
+    refute_output
+}
+
 @test "WEB: Cleanup ipv6 test domain" {
     run v-delete-mail-domain $user $ipv6domain
     assert_success

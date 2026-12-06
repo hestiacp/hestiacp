@@ -17,12 +17,11 @@ if (!empty($_POST["ok"]) && $read_only !== true) {
 		$errors[] = _("Domain");
 	}
 	exec(HESTIA_CMD . "v-list-user-ips " . $user . " json", $output, $return_var);
-	$ips = json_decode(implode("", $output), true);
+	$ips = json_decode(implode("", $output), true) ?? [];
 	unset($output);
+	$ips_v6 = array_filter($ips, fn($ip) => strpos($ip, ":") !== false, ARRAY_FILTER_USE_KEY);
 	// IPv6-only servers: the domain gets the IPv6 address of the user only
-	$has_ipv4 = !empty(
-		array_filter($ips ?? [], fn($ip) => strpos($ip, ":") === false, ARRAY_FILTER_USE_KEY)
-	);
+	$has_ipv4 = count($ips_v6) < count($ips);
 	if (empty($_POST["v_ip"]) && $has_ipv4) {
 		$errors[] = _("IP Address");
 	}
@@ -36,6 +35,24 @@ if (!empty($_POST["ok"]) && $read_only !== true) {
 			}
 		}
 		$_SESSION["error_msg"] = sprintf(_('Field "%s" can not be blank.'), $error_msg);
+	}
+
+	// IPv6 address of the domain, only addresses available to the user are accepted.
+	// Without the field the first IPv6 address of the user is assigned.
+	$v_ip6_arg = "";
+	if (isset($_POST["v_ip6"]) && empty($_SESSION["error_msg"])) {
+		if ($_POST["v_ip6"] === "") {
+			if (empty($_POST["v_ip"])) {
+				$_SESSION["error_msg"] = _(
+					"A domain must have at least one IP address (IPv4 or IPv6).",
+				);
+			}
+			$v_ip6_arg = " '' '' '' 'none'";
+		} elseif (array_key_exists($_POST["v_ip6"], $ips_v6)) {
+			$v_ip6_arg = " '' '' '' " . quoteshellarg($_POST["v_ip6"]);
+		} else {
+			$_SESSION["error_msg"] = _("Invalid IPv6 address.");
+		}
 	}
 
 	// Set domain to lowercase and remove www prefix
@@ -75,7 +92,14 @@ if (!empty($_POST["ok"]) && $read_only !== true) {
 	// Add web domain
 	if (empty($_SESSION["error_msg"])) {
 		exec(
-			HESTIA_CMD . "v-add-web-domain " . $user . " " . quoteshellarg($v_domain) . " " . $v_ip,
+			HESTIA_CMD .
+				"v-add-web-domain " .
+				$user .
+				" " .
+				quoteshellarg($v_domain) .
+				" " .
+				$v_ip .
+				$v_ip6_arg,
 			$output,
 			$return_var,
 		);
@@ -175,12 +199,19 @@ if (!empty($_SESSION["PROXY_SYSTEM"])) {
 		: $user_config[$user_plain]["PROXY_TEMPLATE"];
 }
 
-// List IP addresses
+// List IP addresses, split into IPv4 and IPv6 for separate dropdowns
 exec(HESTIA_CMD . "v-list-user-ips " . $user . " json", $output, $return_var);
-$ips = json_decode(implode("", $output), true);
-// Web domains get their IPv6 address automatically
-$ips = array_filter($ips ?? [], fn($ip) => strpos($ip, ":") === false, ARRAY_FILTER_USE_KEY);
+$ips = json_decode(implode("", $output), true) ?? [];
 unset($output);
+$ips_v4 = array_filter($ips, fn($ip) => strpos($ip, ":") === false, ARRAY_FILTER_USE_KEY);
+$ips_v6 = array_filter($ips, fn($ip) => strpos($ip, ":") !== false, ARRAY_FILTER_USE_KEY);
+// Preselect the IPv6 address v-add-web-domain assigns by default, dedicated before shared
+if (isset($_POST["v_ip6"]) && !empty($_SESSION["error_msg"])) {
+	$v_ip6 = $_POST["v_ip6"];
+} else {
+	$ips_v6_dedicated = array_filter($ips_v6, fn($value) => $value["OWNER"] == $user_plain);
+	$v_ip6 = array_key_first($ips_v6_dedicated) ?? (array_key_first($ips_v6) ?? "");
+}
 
 // Get all user domains
 exec(HESTIA_CMD . "v-list-web-domains " . $user . " json", $output, $return_var);

@@ -75,6 +75,7 @@ json_list() {
         "U_MAIL_DOMAINS": "'$U_MAIL_DOMAINS'",
         "U_MAIL_DKIM": "'$U_MAIL_DKIM'",
         "U_MAIL_ACCOUNTS": "'$U_MAIL_ACCOUNTS'",
+        "U_MAIL_SSL": "'$U_MAIL_SSL'",
         "U_DATABASES": "'$U_DATABASES'",
         "U_CRON_JOBS": "'$U_CRON_JOBS'",
         "U_BACKUPS": "'$U_BACKUPS'",

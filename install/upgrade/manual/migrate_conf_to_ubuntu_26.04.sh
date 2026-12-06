@@ -250,5 +250,22 @@ EOF
 	fi
 fi
 
+#----------------------------------------------------------#
+#              FTP backup client configuration             #
+#----------------------------------------------------------#
+
+if [[ -f /etc/apparmor.d/tnftp ]]; then
+	echo
+	echo "[ * ] Checking AppArmor rules for ftp backups:"
+	if (
+		source "$HESTIA/func/backup.sh"
+		add_tnftp_apparmor_rules "$BACKUP"
+	); then
+		echo "[ - ] AppArmor rules for ftp backups are in place"
+	else
+		echo "[ ! ] AppArmor rules for ftp backups need a manual check" >&2
+	fi
+fi
+
 echo
 echo "[ * ] Configuration finished!"

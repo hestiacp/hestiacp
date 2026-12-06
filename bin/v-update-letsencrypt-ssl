@@ -30,6 +30,18 @@ check_hestia_demo_mode
 # Force UTF-8 so idn2 can handle non-ASCII domains
 export LC_ALL=C.UTF-8
 
+# Renewal failures to report to the admin at the end of the run
+le_failures=''
+
+# Record a failed renewal for the admin report: type, user, domain, message
+add_le_failure() {
+	le_failures+="Domain: $3 ($1)
+User: $2
+$4
+
+"
+}
+
 # Set LE counter
 lecounter=0
 max_LE_failures=30
@@ -117,12 +129,17 @@ for user in $("$BIN/v-list-users" list); do
 				echo "$msg"
 				log_event "$E_INVALID" "$domain $msg"
 				$BIN/v-log-action "$user" "Error" "Web" "Let's Encrypt SSL certificate update failed (Domain: $domain)."
+				add_le_failure "web" "$user" "$domain" "$msg"
 				if [ -z "$fail_counter" ]; then
 					add_object_key "web" 'DOMAIN' "$domain" 'LETSENCRYPT_FAIL_COUNT' 'LETSENCRYPT'
 				fi
 				((fail_counter++))
 				update_object_value 'web' 'DOMAIN' "$domain" '$LETSENCRYPT_FAIL_COUNT' "$fail_counter"
 			else
+				# Reset fail counter to 0
+				if [[ -n "$fail_counter" ]]; then
+					update_object_value 'web' 'DOMAIN' "$domain" '$LETSENCRYPT_FAIL_COUNT' '0'
+				fi
 				$BIN/v-log-action "$user" "Info" "Web" "Let's Encrypt SSL certificate renewed (Domain: $domain)."
 			fi
 
@@ -176,6 +193,7 @@ for user in $("$BIN/v-list-users" list); do
 				echo "$msg"
 				$BIN/v-log-action "$user" "Error" "Web" "Let's Encrypt SSL certificate update failed (Domain: $domain)."
 				log_event "$E_INVALID" "$domain $msg"
+				add_le_failure "mail" "$user" "$domain" "$msg"
 				if [ -z "$fail_counter" ]; then
 					add_object_key "mail" 'DOMAIN' "$domain" 'LETSENCRYPT_FAIL_COUNT' 'LETSENCRYPT'
 				fi
@@ -184,7 +202,7 @@ for user in $("$BIN/v-list-users" list); do
 			else
 				# Reset fail counter to 0
 				if [[ -n "$fail_counter" ]]; then
-					update_object_value 'web' 'DOMAIN' "$domain" '$LETSENCRYPT_FAIL_COUNT' '0'
+					update_object_value 'mail' 'DOMAIN' "$domain" '$LETSENCRYPT_FAIL_COUNT' '0'
 				fi
 				$BIN/v-log-action "$user" "Info" "Web" "Let's Encrypt SSL certificate renewed (Domain: $domain)."
 			fi
@@ -192,6 +210,25 @@ for user in $("$BIN/v-list-users" list); do
 	done
 
 done
+
+# Send one summary email to the admin if any renewal failed
+if [ -n "$le_failures" ]; then
+	email=$("$BIN/v-list-user" "$ROOT_USER" json | jq -r '.[].CONTACT')
+	if [ -n "$email" ]; then
+		subj="$(hostname): Let's Encrypt SSL certificate renewal failed"
+		{
+			echo "The following Let's Encrypt SSL certificates could not be renewed:"
+			echo
+			# The mail is sent as HTML: escape the error messages
+			echo -n "$le_failures" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'
+			echo "Renewal will be retried on the next run (up to $max_LE_failures attempts per domain)."
+			echo
+			echo "--"
+			echo "Hestia Control Panel"
+			echo "$(hostname)"
+		} | $SENDMAIL -s "$subj" "$email"
+	fi
+fi
 
 # Restart related services
 $BIN/v-restart-web

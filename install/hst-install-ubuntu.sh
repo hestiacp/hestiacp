@@ -31,7 +31,14 @@ HESTIA_COMMON_DIR="$HESTIA/install/common"
 VERBOSE='no'
 
 # Define software versions
-HESTIA_INSTALL_VER='1.10.9'
+HESTIA_INSTALL_VER='1.10.10'
+# Package revision of the "hestia" .deb published for HESTIA_INSTALL_VER.
+# Normally 1; only bump this (and re-run the release workflow's version
+# validation) if the hestia package itself had to be republished at a higher
+# pkgrev without changing HESTIA_INSTALL_VER (e.g. a packaging-only fix).
+# hestia-nginx/hestia-php/hestia-web-terminal are installed unpinned below,
+# so their own pkgrev never affects this installer.
+HESTIA_INSTALL_PKGREV='1'
 
 # Build the full Hestia version
 # Split base version (1.10.0) from channel suffix (~alpha / ~beta), if present
@@ -55,7 +62,7 @@ case "$os" in
 		;;
 esac
 # Final version string, e.g.: 1.10.0-1+deb13~alpha / 1.10.0-1+ubuntu26.04
-HESTIA_INSTALL_BUILD="${HESTIA_BASE_VER}-1+${os_id}${HESTIA_CHANNEL}"
+HESTIA_INSTALL_BUILD="${HESTIA_BASE_VER}-${HESTIA_INSTALL_PKGREV}+${os_id}${HESTIA_CHANNEL}"
 
 # Supported PHP versions
 multiphp_v=("5.6" "7.0" "7.1" "7.2" "7.3" "7.4" "8.0" "8.1" "8.2" "8.3" "8.4" "8.5" "8.6")
@@ -76,7 +83,7 @@ software="acl apache2 apache2.2-common apache2-suexec-custom apache2-utils appar
   lsof mariadb-client mariadb-common mariadb-server mc mysql-client mysql-common mysql-server nginx nodejs openssh-server
   php$fpm_v php$fpm_v-apcu php$fpm_v-bz2 php$fpm_v-cgi php$fpm_v-cli php$fpm_v-common php$fpm_v-curl php$fpm_v-gd
   php$fpm_v-imagick php$fpm_v-imap php$fpm_v-intl php$fpm_v-ldap php$fpm_v-mbstring php$fpm_v-mysql
-  php$fpm_v-pgsql php$fpm_v-pspell php$fpm_v-readline php$fpm_v-xml php$fpm_v-zip postgresql postgresql-contrib
+  php$fpm_v-pgsql php$fpm_v-pspell php$fpm_v-readline php$fpm_v-xml php$fpm_v-yaml php$fpm_v-zip postgresql postgresql-contrib
   proftpd-core proftpd-mod-crypto quota rrdtool rsyslog rsync util-linux spamassassin
   sysstat unzip vim-common vsftpd whois zip zstd bubblewrap restic"
 
@@ -1035,7 +1042,7 @@ rm -rf $HESTIA > /dev/null 2>&1
 if [ "$phpfpm" = 'yes' ]; then
 	fpm="php$fpm_v php$fpm_v-common php$fpm_v-bcmath php$fpm_v-cli
          php$fpm_v-curl php$fpm_v-fpm php$fpm_v-gd php$fpm_v-intl
-         php$fpm_v-mysql php$fpm_v-soap php$fpm_v-xml php$fpm_v-zip
+         php$fpm_v-mysql php$fpm_v-soap php$fpm_v-xml php$fpm_v-yaml php$fpm_v-zip
          php$fpm_v-mbstring php$fpm_v-bz2 php$fpm_v-pspell
          php$fpm_v-imagick"
 	software="$software $fpm"
@@ -1788,8 +1795,13 @@ if [ "$apache" = 'yes' ]; then
 	# Prevent remote access to server-status page
 	sed -i '/Allow from all/d' /etc/apache2/mods-available/hestia-status.conf
 
+	# Override sury ProtectHome=read-only so Apache can write to /home
+	mkdir -p /etc/systemd/system/apache2.service.d
+	echo -e "[Service]\nProtectHome=no" > /etc/systemd/system/apache2.service.d/hestia.conf
+	systemctl daemon-reload > /dev/null 2>&1
+
 	update-rc.d apache2 defaults > /dev/null 2>&1
-	systemctl start apache2 >> $LOG
+	systemctl restart apache2 >> $LOG
 	check_result $? "apache2 start failed"
 else
 	update-rc.d apache2 disable > /dev/null 2>&1
@@ -2562,7 +2574,6 @@ echo "10 05 * * * sudo /usr/local/hestia/bin/v-backup-users" >> /var/spool/cron/
 echo "20 00 * * * sudo /usr/local/hestia/bin/v-update-user-stats" >> /var/spool/cron/crontabs/hestiaweb
 echo "*/5 * * * * sudo /usr/local/hestia/bin/v-update-sys-rrd" >> /var/spool/cron/crontabs/hestiaweb
 echo "$min $hour * * * sudo /usr/local/hestia/bin/v-update-letsencrypt-ssl" >> /var/spool/cron/crontabs/hestiaweb
-echo "41 4 * * * sudo /usr/local/hestia/bin/v-update-sys-hestia-all" >> /var/spool/cron/crontabs/hestiaweb
 
 chmod 600 /var/spool/cron/crontabs/hestiaweb
 chown hestiaweb:hestiaweb /var/spool/cron/crontabs/hestiaweb
@@ -2618,6 +2629,12 @@ chown hestiaweb:hestiaweb $HESTIA/data/sessions
 # Create backup folder and set correct permission
 mkdir -p /backup/
 chmod 755 /backup/
+
+# Allow the ftp client (tnftp AppArmor profile) to read/write backup archives
+(
+	source "$HESTIA/func/backup.sh"
+	add_tnftp_apparmor_rules /backup
+)
 
 # Create cronjob to generate ssl
 echo "@reboot root sleep 10 && rm /etc/cron.d/hestia-ssl && PATH='/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:' && /usr/local/hestia/bin/v-add-letsencrypt-host" > /etc/cron.d/hestia-ssl

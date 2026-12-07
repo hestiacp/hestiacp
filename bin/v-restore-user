@@ -427,13 +427,18 @@ if [ "$web" != 'no' ] && [ -n "$WEB_SYSTEM" ]; then
 		if [[ -d "$HOMEDIR/$user/web/$domain/stats" ]]; then
 			user_exec chmod u+w "$HOMEDIR/$user/web/$domain/stats"
 		fi
-
+		chgrp "$user" "$tmpdir/web" "$tmpdir/web/$domain"
+		chmod g+x "$tmpdir/web" "$tmpdir/web/$domain"
 		if [ "$backup_mode" = "zstd" ]; then
+			chgrp "$user" "$tmpdir/web/$domain/domain_data.tar.zst"
+			chmod 640 "$tmpdir/web/$domain/domain_data.tar.zst"
 			user_exec tar -I pzstd -xpf "$tmpdir/web/$domain/domain_data.tar.zst" \
 				-C "$HOMEDIR/$user/web/$domain/" \
 				--anchored \
 				--exclude='logs/*'
 		else
+			chgrp "$user" "$tmpdir/web/$domain/domain_data.tar.gz"
+			chmod 640 "$tmpdir/web/$domain/domain_data.tar.gz"
 			user_exec tar -xzpf "$tmpdir/web/$domain/domain_data.tar.gz" \
 				-C "$HOMEDIR/$user/web/$domain/" \
 				--anchored \

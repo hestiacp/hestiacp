@@ -31,7 +31,7 @@ HESTIA_COMMON_DIR="$HESTIA/install/common"
 VERBOSE='no'
 
 # Define software versions
-HESTIA_INSTALL_VER='1.10.10'
+HESTIA_INSTALL_VER='1.11.0~alpha'
 # Package revision of the "hestia" .deb published for HESTIA_INSTALL_VER.
 # Normally 1; only bump this (and re-run the release workflow's version
 # validation) if the hestia package itself had to be republished at a higher

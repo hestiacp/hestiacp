@@ -125,7 +125,10 @@ jobs:
             if ! command -v bats >/dev/null 2>&1; then
               test/test_helper/bats-core/install.sh /usr/local
             fi
-            bats test/mysql_grants.bats test/test.bats test/ipv6.bats test/upgrade/1.10.6.bats test/upgrade/1.10.7.bats test/restore-user.bats
+            # test/restore.bats expects the domain of its test backups to
+            # resolve locally
+            grep -q "test.hestia.com" /etc/hosts || echo "127.0.0.1 test.hestia.com" >> /etc/hosts
+            bats test/mysql_grants.bats test/test.bats test/ipv6.bats test/upgrade/1.10.6.bats test/upgrade/1.10.7.bats test/restore.bats
           '
 
       - name: Collect logs on failure

@@ -51,7 +51,8 @@ chain_param=""
 if [ -n "$chain_param" ]; then
 	parse_object_kv_list "$chain_param"
 	sed -i "/CHAIN='$chain'/d" "$chains"
-	sed -i "/CHAIN='$chain'/d" "$banlist"
+	# banlist.conf only exists after the first ban
+	[ -f "$banlist" ] && sed -i "/CHAIN='$chain'/d" "$banlist"
 	if [[ "$PORT" =~ ,|-|: ]]; then
 		port_str="-m multiport --dports $PORT"
 	else

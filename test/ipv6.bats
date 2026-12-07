@@ -211,6 +211,24 @@ function web_conf() {
 	fi
 }
 
+@test "Ip6: Deleting an IPv6 restores the network config" {
+	require_ipv6
+	if [ -f /etc/netplan/60-hestia.yaml ] || [ ! -f /etc/network/interfaces ]; then
+		skip "network config is not in /etc/network/interfaces"
+	fi
+	before=$(md5sum < /etc/network/interfaces)
+
+	run v-add-sys-ip '2001:db8:6::15' 64 $interface
+	assert_success
+	refute_output
+	run v-delete-sys-ip '2001:db8:6::15'
+	assert_success
+	refute_output
+
+	# Including the blank line written in front of the stanza
+	assert_equal "$(md5sum < /etc/network/interfaces)" "$before"
+}
+
 @test "Ip6: Add IPv6 (duplicate in other notation)" {
 	require_ipv6
 	run v-add-sys-ip '2001:db8:6:0::10' 64 $interface

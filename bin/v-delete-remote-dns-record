@@ -63,7 +63,7 @@ if [ "$DNS_CLUSTER_SYSTEM" != "hestia-zone" ]; then
 		#check_result $? "$HOST connection failed (delete)" $E_CONNECT
 
 		# Rebuilding dns zone
-		cluster_cmd v-rebuild-dns-domain "$DNS_USER" "$domain" 'yes' 'no'
+		cluster_cmd v-rebuild-dns-domain "$DNS_USER" "$domain" '' 'no'
 		check_result $? "$HOST connection failed (rebuild)" "$E_CONNECT"
 
 	done

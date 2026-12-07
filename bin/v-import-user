@@ -1,0 +1,140 @@
+#!/bin/bash
+set -euo pipefail
+umask 022
+[[ $EUID -eq 0 ]] || { echo "Run as root." >&2; exit 1; }
+[[ $# -eq 1 ]] || { echo "Usage: v-import-user BACKUP_PATH" >&2; exit 1; }
+HESTIA="/usr/local/hestia"
+BIN="$HESTIA/bin"
+BACKUP_DIR="/backup"
+SOURCE=$(realpath -e -- "$1")
+BACKUP_NAME=$(basename "$SOURCE")
+[[ -f "$SOURCE" ]] || { echo "Invalid backup file." >&2; exit 1; }
+[[ "$BACKUP_NAME" =~ ^([a-zA-Z0-9_-]+)\.([0-9]{4}-[0-9]{2}-[0-9]{2})_([0-9]{2}-[0-9]{2}-[0-9]{2})\.tar$ ]] || { echo "Invalid backup filename." >&2; exit 1; }
+USERNAME="${BASH_REMATCH[1]}"
+BACKUP_DATE="${BASH_REMATCH[2]}"
+BACKUP_TIME="${BASH_REMATCH[3]//-/:}"
+BACKUP_PATH="$BACKUP_DIR/$BACKUP_NAME"
+USER_DATA="$HESTIA/data/users/$USERNAME"
+BACKUP_CONF="$USER_DATA/backup.conf"
+USER_CONF="$USER_DATA/user.conf"
+WORK_DIR=$(mktemp -d /var/tmp/hestia-import.XXXXXXXX)
+NORMALIZED=""
+IMPORTED=""
+trap 'rm -rf -- "$WORK_DIR"; if [[ -n "$NORMALIZED" ]]; then rm -f -- "$NORMALIZED"; fi; if [[ -n "$IMPORTED" ]]; then rm -f -- "$IMPORTED"; fi' EXIT
+is_normalized() {
+	LC_ALL=C tar --numeric-owner --quoting-style=literal -tvf "$1" | awk -v owner="$TARGET_TAR_OWNER" '
+	{
+		path = $6
+		sub(/^\.\//, "", path)
+		if (path ~ /^web(\/|$)/ && substr($1,1,1) == "d") {
+			if ($2 != owner || $1 != "drwxr-xr-x") invalid = 1
+		}
+		if (path ~ /^web\/[^/]+\/domain_data\.tar\.(gz|zst)$/) {
+			if ($2 != owner || $1 != "-rw-r--r--") invalid = 1
+		}
+	}
+	END { exit (invalid ? 1 : 0) }'
+}
+normalize_backup() {
+	local archive="$1"
+	UID_NUM=$(id -u "$USERNAME")
+	GID_NUM=$(id -g "$USERNAME")
+	TARGET_OWNER="$UID_NUM:$GID_NUM"
+	TARGET_TAR_OWNER="$UID_NUM/$GID_NUM"
+	if is_normalized "$archive"; then
+		return 0
+	fi
+	echo "Normalizing backup ownership and permissions for $USERNAME."
+	mkdir -m 700 "$WORK_DIR/extracted"
+	NORMALIZED=$(mktemp "$BACKUP_DIR/.hestia-normalize.XXXXXXXX.tar")
+	tar -xf "$archive" -C "$WORK_DIR/extracted"
+	if [[ -d "$WORK_DIR/extracted/web" ]]; then
+		find "$WORK_DIR/extracted/web" -type d -exec chown "$TARGET_OWNER" {} + -exec chmod 755 {} +
+		find "$WORK_DIR/extracted/web" -type f -name 'domain_data.tar.*' -exec chown "$TARGET_OWNER" {} + -exec chmod 644 {} +
+	fi
+	(
+		cd "$WORK_DIR/extracted"
+		find . -mindepth 1 -maxdepth 1 -print0 | tar --null -cf "$NORMALIZED" -T -
+	)
+	tar -tf "$NORMALIZED" >/dev/null
+	is_normalized "$NORMALIZED" || { echo "Backup normalization failed." >&2; exit 1; }
+	chown --reference="$archive" "$NORMALIZED"
+	chmod --reference="$archive" "$NORMALIZED"
+	mv -f -- "$NORMALIZED" "$archive"
+	NORMALIZED=""
+	rm -rf -- "$WORK_DIR/extracted"
+	echo "Backup successfully normalized."
+}
+if [[ -e "$BACKUP_PATH" || -L "$BACKUP_PATH" ]]; then
+	[[ -f "$BACKUP_PATH" && ! -L "$BACKUP_PATH" ]] || { echo "Invalid destination backup." >&2; exit 1; }
+fi
+tar -tf "$SOURCE" > "$WORK_DIR/contents"
+USER_CONF_MEMBER=$(grep -m1 -E '^(\./)?hestia/user\.conf$' "$WORK_DIR/contents") || { echo "Missing Hestia user configuration." >&2; exit 1; }
+tar -xOf "$SOURCE" "$USER_CONF_MEMBER" > "$WORK_DIR/user.conf"
+if [[ ! -f "$USER_CONF" ]]; then
+	if id "$USERNAME" >/dev/null 2>&1; then
+		echo "Error: System user $USERNAME already exists outside Hestia." >&2
+		exit 1
+	fi
+	EMAIL=$(sed -n "s/^CONTACT='\([^']*\)'$/\1/p" "$WORK_DIR/user.conf" | head -n1)
+	NAME=$(sed -n "s/^NAME='\([^']*\)'$/\1/p" "$WORK_DIR/user.conf" | head -n1)
+	[[ -n "$EMAIL" ]] || { echo "Missing user email." >&2; exit 1; }
+	[[ -n "$NAME" ]] || NAME="$USERNAME"
+	PASSWORD="Aa1!$(openssl rand -hex 24)"
+	echo "Creating user $USERNAME."
+	"$BIN/v-add-user" "$USERNAME" "$PASSWORD" "$EMAIL" default "$NAME"
+fi
+if [[ "$SOURCE" == "$BACKUP_PATH" ]]; then
+	normalize_backup "$BACKUP_PATH"
+	ARCHIVE="$BACKUP_PATH"
+else
+	IMPORTED=$(mktemp "$BACKUP_DIR/.hestia-import.XXXXXXXX.tar")
+	install -m 600 -o root -g root -- "$SOURCE" "$IMPORTED"
+	normalize_backup "$IMPORTED"
+	ARCHIVE="$IMPORTED"
+fi
+tar -tf "$ARCHIVE" > "$WORK_DIR/contents"
+sed 's|^\./||' "$WORK_DIR/contents" > "$WORK_DIR/members"
+WEB=$(awk -F/ '$1=="web" && NF>=3 && $2!="" {print $2}' "$WORK_DIR/members" | sort -u | paste -sd, -)
+DNS=$(awk -F/ '$1=="dns" && NF>=3 && $2!="" {print $2}' "$WORK_DIR/members" | sort -u | paste -sd, -)
+MAIL=$(awk -F/ '$1=="mail" && NF>=3 && $2!="" {print $2}' "$WORK_DIR/members" | sort -u | paste -sd, -)
+DB=$(awk -F/ '$1=="db" && NF>=3 && $2!="" {print $2}' "$WORK_DIR/members" | sort -u | paste -sd, -)
+UDIR=$(awk -F/ '$1=="user_dir" && NF==2 && $2 ~ /\.tar\.(gz|zst)$/ {sub(/\.tar\.(gz|zst)$/,"",$2); print $2}' "$WORK_DIR/members" | sort -u | paste -sd, -)
+CRON=0
+CRON_MEMBER=$(grep -m1 -E '^(\./)?cron/cron\.conf$' "$WORK_DIR/contents" || true)
+if [[ -n "$CRON_MEMBER" ]]; then
+	CRON=$(tar -xOf "$ARCHIVE" "$CRON_MEMBER" | wc -l)
+fi
+for VALUE in "$WEB" "$DNS" "$MAIL" "$DB" "$UDIR"; do
+	[[ "$VALUE" =~ ^[a-zA-Z0-9_.,@-]*$ ]] || { echo "Unsupported backup metadata." >&2; exit 1; }
+done
+SIZE=$(( ($(stat -c %s "$ARCHIVE") + 1048575) / 1048576 ))
+RECORD=$(printf "BACKUP='%s' TYPE='local' SIZE='%s' WEB='%s' DNS='%s' MAIL='%s' DB='%s' CRON='%s' UDIR='%s' RUNTIME='0' TIME='%s' DATE='%s'" "$BACKUP_NAME" "$SIZE" "$WEB" "$DNS" "$MAIL" "$DB" "$CRON" "$UDIR" "$BACKUP_TIME" "$BACKUP_DATE")
+touch "$BACKUP_CONF"
+awk -v key="BACKUP='$BACKUP_NAME'" -v record="$RECORD" '
+$1 == key {
+	if (!replaced) print record
+	replaced = 1
+	next
+}
+{ print }
+END {
+	if (!replaced) print record
+}' "$BACKUP_CONF" > "$WORK_DIR/backup.conf"
+if [[ -n "$IMPORTED" ]]; then
+	if [[ -e "$BACKUP_PATH" ]]; then
+		echo "Replacing existing backup."
+	else
+		echo "Importing backup."
+	fi
+	mv -f -- "$IMPORTED" "$BACKUP_PATH"
+	IMPORTED=""
+fi
+cat "$WORK_DIR/backup.conf" > "$BACKUP_CONF"
+chmod 660 "$BACKUP_CONF"
+U_BACKUPS=$(grep -c "^BACKUP=" "$BACKUP_CONF")
+sed -i "s/^U_BACKUPS=.*/U_BACKUPS='$U_BACKUPS'/" "$USER_CONF"
+echo "Backup successfully imported."
+echo "User: $USERNAME"
+echo "Backup: $BACKUP_NAME"
+echo "Available for manual restoration."

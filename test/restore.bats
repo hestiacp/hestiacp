@@ -69,7 +69,9 @@ function validate_web_domain() {
         fi
     fi
     # Test HTTP
-    run curl --location --silent --show-error --insecure --resolve "${domain}:80:${domain_ip}" "http://${domain}/${webpath}"
+    # Pin port 443 too: when SSL_FORCE is on, --location follows the redirect to
+    # https://, which would otherwise resolve through /etc/hosts
+    run curl --location --silent --show-error --insecure --resolve "${domain}:80:${domain_ip}" --resolve "${domain}:443:${domain_ip}" "http://${domain}/${webpath}"
     assert_success
     assert_output --partial "$webproof"
 

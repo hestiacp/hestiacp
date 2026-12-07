@@ -501,6 +501,13 @@ fi
 wget --quiet "https://$RHOST" -O /dev/null
 check_result $? "Unable to connect to the Hestia APT repository"
 
+# Roundcube, the File Manager and phpPgAdmin are downloaded from GitHub, which
+# can't be reached over IPv6. IPv6-only servers need NAT64 and DNS64 for it.
+if [ -z "$(ip -4 addr show scope global 2> /dev/null)" ]; then
+	wget --quiet --timeout=10 --tries=2 "https://github.com" -O /dev/null
+	check_result $? "Unable to connect to GitHub. It can't be reached over IPv6, configure NAT64 and DNS64 on this IPv6-only server."
+fi
+
 # Check installed packages
 tmpfile=$(mktemp -p /tmp)
 dpkg --get-selections > $tmpfile

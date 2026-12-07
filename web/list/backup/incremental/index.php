@@ -32,13 +32,9 @@ if (empty($_GET["snapshot"])) {
 	exec(HESTIA_CMD . "v-list-user-backups-restic $user json", $output, $return_var);
 	$data = json_decode(implode("", $output), true);
 	if (is_array($data)) {
-		if ($_SESSION["userSortOrder"] == "name") {
-			usort($data, function ($a, $b) {
-				return strcmp($a["short_id"] ?? "", $b["short_id"] ?? "");
-			});
-		} else {
-			$data = array_reverse($data);
-		}
+		usort($data, function ($a, $b) {
+			return (strtotime($b["time"] ?? "") ?: 0) <=> (strtotime($a["time"] ?? "") ?: 0);
+		});
 		if (!empty($_GET["q"])) {
 			$q = $_GET["q"];
 			$data = array_values(

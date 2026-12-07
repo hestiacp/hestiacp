@@ -78,11 +78,11 @@ If you are having issues with enabling Let’s Encrypt, please refer to our [SSL
 
 ### Enabling HTTP/3 for webmail
 
-HTTP/3 makes webmail load faster on mobile and lossy connections. To enable it, check **Enable HTTP/3 (QUIC) for webmail** under the SSL options and click **<i class="fas fa-fw fa-save"></i> Save**. It needs SSL and a webmail client (or the **Disabled** page), and works with every webmail client. It only affects webmail: IMAP, POP3 and SMTP are not changed.
+HTTP/3 makes webmail load faster on mobile and lossy connections. To enable it, check **Enable HTTP/3 (QUIC) for webmail** under the SSL options and click **<i class="fas fa-fw fa-save"></i> Save**. It needs SSL and a webmail client (or the **Disabled** page), and works with every webmail client. It only affects webmail: IMAP, POP3 and SMTP are not changed. HTTP/3 is served on the IPv4 and the IPv6 address of the webmail.
 
 From the command line, use `v-add-mail-domain-ssl-http3` and `v-delete-mail-domain-ssl-http3`. Whether a mail domain has HTTP/3 enabled is shown in the `SSL_HTTP3` field of `v-list-mail-domain` and in the `HTTP3` column of `v-list-mail-domains`.
 
-HTTP/3 runs over UDP. When the Hestia firewall is enabled, UDP port 443 is opened automatically. If that rule is deleted, rebuilding a domain with HTTP/3 enabled adds it again. If there is another firewall in front of the server (for example at your hosting provider), allow UDP port 443 there as well, otherwise browsers fall back to HTTP/2 after a QUIC error.
+HTTP/3 runs over UDP. When the Hestia firewall is enabled, UDP port 443 is opened automatically, in the IPv6 firewall too. If that rule is deleted, rebuilding a domain with HTTP/3 enabled adds it again. If there is another firewall in front of the server (for example at your hosting provider), allow UDP port 443 there as well, otherwise browsers fall back to HTTP/2 after a QUIC error.
 
 Disabling SSL also disables HTTP/3. Disabling the webmail client keeps the setting, and HTTP/3 comes back when a webmail client is enabled again. If you wrote `nginx.ssl.conf_http3` in `/home/<user>/conf/mail/<domain>/` yourself, Hestia keeps your file.
 

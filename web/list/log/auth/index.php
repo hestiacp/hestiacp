@@ -16,6 +16,12 @@ if (
 	exit();
 }
 
+// The Logs button is hidden when the policy is off; refuse direct requests too
+if ($_SESSION["userContext"] !== "admin" && ($_SESSION["POLICY_USER_VIEW_LOGS"] ?? "") === "no") {
+	header("Location: /");
+	exit();
+}
+
 // Edit as someone else?
 if ($_SESSION["userContext"] === "admin" && $_SESSION["look"] != "") {
 	$user = quoteshellarg($_SESSION["look"]);

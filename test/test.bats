@@ -41,6 +41,7 @@ function setup() {
 
 function teardown() {
     rm -rf "${HESTIA:-/usr/local/hestia}/data/keys/apitestkey"*
+    stats_symlink_cleanup
 }
 
 function validate_web_domain() {
@@ -76,6 +77,31 @@ function validate_web_domain() {
     # Curl hates UTF domains so convert them to ascci.
     domain_idn=$(idn2 $domain)
     run curl --location --silent --show-error --insecure --resolve "${domain_idn}:80:${domain_ip}" "http://${domain_idn}/${webpath}"
+    if [ "$status" -ne 0 ] || [[ "$output" != *"$webproof"* ]]; then
+        echo "# ==== validate_web_domain diagnostics: $domain ($domain_ip) ===="
+        echo "# apachectl configtest:"
+        apachectl configtest
+        echo "# nginx -t:"
+        nginx -t
+        echo "# apache2 error log (last 40 lines):"
+        tail -n 40 "/var/log/apache2/domains/${domain}.error.log" 2>&1
+        echo "# generated apache vhost:"
+        cat "$HOMEDIR/$user/conf/web/$domain/apache2.conf" 2>&1
+        echo "# generated nginx vhost:"
+        cat "$HOMEDIR/$user/conf/web/$domain/nginx.conf" 2>&1
+        echo "# listening sockets:"
+        ss -tlnp
+        php_ver=$(v-list-sys-php plain 2>/dev/null | head -n1)
+        echo "# php${php_ver}-fpm systemd status:"
+        systemctl status "php${php_ver}-fpm" --no-pager -l
+        echo "# php${php_ver}-fpm journal (last 60 lines):"
+        journalctl -u "php${php_ver}-fpm" --no-pager -n 60
+        echo "# php-fpm socket directory (/run/php):"
+        ls -la /run/php/
+        echo "# pool config for this domain:"
+        cat "/etc/php/${php_ver}/fpm/pool.d/${domain}.conf" 2>&1
+        echo "# ==== end diagnostics ===="
+    fi
     assert_success
     assert_output --partial "$webproof"
 
@@ -314,6 +340,53 @@ function check_ip_not_banned(){
 
 }
 
+@test "IPv6: hst_detect_ip_version detects IPv6" {
+    run hst_detect_ip_version "2001:db8::1"
+    assert_success
+    assert_output "6"
+}
+
+@test "IPv6: hst_detect_ip_version detects IPv6 CIDR" {
+    run hst_detect_ip_version "2001:db8::/32"
+    assert_success
+    assert_output "6"
+}
+
+@test "IPv6: hst_detect_ip_version detects IPv4" {
+    run hst_detect_ip_version "192.168.1.1"
+    assert_success
+    assert_output "4"
+}
+
+@test "IPv6: hst_detect_ip_version rejects invalid address" {
+    run hst_detect_ip_version "not:an:ip:address"
+    assert_failure
+    refute_output
+}
+
+@test "IPv6: hst_detect_ip_version rejects prefix out of range" {
+    run hst_detect_ip_version "2001:db8::1/129"
+    assert_failure
+    refute_output
+}
+
+@test "IPv6: is_ipv6_format_valid accepts valid address" {
+    run is_ipv6_format_valid "2001:db8::1"
+    assert_success
+    refute_output
+}
+
+@test "IPv6: is_ipv6_format_valid rejects invalid address" {
+    run is_ipv6_format_valid "2001:db8::zzzz"
+    assert_failure $E_INVALID
+    assert_output --partial 'invalid ipv6'
+}
+
+@test "IPv6: is_ipv6_format_valid rejects IPv4 address" {
+    run is_ipv6_format_valid "192.168.1.1"
+    assert_failure $E_INVALID
+}
+
 #----------------------------------------------------------#
 #                         User                             #
 #----------------------------------------------------------#
@@ -361,6 +434,12 @@ function check_ip_not_banned(){
 
 @test "User: Add new user Failed 7" {
 	run v-add-user 'hello.com'  $user $user@hestiacp2.com default "Super Test"
+	assert_failure $E_INVALID
+	assert_output --partial 'Error: invalid user format'
+}
+
+@test "User: Add new user Failed 8" {
+	run v-add-user 'ja|ap'  $user $user@hestiacp2.com default "Super Test"
 	assert_failure $E_INVALID
 	assert_output --partial 'Error: invalid user format'
 }
@@ -440,6 +519,43 @@ function check_ip_not_banned(){
     assert_output --partial 'root'
 		mount_file=$(systemd-escape -p --suffix=mount "/srv/jail/$user/home/$user")
 		assert_file_exist /etc/systemd/system/$mount_file
+}
+
+@test "User: Add WP-CLI with nologin shell" {
+    # Homedir is root-owned with nologin, so the user cannot create
+    # .wp-cli or .bash_aliases themselves
+    run grep "^$user:" /etc/passwd
+    assert_output --partial 'nologin'
+
+    rm -rf "/home/$user/.wp-cli"
+
+    run v-add-user-wp-cli $user
+    assert_success
+    refute_output
+
+    assert_file_exist "/home/$user/.wp-cli/wp"
+    run stat -c '%U' "/home/$user/.wp-cli" "/home/$user/.wp-cli/wp" "/home/$user/.bash_aliases"
+    assert_success
+    refute_output --partial 'root'
+
+    run setpriv --reuid "$user" --regid "$user" --init-groups -- /home/$user/.wp-cli/wp --version
+    assert_success
+    assert_output --regexp '^WP-CLI [0-9]'
+
+    run grep -c '^alias wp=' "/home/$user/.bash_aliases"
+    assert_output '1'
+}
+
+@test "User: Add WP-CLI with nologin shell again" {
+    run v-add-user-wp-cli $user
+    assert_failure $E_EXISTS
+    assert_output --partial 'WP-CLI already available'
+
+    run grep -c '^alias wp=' "/home/$user/.bash_aliases"
+    assert_output '1'
+
+    rm -rf "/home/$user/.wp-cli"
+    sed -i '/^alias wp=/d' "/home/$user/.bash_aliases"
 }
 
 @test "User: Change user bash with bubblewrap jail" {
@@ -697,6 +813,16 @@ function check_ip_not_banned(){
   assert_file_empty "$target"
 }
 
+@test "Access key: Invalid key with newline is not injected in auth.log" {
+  marker="INJECTED$(random 12)"
+  ip="192.168.3.$((RANDOM % 254 + 1))"
+  run v-check-access-key $'abc\n2026-01-01 00:00:00 '"$marker"' 127.0.0.1 v-list-users successfully launched' secret v-list-users "$ip"
+  assert_failure $E_PASSWORD
+  assert_output --partial "Error:"
+  refute grep -q "$marker" "$HESTIA/log/auth.log"
+  assert_file_contains "$HESTIA/log/auth.log" " api $ip failed to login"
+}
+
 #----------------------------------------------------------#
 #                         Cron                             #
 #----------------------------------------------------------#
@@ -908,6 +1034,55 @@ function check_ip_not_banned(){
     fi
 }
 
+@test "Ip: Add new ipv6" {
+    local ip="2001:db8:1::10"
+    run v-add-sys-ip $ip /64 $interface $user
+    assert_success
+    refute_output
+
+    assert_file_exist $HESTIA/data/ips/$ip
+    assert_file_contains $HESTIA/data/ips/$ip "OWNER='$user'"
+    assert_file_contains $HESTIA/data/ips/$ip "INTERFACE='$interface'"
+    assert_file_contains $HESTIA/data/ips/$ip "VERSION='6'"
+
+    if [ -n "$WEB_SYSTEM" ]; then
+        assert_file_exist /etc/$WEB_SYSTEM/conf.d/$ip.conf
+    fi
+    if [ -n "$PROXY_SYSTEM" ]; then
+        assert_file_exist /etc/$PROXY_SYSTEM/conf.d/$ip.conf
+    fi
+}
+
+@test "Ip: Add ipv6 (duplicate)" {
+    run v-add-sys-ip "2001:db8:1::10" /64 $interface $user
+    assert_failure $E_EXISTS
+}
+
+@test "Ip: Add ipv6 (invalid format)" {
+    run v-add-sys-ip "2001:db8:zzzz::1" /64 $interface $user
+    assert_failure $E_INVALID
+}
+
+@test "Ip: Change ipv6 name" {
+    run v-change-sys-ip-name "2001:db8:1::10" ipv6.example.com
+    assert_success
+    refute_output
+
+    assert_file_contains $HESTIA/data/ips/2001:db8:1::10 "NAME='ipv6.example.com'"
+}
+
+@test "Ip: Delete the test ipv6" {
+    local ip="2001:db8:1::10"
+    run v-delete-sys-ip $ip
+    assert_success
+    refute_output
+
+    assert_file_not_exist $HESTIA/data/ips/$ip
+    if [ -n "$WEB_SYSTEM" ]; then
+        assert_file_not_exist /etc/$WEB_SYSTEM/conf.d/$ip.conf
+    fi
+}
+
 #----------------------------------------------------------#
 #                         WEB                              #
 #----------------------------------------------------------#
@@ -980,6 +1155,104 @@ function check_ip_not_banned(){
     run v-add-web-domain-stats-user $user $domain test m3g4p4ssw0rd
     assert_success
     refute_output
+}
+
+# The statistics directory is inside the directory of the user who owns the web
+# domain, so the user can replace it or an entry inside it with a symlink at any
+# time. These tests plant such a link and check that the root-run scripts refuse
+# it and keep writing and removing the ordinary case as the user.
+
+function stats_symlink_setup() {
+    STATS="$HOMEDIR/$user/web/$domain/stats"
+    STATS_CANARY=$(mktemp /tmp/hst-stats-canary.XXXXXX)
+    printf 'canary\n' > "$STATS_CANARY"
+    chmod 600 "$STATS_CANARY"
+    chown root:root "$STATS_CANARY"
+    rm -f "$STATS/auth.conf" "$STATS/.htaccess"
+    ln -s "$STATS_CANARY" "$STATS/auth.conf"
+    ln -s "$STATS_CANARY" "$STATS/.htaccess"
+}
+
+function stats_symlink_cleanup() {
+    [ -n "$STATS" ] || return 0
+    if [ -L "$STATS" ] && [ -d "$STATS.orig" ]; then
+        rm -f "$STATS"
+        mv "$STATS.orig" "$STATS"
+    fi
+    [ -L "$STATS/auth.conf" ] && rm -f "$STATS/auth.conf"
+    [ -L "$STATS/.htaccess" ] && rm -f "$STATS/.htaccess"
+    [ -L "$STATS/.htpasswd" ] && rm -f "$STATS/.htpasswd"
+    [ -n "$STATS_CANARY_DIR" ] && rm -rf "$STATS_CANARY_DIR"
+    [ -n "$STATS_CANARY" ] && rm -f "$STATS_CANARY"
+    chmod 551 "$STATS" 2> /dev/null || true
+    return 0
+}
+
+function stats_ordinary_login() {
+    rm -f "$STATS/auth.conf" "$STATS/.htaccess"
+    v-add-web-domain-stats-user $user $domain statsuser 'Passw0rd!2026' no
+}
+
+@test "WEB: Add web domain stats user refuses an auth file that is a symlink" {
+    stats_symlink_setup
+    run v-add-web-domain-stats-user $user $domain statsuser 'Passw0rd!2026' no
+    assert_failure
+    [ "$(cat "$STATS_CANARY")" = "canary" ]
+}
+
+@test "WEB: Add web domain stats user still writes an ordinary statistics login" {
+    stats_symlink_setup
+    rm -f "$STATS/auth.conf" "$STATS/.htaccess"
+    run v-add-web-domain-stats-user $user $domain statsuser 'Passw0rd!2026' no
+    assert_success
+    grep -q '^statsuser:' "$STATS/.htpasswd"
+    [ "$(stat -c '%a' "$STATS")" = "551" ]
+}
+
+@test "WEB: Add web domain stats user refuses a statistics directory that is a symlink" {
+    stats_symlink_setup
+    mv "$STATS" "$STATS.orig"
+    ln -s /tmp "$STATS"
+    run v-add-web-domain-stats-user $user $domain statsuser 'Passw0rd!2026' no
+    assert_failure
+}
+
+@test "WEB: Delete web domain stats user refuses a statistics directory that is a symlink" {
+    stats_symlink_setup
+    stats_ordinary_login
+    STATS_CANARY_DIR=$(mktemp -d /tmp/hst-stats-dir.XXXXXX)
+    printf 'canary\n' > "$STATS_CANARY_DIR/.htpasswd"
+    printf 'canary\n' > "$STATS_CANARY_DIR/.htaccess"
+    printf 'canary\n' > "$STATS_CANARY_DIR/auth.conf"
+    chown root:root "$STATS_CANARY_DIR" "$STATS_CANARY_DIR/.htpasswd" "$STATS_CANARY_DIR/.htaccess" "$STATS_CANARY_DIR/auth.conf"
+    chmod 700 "$STATS_CANARY_DIR"
+    mv "$STATS" "$STATS.orig"
+    ln -s "$STATS_CANARY_DIR" "$STATS"
+    run v-delete-web-domain-stats-user $user $domain no
+    assert_failure
+    [ "$(cat "$STATS_CANARY_DIR/.htpasswd")" = "canary" ]
+    [ "$(cat "$STATS_CANARY_DIR/.htaccess")" = "canary" ]
+    [ "$(cat "$STATS_CANARY_DIR/auth.conf")" = "canary" ]
+}
+
+@test "WEB: Delete web domain stats user still removes an ordinary statistics login" {
+    stats_symlink_setup
+    stats_ordinary_login
+    [ -f "$STATS/.htpasswd" ]
+    run v-delete-web-domain-stats-user $user $domain no
+    assert_success
+    [ ! -e "$STATS/.htpasswd" ]
+}
+
+@test "WEB: Delete web domain stats user unlinks a linked auth file without touching its target" {
+    stats_symlink_setup
+    stats_ordinary_login
+    rm -f "$STATS/.htpasswd"
+    ln -s "$STATS_CANARY" "$STATS/.htpasswd"
+    run v-delete-web-domain-stats-user $user $domain no
+    assert_success
+    [ ! -e "$STATS/.htpasswd" ]
+    [ "$(cat "$STATS_CANARY")" = "canary" ]
 }
 
 @test "WEB: Suspend web domain" {
@@ -1152,6 +1425,171 @@ function check_ip_not_banned(){
 
 @test "WEB: Use quick install app on web domain" {
     run v-quick-install-app install $user $domain Laravel
+    assert_success
+    refute_output
+}
+
+@test "WEB: Add web domain for ipv6 test" {
+    ipv6domain="ipv6.${domain}"
+    echo "ipv6domain=${ipv6domain}" >> /tmp/hestia-test-env.sh
+
+    run v-add-web-domain $user $ipv6domain 198.18.0.125
+    assert_success
+    refute_output
+}
+
+@test "WEB: Change web domain ipv6 (not registered)" {
+    run v-change-web-domain-ipv6 $user $ipv6domain "2001:db8:2::20" yes
+    assert_failure $E_NOTEXIST
+
+    assert_file_not_exist $HESTIA/data/ips/2001:db8:2::20
+}
+
+@test "WEB: Change web domain ipv6 (invalid format)" {
+    run v-change-web-domain-ipv6 $user $ipv6domain "2001:db8:zzzz::1" yes
+    assert_failure $E_INVALID
+}
+
+@test "WEB: Change web domain ipv6" {
+    run v-add-sys-ip "2001:db8:2::20" 64 $interface $user
+    assert_success
+    refute_output
+
+    run v-change-web-domain-ipv6 $user $ipv6domain "2001:db8:2::20" yes
+    assert_success
+    refute_output
+
+    run v-list-web-domain $user $ipv6domain
+    assert_success
+    assert_output --partial "2001:db8:2::20"
+
+    # Dual-stack: IPv4 and IPv6 listen directives
+    assert_file_contains "$HOMEDIR/$user/conf/web/$ipv6domain/nginx.conf" "198.18.0.125:"
+    assert_file_contains "$HOMEDIR/$user/conf/web/$ipv6domain/nginx.conf" "[2001:db8:2::20]:"
+}
+
+@test "WEB: Add ssl to ipv6 web domain" {
+    ssl=$(v-generate-ssl-cert "$ipv6domain" "info@$ipv6domain" US CA "Orange County" HestiaCP IT | tail -n1 | awk '{print $2}')
+    mv $ssl/$ipv6domain.crt /tmp/$ipv6domain.crt
+    mv $ssl/$ipv6domain.key /tmp/$ipv6domain.key
+
+    run v-add-web-domain-ssl $user $ipv6domain /tmp
+    assert_success
+    refute_output
+
+    # The IPv6 listen directive keeps the ssl parameter
+    run grep -E "listen +\[2001:db8:2::20\]:[0-9]+ ssl" "$HOMEDIR/$user/conf/web/$ipv6domain/nginx.ssl.conf"
+    assert_success
+}
+
+@test "WEB: Remove ipv4 from dual-stack web domain" {
+    run v-change-web-domain-ip $user $ipv6domain '' no
+    assert_success
+    refute_output
+
+    run grep "198.18.0.125:" "$HOMEDIR/$user/conf/web/$ipv6domain/nginx.conf"
+    assert_failure
+    assert_file_contains "$HOMEDIR/$user/conf/web/$ipv6domain/nginx.conf" "[2001:db8:2::20]:"
+
+    # A domain needs at least one address
+    run v-change-web-domain-ipv6 $user $ipv6domain '' no
+    assert_failure $E_INVALID
+
+    run v-change-web-domain-ip $user $ipv6domain 198.18.0.125 no
+    assert_success
+    refute_output
+    assert_file_contains "$HOMEDIR/$user/conf/web/$ipv6domain/nginx.conf" "198.18.0.125:"
+}
+
+@test "MAIL: Add domain inherits web domain ipv6" {
+    run v-add-mail-domain $user $ipv6domain
+    assert_success
+    refute_output
+
+    # Webmail listens on the IPv6 address of the web domain
+    if [ -n "$WEBMAIL_SYSTEM" ]; then
+        run grep -rl "\[2001:db8:2::20\]:" "$HOMEDIR/$user/conf/mail/$ipv6domain/"
+        assert_success
+    fi
+}
+
+@test "WEB: IP usage counters match complete addresses" {
+    # 2001:db8:2::2 is a part of 2001:db8:2::20, which $ipv6domain still uses
+    run v-add-web-domain $user "ipv6b.${domain}" 198.18.0.125
+    assert_success
+    refute_output
+
+    run v-add-sys-ip "2001:db8:2::2" 64 $interface $user
+    assert_success
+    refute_output
+
+    run v-change-web-domain-ipv6 $user "ipv6b.${domain}" "2001:db8:2::2" no
+    assert_success
+    refute_output
+    assert_file_contains $HESTIA/data/ips/2001:db8:2::2 "U_SYS_USERS='$user'"
+
+    run v-delete-web-domain $user "ipv6b.${domain}"
+    assert_success
+    refute_output
+    assert_file_contains $HESTIA/data/ips/2001:db8:2::2 "U_SYS_USERS=''"
+
+    run v-update-sys-ip-counters "2001:db8:2::2"
+    assert_success
+    assert_file_contains $HESTIA/data/ips/2001:db8:2::2 "U_WEB_DOMAINS='0'"
+
+    run v-delete-sys-ip "2001:db8:2::2"
+    assert_success
+    refute_output
+}
+
+@test "WEB: Add web domain with a selected ipv6" {
+    run v-add-sys-ip "2001:db8:2::3" 64 $interface $user
+    assert_success
+    refute_output
+
+    run v-add-web-domain $user "ipv6c.${domain}" 198.18.0.125 yes '' '' "2001:db8:zzzz::1"
+    assert_failure $E_INVALID
+
+    run v-add-web-domain $user "ipv6c.${domain}" 198.18.0.125 yes '' '' "2001:db8:2::99"
+    assert_failure $E_NOTEXIST
+
+    # Without the argument the domain would get 2001:db8:2::20
+    run v-add-web-domain $user "ipv6c.${domain}" 198.18.0.125 yes '' '' "2001:db8:2::3"
+    assert_success
+    refute_output
+    assert_file_contains $HESTIA/data/users/$user/web.conf "DOMAIN='ipv6c.${domain}' IP='198.18.0.125' IP6='2001:db8:2::3'"
+    assert_file_contains $HESTIA/data/ips/2001:db8:2::3 "U_WEB_DOMAINS='1'"
+    run grep -F "[2001:db8:2::3]:" "$HOMEDIR/$user/conf/web/ipv6c.${domain}/nginx.conf"
+    assert_success
+
+    run v-delete-web-domain $user "ipv6c.${domain}"
+    assert_success
+    refute_output
+
+    run v-add-web-domain $user "ipv6c.${domain}" 198.18.0.125 yes '' '' none
+    assert_success
+    refute_output
+    assert_file_contains $HESTIA/data/users/$user/web.conf "DOMAIN='ipv6c.${domain}' IP='198.18.0.125' IP6=''"
+
+    run v-delete-web-domain $user "ipv6c.${domain}"
+    assert_success
+    refute_output
+
+    run v-delete-sys-ip "2001:db8:2::3"
+    assert_success
+    refute_output
+}
+
+@test "WEB: Cleanup ipv6 test domain" {
+    run v-delete-mail-domain $user $ipv6domain
+    assert_success
+    refute_output
+
+    run v-delete-web-domain $user $ipv6domain
+    assert_success
+    refute_output
+
+    run v-delete-sys-ip "2001:db8:2::20"
     assert_success
     refute_output
 }
@@ -1776,6 +2214,100 @@ function check_ip_not_banned(){
     refute_output
 }
 
+@test "DNS: Add domain record AAAA" {
+    run v-delete-dns-record $user $domain 50
+    run v-add-dns-record $user $domain 'ipv6test' AAAA '2001:db8::1' '' 50
+    assert_success
+    refute_output
+
+    assert_file_contains "$HESTIA/data/users/$user/dns/${domain}.conf" "RECORD='ipv6test' TYPE='AAAA' PRIORITY='' VALUE='2001:db8::1'"
+
+    run v-change-dns-record $user $domain 50 'ipv6test' AAAA '2001:db8::2'
+    assert_success
+    refute_output
+
+    assert_file_contains "$HESTIA/data/users/$user/dns/${domain}.conf" "RECORD='ipv6test' TYPE='AAAA' PRIORITY='' VALUE='2001:db8::2'"
+
+    run v-delete-dns-record $user $domain 50
+    assert_success
+    refute_output
+}
+
+@test "DNS: Add domain record AAAA (invalid value)" {
+    run v-delete-dns-record $user $domain 50
+    run v-add-dns-record $user $domain 'ipv6test' AAAA 'not-an-ipv6' '' 50
+    assert_failure $E_INVALID
+}
+
+@test "DNS: Add domain with ipv6 generates AAAA records" {
+    ipv6dnsdomain="ipv6dnstest.com"
+    echo "ipv6dnsdomain=${ipv6dnsdomain}" >> /tmp/hestia-test-env.sh
+
+    run v-add-dns-domain $user $ipv6dnsdomain 198.18.0.125 '' '' '' '' '' '' '' '' '' '' '2001:db8:3::1'
+    assert_success
+    refute_output
+
+    assert_file_contains "$HESTIA/data/users/$user/dns/${ipv6dnsdomain}.conf" "RECORD='@' TYPE='AAAA' PRIORITY='' VALUE='2001:db8:3::1'"
+    assert_file_contains "$HESTIA/data/users/$user/dns.conf" "DOMAIN='${ipv6dnsdomain}' IP='198.18.0.125' IP6='2001:db8:3::1'"
+
+    # No AAAA records next to CNAME records (www, ftp) and for the mail exchanger
+    run grep -E "RECORD='(www|ftp|mail)' TYPE='AAAA'" "$HESTIA/data/users/$user/dns/${ipv6dnsdomain}.conf"
+    assert_failure
+}
+
+@test "DNS: Change domain template keeps AAAA records" {
+    run v-change-dns-domain-tpl $user $ipv6dnsdomain default
+    assert_success
+
+    assert_file_contains "$HESTIA/data/users/$user/dns/${ipv6dnsdomain}.conf" "RECORD='@' TYPE='AAAA' PRIORITY='' VALUE='2001:db8:3::1'"
+}
+
+@test "DNS: Change domain ipv6" {
+    run v-change-dns-domain-ipv6 $user $ipv6dnsdomain '2001:db8:3::2'
+    assert_success
+    refute_output
+
+    assert_file_contains "$HESTIA/data/users/$user/dns/${ipv6dnsdomain}.conf" "RECORD='@' TYPE='AAAA' PRIORITY='' VALUE='2001:db8:3::2'"
+
+    run v-change-dns-domain-ipv6 $user $ipv6dnsdomain ''
+    assert_success
+    refute_output
+
+    run grep "TYPE='AAAA'" "$HESTIA/data/users/$user/dns/${ipv6dnsdomain}.conf"
+    assert_failure
+
+    run v-change-dns-domain-ipv6 $user $ipv6dnsdomain '2001:db8:3::1'
+    assert_success
+    refute_output
+
+    assert_file_contains "$HESTIA/data/users/$user/dns/${ipv6dnsdomain}.conf" "RECORD='@' TYPE='AAAA' PRIORITY='' VALUE='2001:db8:3::1'"
+}
+
+@test "DNS: Remove and add ipv4 of a dual-stack zone" {
+    run v-change-dns-domain-ip $user $ipv6dnsdomain ''
+    assert_success
+    refute_output
+
+    # Names with an AAAA record lose their A record, the mail exchanger and
+    # the SPF record keep the IPv4 address of the server
+    run grep "RECORD='@' TYPE='A' " "$HESTIA/data/users/$user/dns/${ipv6dnsdomain}.conf"
+    assert_failure
+    assert_file_contains "$HESTIA/data/users/$user/dns/${ipv6dnsdomain}.conf" "RECORD='mail' TYPE='A' PRIORITY='' VALUE='198.18.0.125'"
+    assert_file_contains "$HESTIA/data/users/$user/dns/${ipv6dnsdomain}.conf" "ip4:198.18.0.125"
+
+    run v-change-dns-domain-ip $user $ipv6dnsdomain 198.18.0.125
+    assert_success
+    refute_output
+
+    assert_file_contains "$HESTIA/data/users/$user/dns/${ipv6dnsdomain}.conf" "RECORD='@' TYPE='A' PRIORITY='' VALUE='198.18.0.125'"
+}
+
+@test "DNS: Cleanup ipv6 dns domain" {
+    run v-delete-dns-domain $user $ipv6dnsdomain
+    assert_success
+    refute_output
+}
+
 @test "DNS: Check txt dns records type1" {
     [ -z "$DNS_SYSTEM" ] && skip
 
@@ -1913,6 +2445,17 @@ function check_ip_not_banned(){
     refute_output
 
     validate_webmail_domain $user $domain 'Welcome to Roundcube Webmail'
+}
+
+@test "Mail: Recount U_MAIL_SSL" {
+    # A wrong counter must be set back to the number of mail domains with SSL
+    sed -i "s/^U_MAIL_SSL=.*/U_MAIL_SSL='99'/" $HESTIA/data/users/$user/user.conf
+    ssl_domains=$(grep -c " SSL='yes'" $HESTIA/data/users/$user/mail.conf)
+    run v-update-user-counters $user
+    assert_success
+    refute_output
+    run grep "^U_MAIL_SSL=" $HESTIA/data/users/$user/user.conf
+    assert_output "U_MAIL_SSL='$ssl_domains'"
 }
 
 @test "MAIL: Add mail domain webmail client (SnappyMail)" {
@@ -2719,6 +3262,110 @@ echo   "1.2.3.4" >> $HESTIA/data/firewall/excludes.conf
   refute_output
 }
 
+@test "Firewall: Add ipv6 to banlist" {
+  run v-add-firewall-ban '2001:db8::bad' 'HESTIA'
+  assert_success
+  refute_output
+
+  check_ip_banned '2001:db8::bad' 'HESTIA'
+}
+
+@test "Firewall: Add ipv6 to banlist (address of a whole network)" {
+  for address in '::ffff:192.0.2.1' 'fe80::1' 'ff02::1' '::'; do
+    run v-add-firewall-ban "$address" 'HESTIA'
+    assert_failure $E_INVALID
+  done
+}
+
+@test "Firewall: Delete ipv6 from banlist" {
+  run v-delete-firewall-ban '2001:db8::bad' 'HESTIA'
+  assert_success
+  refute_output
+  check_ip_not_banned '2001:db8::bad' 'HESTIA'
+}
+
+@test "Firewall: ipv6 firewall keeps ICMPv6 open" {
+  [ ! -f "$HESTIA/data/firewall/rules6.conf" ] && skip
+  [ ! -d /proc/sys/net/ipv6 ] && skip
+
+  run v-update-firewall
+  assert_success
+
+  # Neighbor discovery must never be blocked
+  run ip6tables -S INPUT
+  assert_success
+  assert_output --partial "--icmpv6-type 135"
+  assert_output --partial "--icmpv6-type 136"
+  assert_output --partial "-i lo -j ACCEPT"
+  # DHCPv6 replies
+  assert_output --partial "--dport 546"
+}
+
+@test "Firewall: ipv6 ban is restored by firewall update" {
+  [ ! -f "$HESTIA/data/firewall/rules6.conf" ] && skip
+  [ -z "$FIREWALL_EXTENSION" ] && skip
+
+  run v-add-firewall-ban '2001:db8::bad' 'HESTIA'
+  assert_success
+
+  run v-update-firewall
+  assert_success
+
+  # IPv6 bans block the /64 of the address
+  run ip6tables -S fail2ban-HESTIA
+  assert_success
+  assert_output --partial "2001:db8::/64"
+
+  run v-delete-firewall-ban '2001:db8::bad' 'HESTIA'
+  assert_success
+}
+
+@test "Firewall: ipv6 network stays banned while an address of it is banned" {
+  [ ! -f "$HESTIA/data/firewall/rules6.conf" ] && skip
+  [ -z "$FIREWALL_EXTENSION" ] && skip
+
+  run v-add-firewall-ban '2001:db8::bad:1' 'HESTIA'
+  assert_success
+  run v-add-firewall-ban '2001:db8::bad:2' 'HESTIA'
+  assert_success
+
+  run v-delete-firewall-ban '2001:db8::bad:1' 'HESTIA'
+  assert_success
+  run ip6tables -S fail2ban-HESTIA
+  assert_output --partial "2001:db8::/64"
+
+  run v-delete-firewall-ban '2001:db8::bad:2' 'HESTIA'
+  assert_success
+  run ip6tables -S fail2ban-HESTIA
+  refute_output --partial "2001:db8::/64"
+}
+
+@test "Firewall: Add ipv6 firewall rule" {
+  run v-add-firewall-rule-ipv6 'DROP' '2001:db8::1' '2222' 'TCP' 'Test IPv6' '101'
+  assert_success
+  refute_output
+}
+
+@test "Firewall: Add ipv6 firewall rule (invalid prefix)" {
+  for source in '::/0;touch /tmp/hestia-pwned6;' '2001:db8::/' '2001:db8::/-1' '2001:db8::/129' '2001:db8::/64/1'; do
+    run v-add-firewall-rule-ipv6 'ACCEPT' "$source" '8888' 'TCP'
+    assert_failure $E_INVALID
+  done
+  assert_file_not_exist /tmp/hestia-pwned6
+}
+
+@test "Firewall: List ipv6 firewall rules" {
+  run v-list-firewall-ipv6 csv
+  assert_success
+  assert_line --partial '101,DROP,TCP,2222,2001:db8::1,"Test IPv6"'
+}
+
+@test "Firewall: Delete ipv6 firewall rule" {
+  run v-delete-firewall-rule-ipv6 '101'
+  assert_success
+  refute_output
+}
+
 #----------------------------------------------------------#
 #                         PACKAGE                          #
 #----------------------------------------------------------#
@@ -2731,9 +3378,14 @@ echo   "1.2.3.4" >> $HESTIA/data/firewall/excludes.conf
 }
 
 @test "Package: Assign user to new Package" {
+    mail_ssl=$(grep "^U_MAIL_SSL=" $HESTIA/data/users/$user/user.conf)
     run v-change-user-package  $user hestiatest
     assert_success
     refute_output
+    # The usage counters must survive the package change
+    run grep "^U_MAIL_SSL=" $HESTIA/data/users/$user/user.conf
+    assert_success
+    assert_output "$mail_ssl"
 }
 
 @test "Package: Create new package (Duplicate)" {
@@ -2798,6 +3450,16 @@ echo   "1.2.3.4" >> $HESTIA/data/firewall/excludes.conf
   run v-list-user-backups $user plain
   assert_success
   assert_output --partial "$user"
+}
+
+@test "Backup: Invalid backup name" {
+  run v-delete-user-backup $user "../../etc/passwd"
+  assert_failure $E_INVALID
+  assert_output --partial 'Error: invalid backup format'
+
+  run v-delete-user-backup $user "$user.2026-12-03.tar;id"
+  assert_failure $E_INVALID
+  assert_output --partial 'Error: invalid backup format'
 }
 
 @test "Backup: Delete backups" {

@@ -1,8 +1,9 @@
 #!/bin/bash
 # info: add web domain
-# options: USER DOMAIN [IP] [RESTART] [ALIASES] [PROXY_EXTENSIONS]
+# options: USER DOMAIN [IP] [RESTART] [ALIASES] [PROXY_EXTENSIONS] [IPV6]
 #
 # example: v-add-web-domain admin wonderland.com 192.18.22.43 yes www.wonderland.com
+# example: v-add-web-domain admin wonderland.com 192.18.22.43 yes '' '' 2001:db8::10
 #
 # This function adds virtual host to a server. In cases when ip is
 # undefined in the script, "default" template will be used. The alias of
@@ -10,6 +11,8 @@
 # "none" is transmitted as argument. If ip have associated dns name, this
 # domain will also get the alias domain-tpl.$ipname. An alias with the ip
 # name is useful during the site testing while dns isn't moved to server yet.
+# The domain gets the first IPv6 address available to the user unless IPV6
+# is an address of the user or "none".
 
 #----------------------------------------------------------#
 #                Variables & Functions                     #
@@ -23,6 +26,7 @@ ip=$3
 restart=$4 # will be moved to the end soon
 aliases=$5
 proxy_ext=$6
+ipv6=$7
 
 # Includes
 # shellcheck source=/etc/hestiacp/hestia.conf
@@ -49,7 +53,7 @@ domain_utf=$(idn2 --quiet -d "$domain_idn")
 #----------------------------------------------------------#
 
 is_system_enabled "$WEB_SYSTEM" 'WEB_SYSTEM'
-check_args '2' "$#" 'USER DOMAIN [IP] [RESTART] [ALIASES] [PROXY_EXTENSIONS]'
+check_args '2' "$#" 'USER DOMAIN [IP] [RESTART] [ALIASES] [PROXY_EXTENSIONS] [IPV6]'
 is_format_valid 'user' 'domain' 'aliases' 'ip' 'proxy_ext' 'restart'
 # idn2 maps Unicode dot variants to '.', so check the name used in paths
 if ! is_domain_name_safe "$domain_idn"; then
@@ -85,7 +89,24 @@ is_base_domain_owner "$domain,$aliases"
 if [ -n "$ip" ]; then
 	is_ip_valid "$ip" "$user"
 else
-	get_user_ip
+	get_user_ip_if_available
+fi
+
+# Without IPV6 the first IPv6 address available to the user is assigned
+if [ "$ipv6" = 'none' ]; then
+	ipv6=''
+	local_ipv6=''
+elif [ -n "$ipv6" ]; then
+	is_format_valid 'ipv6'
+	ipv6=$(normalize_ipv6 "$ipv6")
+else
+	get_user_ipv6
+fi
+if [ -n "$ipv6" ]; then
+	is_ipv6_valid "$ipv6" "$user"
+fi
+if [ -z "$ip" ] && [ -z "$ipv6" ]; then
+	check_result "$E_INVALID" "web domain $domain needs an IPv4 or IPv6 address"
 fi
 
 # Perform verification if read-only mode is enabled
@@ -211,9 +232,11 @@ else
 		ALIAS="$aliases"
 	fi
 
-	ip_alias=$(get_ip_alias "$domain")
-	if [ -n "$ip_alias" ]; then
-		ALIAS="$ALIAS,$ip_alias"
+	if [ -n "$local_ip" ]; then
+		ip_alias=$(get_ip_alias "$domain")
+		if [ -n "$ip_alias" ]; then
+			ALIAS="$ALIAS,$ip_alias"
+		fi
 	fi
 fi
 
@@ -265,7 +288,12 @@ fi
 #----------------------------------------------------------#
 
 # Increasing counters
-increase_ip_value "$local_ip"
+if [ -n "$local_ip" ]; then
+	increase_ip_value "$local_ip"
+fi
+if [ -n "$local_ipv6" ]; then
+	increase_ip_value "$local_ipv6"
+fi
 increase_user_value "$user" '$U_WEB_DOMAINS'
 increase_user_value "$user" '$U_WEB_ALIASES' "$alias_number"
 
@@ -275,7 +303,7 @@ time=$(echo "$time_n_date" | cut -f 1 -d \ )
 date=$(echo "$time_n_date" | cut -f 2 -d \ )
 
 # Adding domain in web.conf
-echo "DOMAIN='$domain' IP='$ip' IP6='' CUSTOM_DOCROOT='' ALIAS='$ALIAS' TPL='$WEB_TEMPLATE'\
+echo "DOMAIN='$domain' IP='$ip' IP6='$local_ipv6' CUSTOM_DOCROOT='' ALIAS='$ALIAS' TPL='$WEB_TEMPLATE'\
  SSL='no' SSL_FORCE='no' SSL_HOME='same' LETSENCRYPT='no' FTP_USER='' FTP_MD5=''\
  BACKEND='$BACKEND_TEMPLATE' PROXY='$PROXY_TEMPLATE' PROXY_EXT='$PROXY_EXT'\
  STATS='' STATS_USER='' STATS_CRYPT='' U_DISK='0' U_BANDWIDTH='0'\

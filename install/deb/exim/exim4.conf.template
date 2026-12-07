@@ -13,7 +13,14 @@ smtp_banner = $smtp_active_hostname ESMTP
 smtp_active_hostname = ${lookup dnsdb{>: defer_never,ptr=$interface_address}{${listextract{1}{$value}}}{$primary_hostname}}
 add_environment = <; PATH=/bin:/usr/bin
 keep_environment =
+# IPv6 is only used on IPv6-only servers (see syshealth_adapt_exim_ipv6),
+# outgoing mail over IPv6 needs a reverse DNS entry for the address
+.include_if_exists /etc/exim4/hestia-ipv6.conf
+.ifdef HESTIA_IPV6
+disable_ipv6 = false
+.else
 disable_ipv6 = true
+.endif
 smtp_accept_max = 100
 smtp_accept_max_per_host = 20
 
@@ -127,6 +134,10 @@ acl_check_mail:
   # 1. HELO is mandatory (applies to authenticated clients too)
   deny    condition = ${if eq{$sender_helo_name}{}}
           message   = HELO required before MAIL
+
+  # 1b. Local submissions (sendmail -bs) and trusted relay hosts
+  #     skip the HELO/DNS checks below
+  accept  hosts     = : +relay_from_hosts
 
   # 2. Reject HELO that is a bare IP address
   drop    !authenticated = *
@@ -352,6 +363,16 @@ autoreplay:
   driver = accept
   require_files = /etc/exim4/domains/$domain/autoreply.${local_part}.msg
   condition = ${if exists{/etc/exim4/domains/$domain/autoreply.${local_part}.msg}{yes}{no}}
+  # RFC 3834: do not auto-reply to bounces, automatic or bulk mail, mailing lists or spam
+  condition = ${if or{ \
+      {eq{$sender_address}{}} \
+      {match{$sender_address_local_part}{\N(?i)^(mailer-daemon|postmaster|no-?reply|do-?not-?reply|bounces?)([-+.].*)?$\N}} \
+      {and{{def:h_Auto-Submitted:}{!match{$h_Auto-Submitted:}{\N(?i)^\s*no\s*$\N}}}} \
+      {match{$h_Precedence:}{\N(?i)\b(bulk|list|junk)\b\N}} \
+      {def:h_List-Id:} \
+      {def:h_List-Unsubscribe:} \
+      {match{$h_X-Spam-Status:}{\N(?m)^Yes\N}} \
+    }{no}{yes}}
   retry_use_local_part
   transport = userautoreply
   unseen
@@ -373,7 +394,7 @@ localuser_fwd_only:
 localuser_spam:
   driver = accept
   transport = local_spam_delivery
-  condition = ${if eq {${if match{$h_X-Spam-Status:}{\N^Yes\N}{yes}{no}}} {${lookup{$local_part}lsearch{/etc/exim4/domains/$domain/passwd}{yes}{no_such_user}}}}
+  condition = ${if eq {${if match{$h_X-Spam-Status:}{\N(?m)^Yes\N}{yes}{no}}} {${lookup{$local_part}lsearch{/etc/exim4/domains/$domain/passwd}{yes}{no_such_user}}}}
 
 localuser:
   driver = accept
@@ -480,6 +501,9 @@ userautoreply:
   headers = Content-Type: text/plain; charset=utf-8;\nContent-Transfer-Encoding: 8bit
   subject = "${if def:h_Subject: {Autoreply: \"${rfc2047:$h_Subject:}\"} {Autoreply Message}}"
   to = "${sender_address}"
+  # At most one auto-reply per sender and per day for each mailbox
+  once = /var/spool/exim4/autoreply.${local_part}@$domain
+  once_repeat = 1d
 
 devnull:
   driver = appendfile

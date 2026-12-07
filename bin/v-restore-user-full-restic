@@ -54,7 +54,11 @@ if [ -n "$check_user" ]; then
 	fi
 	$BIN/v-add-user "$user" "$key" 'info@hestiacp.com'
 
-	echo "$key" > $USER_DATA/restic.conf
+	(
+		umask 077
+		echo "$key" > "$USER_DATA/restic.conf"
+	)
+	chmod 600 -- "$USER_DATA/restic.conf"
 
 	restic --repo "${REPO%/}/$user" --password-file $USER_DATA/restic.conf snapshots
 	if [ "$?" -ne 0 ]; then

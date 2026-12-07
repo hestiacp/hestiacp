@@ -46,31 +46,70 @@ if (!empty($_POST["ok"]) && $read_only !== true) {
 		if ($_POST) {
 			//key if key already exists
 			exec(HESTIA_CMD . "v-list-user-ssh-key " . $user . " json", $output, $return_var);
-			$data = json_decode(implode("", $output), true);
+			$raw = trim(implode("", $output));
 			unset($output);
+			// No output means no authorized_keys file yet
+			$data = $raw === "" ? [] : json_decode($raw, true);
+			if ($return_var !== 0 || !is_array($data)) {
+				// Without the current list the duplicate checks below can't work
+				$_SESSION["error_msg"] = _("Unable to read the existing SSH keys.");
+				$data = [];
+			}
 			$keylist = [];
 			$idlist = [];
 			foreach ($data as $key => $value) {
-				$idlist[] = trim($data[$key]["ID"]);
-				$keylist[] = trim($data[$key]["KEY"]);
+				$idlist[] = trim($value["ID"]);
+				$keylist[] = trim($value["KEY"]);
 			}
 
-			$v_key_parts = explode(" ", $_POST["v_key"]);
-			$key_id = trim($v_key_parts[2]);
-			if ($v_key_parts[2] == "") {
-				$v_key_parts[2] = md5(time());
-				$_POST["v_key"] .= " " . $v_key_parts[2];
+			// Browsers send textarea line breaks as CRLF; a pasted key must be
+			// exactly one line, anything after it would be written to the file too
+			$v_key_input = trim($_POST["v_key"]);
+			// Keep an earlier error (list not readable), it points to a server problem
+			if (empty($_SESSION["error_msg"]) && preg_match("/[\r\n]/", $v_key_input)) {
+				$_SESSION["error_msg"] = _("Please paste a single SSH public key on one line.");
 			}
 
-			//for deleting / revoking key the last part user@domain is used therefore needs to be unique
-			//maybe consider adding random generated message or even an human read able string set by user?
-			if (in_array($v_key_parts[2], $idlist)) {
-				$_SESSION["error_msg"] = _("SSH Key already exists.");
+			// Find the key type and the base64 key wherever they are, so keys with
+			// options in front (from="...",restrict ssh-ed25519 ...) work too.
+			// Everything after the key is the comment, used as the key ID.
+			$v_key_blob = "";
+			$v_key_id = "";
+			if (
+				preg_match(
+					'/(?:^|\s)(?:ssh-(?:rsa|dss|ed25519)|ecdsa-sha2-nistp(?:256|384|521)|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com)\s+([A-Za-z0-9+\/]+=*)(?:\s+(.*))?$/',
+					$v_key_input,
+					$v_key_match,
+				)
+			) {
+				$v_key_blob = $v_key_match[1];
+				// Same form as v-list-user-ssh-key shows: single spaces
+				$v_key_id = trim(preg_replace("/\s+/", " ", $v_key_match[2] ?? ""));
 			}
-			if (in_array($v_key_parts[1], $keylist)) {
-				$_SESSION["error_msg"] = _("SSH Key already exists.");
+			if ($v_key_id === "") {
+				$v_key_id = md5(time());
+				$v_key_input .= " " . $v_key_id;
 			}
-			$v_key = quoteshellarg(trim($_POST["v_key"]));
+
+			// v-list-user-ssh-key returns the SHA256 fingerprint as KEY and the
+			// whole comment as ID, so compare like with like
+			$v_key_decoded = $v_key_blob === "" ? false : base64_decode($v_key_blob, true);
+			$v_key_fingerprint =
+				$v_key_decoded === false
+					? ""
+					: "SHA256:" . rtrim(base64_encode(hash("sha256", $v_key_decoded, true)), "=");
+
+			// Only when nothing failed above: an earlier error is the more useful one
+			if (empty($_SESSION["error_msg"])) {
+				//for deleting / revoking key the comment is used therefore needs to be unique
+				if (in_array($v_key_id, $idlist, true)) {
+					$_SESSION["error_msg"] = _("SSH Key already exists.");
+				}
+				if ($v_key_fingerprint !== "" && in_array($v_key_fingerprint, $keylist, true)) {
+					$_SESSION["error_msg"] = _("SSH Key already exists.");
+				}
+			}
+			$v_key = quoteshellarg($v_key_input);
 		}
 	}
 

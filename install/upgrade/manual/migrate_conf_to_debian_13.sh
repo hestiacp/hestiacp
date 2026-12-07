@@ -29,7 +29,21 @@ _KEX_CONF="/etc/ssh/sshd_config.d/hestia-kex.conf"
 _KEX_LINE="KexAlgorithms +diffie-hellman-group-exchange-sha256"
 
 echo "[ * ] Checking SSH KexAlgorithms config:"
-if [[ ! -f "$_KEX_CONF" ]] || ! grep -qxF "$_KEX_LINE" "$_KEX_CONF"; then
+# hestia-php with sodium lets the File Manager use the default KEX algorithms,
+# so the legacy diffie-hellman-group-exchange-sha256 override is not needed
+if "$HESTIA/php/bin/php" -m 2> /dev/null | grep -qx 'sodium'; then
+	if [[ -f "$_KEX_CONF" ]]; then
+		echo "[ + ] Removing $_KEX_CONF, hestia-php includes sodium"
+		rm -f "$_KEX_CONF"
+		if sshd -t &> /dev/null; then
+			systemctl try-reload-or-restart ssh
+		else
+			echo "[ ! ] sshd configuration test failed, ssh not reloaded" >&2
+		fi
+	else
+		echo "[ - ] hestia-php includes sodium, no SSH KexAlgorithms override needed"
+	fi
+elif [[ ! -f "$_KEX_CONF" ]] || ! grep -qxF "$_KEX_LINE" "$_KEX_CONF"; then
 	echo "[ + ] Configuring SSH KexAlgorithms"
 	echo "$_KEX_LINE" > "$_KEX_CONF"
 	"$BIN"/v-restart-service ssh

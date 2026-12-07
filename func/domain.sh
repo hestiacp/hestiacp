@@ -1499,9 +1499,9 @@ write_http3_config() {
 		# Keep each QUIC connection on one nginx worker
 		process_quic_reuseport_ip "$(get_nginx_ip_conf "$address")"
 
-		# Templates with their own QUIC listener (wordpress-http3, ...) and custom
-		# nginx.ssl.conf_* files already serve HTTP/3; a second "listen ... quic"
-		# in the same server is an error
+		# Templates with their own QUIC listener (custom ones, or the wordpress-http3
+		# templates of older installs) and custom nginx.ssl.conf_* files already
+		# serve HTTP/3; a second "listen ... quic" in the same server is an error
 		if grep -qsE "^\s*listen\s+$(get_listen_address_regex "$address"):${port}\s+quic\b" "$sconf" "$sconf"_*; then
 			continue
 		fi

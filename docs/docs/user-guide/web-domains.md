@@ -83,6 +83,8 @@ When nginx supports HTTP/3, it listens on UDP port 443 on every IP address of th
 
 If you wrote `nginx.ssl.conf_http3` for a domain yourself, Hestia keeps your file.
 
+New installations no longer include the `wordpress-http3`, `wordpress-disable-xmlrpc-http3` and `wordpress_mu_subdir-http3` templates. Use the matching template without `-http3` and enable HTTP/3 instead. Servers that already have these templates keep them, but they are not updated anymore.
+
 From the command line, use `v-add-web-domain-ssl-http3` and `v-delete-web-domain-ssl-http3`. Whether a web domain has HTTP/3 enabled is shown in the `SSL_HTTP3` field of `v-list-web-domain` and in the `HTTP3` column of `v-list-web-domains`. To enable HTTP/3 for webmail, see [Mail domains](./mail-domains#enabling-http-3-for-webmail).
 
 ::: info

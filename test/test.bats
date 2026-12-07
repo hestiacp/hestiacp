@@ -1435,20 +1435,38 @@ function delete_http3_firewall_rules() {
     if ! nginx -V 2>&1 | grep -q http_v3_module; then
         skip "nginx without http_v3_module"
     fi
-    if [ -n "$PROXY_SYSTEM" ] || [ ! -f "$HESTIA/data/templates/web/nginx/php-fpm/wordpress-http3.stpl" ]; then
-        skip "wordpress-http3 is an nginx + PHP-FPM template"
+
+    # A custom template with its own QUIC listener, made from the current one:
+    # the proxy template with nginx + Apache, the web template with nginx only
+    local tpldir change key current extra=()
+    if [ -n "$PROXY_SYSTEM" ]; then
+        tpldir="$HESTIA/data/templates/web/nginx"
+        change="v-change-web-domain-proxy-tpl"
+        key="PROXY"
+        # Keep the proxy extensions of the domain
+        extra=("$(v-list-web-domain $user $domain json | grep -o '"PROXY_EXT": "[^"]*"' | cut -d '"' -f 4)")
+    else
+        tpldir="$HESTIA/data/templates/web/nginx/php-fpm"
+        change="v-change-web-domain-tpl"
+        key="TPL"
     fi
+    current=$(v-list-web-domain $user $domain json | grep -o "\"$key\": \"[^\"]*\"" | cut -d '"' -f 4)
+    cp "$tpldir/$current.tpl" "$tpldir/quictest.tpl"
+    sed -E 's/^(\s*listen\s+%ip%:%(proxy|web)_ssl_port%)\s+ssl;/&\n\1 quic;/' "$tpldir/$current.stpl" > "$tpldir/quictest.stpl"
+    run grep -c "_ssl_port% quic;" "$tpldir/quictest.stpl"
+    assert_output "1"
 
     # No second "listen ... quic" in the same server block
-    run v-change-web-domain-tpl $user $domain wordpress-http3
+    run $change $user $domain quictest "${extra[@]}"
     assert_success
     assert_file_not_exist "$HOMEDIR/$user/conf/web/$domain/nginx.ssl.conf_http3"
     run nginx -t
     assert_success
 
-    run v-change-web-domain-tpl $user $domain default
+    run $change $user $domain $current "${extra[@]}"
     assert_success
     assert_file_exist "$HOMEDIR/$user/conf/web/$domain/nginx.ssl.conf_http3"
+    rm -f "$tpldir/quictest.tpl" "$tpldir/quictest.stpl"
 }
 
 @test "WEB: Disable HTTP/3" {

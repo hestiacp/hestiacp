@@ -4018,8 +4018,8 @@ v-delete-web-domain-ssl-http3 admin example.com
 ```
 
 This function disables HTTP/3 for a web domain: the QUIC listener and the
-Alt-Svc header are removed. Templates with their own QUIC listener (such as
-wordpress-http3) keep serving HTTP/3. The firewall rule for UDP is kept,
+Alt-Svc header are removed. Custom templates with their own QUIC listener
+keep serving HTTP/3. The firewall rule for UDP is kept,
 other domains may still use it.
 
 ## v-delete-web-domain-stats

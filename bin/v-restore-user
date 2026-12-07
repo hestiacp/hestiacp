@@ -803,8 +803,12 @@ if [ "$mail" != 'no' ] && [ -n "$MAIL_SYSTEM" ]; then
 		) || exit $?
 
 		# Restoring emails
+		chgrp "$user" "$tmpdir/mail" "$tmpdir/mail/$domain"
+		chmod g+x "$tmpdir/mail" "$tmpdir/mail/$domain"
 		if [ $backup_mode = 'zstd' ]; then
 			if [ -e "$tmpdir/mail/$domain/accounts.tar.zst" ]; then
+				chgrp "$user" "$tmpdir/mail/$domain/accounts.tar.zst"
+				chmod 640 "$tmpdir/mail/$domain/accounts.tar.zst"
 				$BIN/v-extract-fs-archive "$user" "$tmpdir/mail/$domain/accounts.tar.zst" "$HOMEDIR/$user/mail/$domain_idn/"
 				if [ "$?" -ne 0 ]; then
 					rm -rf "$tmpdir"
@@ -819,6 +823,8 @@ if [ "$mail" != 'no' ] && [ -n "$MAIL_SYSTEM" ]; then
 			fi
 		else
 			if [ -e "$tmpdir/mail/$domain/accounts.tar.gz" ]; then
+				chgrp "$user" "$tmpdir/mail/$domain/accounts.tar.gz"
+				chmod 640 "$tmpdir/mail/$domain/accounts.tar.gz"
 				$BIN/v-extract-fs-archive "$user" "$tmpdir/mail/$domain/accounts.tar.gz" "$HOMEDIR/$user/mail/$domain_idn/"
 				if [ "$?" -ne 0 ]; then
 					rm -rf "$tmpdir"
@@ -1017,6 +1023,13 @@ if [ "$udir" != 'no' ]; then
 			fi
 
 			chown "$user" "$tmpdir/user_dir"
+			if [ "$backup_mode" = 'zstd' ]; then
+				chgrp "$user" "$tmpdir/user_dir/$user_dir.tar.zst"
+				chmod 640 "$tmpdir/user_dir/$user_dir.tar.zst"
+			else
+				chgrp "$user" "$tmpdir/user_dir/$user_dir.tar.gz"
+				chmod 640 "$tmpdir/user_dir/$user_dir.tar.gz"
+			fi
 			chown "$user" "$HOMEDIR/$user"
 			[ -e "$HOMEDIR/$user/$user_dir" ] && chown -R --no-dereference "$user" "$HOMEDIR/$user/$user_dir"
 			if [ "$backup_mode" = 'zstd' ]; then

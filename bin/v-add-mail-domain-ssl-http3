@@ -64,9 +64,11 @@ if ! listen=$(get_nginx_ssl_listen "$sconf"); then
 	check_result "$E_NOTEXIST" "nginx SSL webmail configuration of $domain not found, rebuild the mail domain"
 fi
 read -r quic_address quic_port <<< "$listen"
-if ! is_quic_port_free "$quic_address" "$quic_port"; then
-	check_result "$E_INUSE" "UDP port $quic_port is used by another service"
-fi
+while read -r quic_address listen_port; do
+	if ! is_quic_port_free "$quic_address" "$listen_port"; then
+		check_result "$E_INUSE" "UDP port $listen_port is used by another service"
+	fi
+done < <(get_nginx_ssl_listens "$sconf")
 
 # Perform verification if read-only mode is enabled
 check_hestia_demo_mode

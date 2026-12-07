@@ -40,12 +40,15 @@ if { [ "$WEB_SYSTEM" = "nginx" ] || [ "$PROXY_SYSTEM" = "nginx" ]; } \
 		ip="$(basename "$ip_conf")"
 		ip_conf="/etc/nginx/conf.d/$ip.conf"
 		[ -f "$ip_conf" ] || continue
+		ip_re="$ip"
+		[[ "$ip" == *:* ]] && ip_re="[$ip]"
+		ip_re="$(get_listen_address_regex "$ip_re")"
 		quic_first="${#quic_changed[@]}"
-		for conf in "$ip_conf" $(grep -lsE "^\s*listen\s+${ip//./\\.}:[0-9]+\s+quic\s+reuseport\b" "$HOMEDIR"/*/conf/web/*/nginx.ssl.conf); do
+		for conf in "$ip_conf" $(grep -lsE "^\s*listen\s+${ip_re}:[0-9]+\s+quic\s+reuseport\b" "$HOMEDIR"/*/conf/web/*/nginx.ssl.conf); do
 			cp -p "$conf" "$quic_bak_dir/${#quic_changed[@]}"
 			quic_changed+=("$conf")
 			if [ "$conf" != "$ip_conf" ]; then
-				sed -i -E "s/^(\s*listen\s+${ip//./\\.}:[0-9]+\s+quic)\s+reuseport\b/\1/" "$conf"
+				sed -i -E "s/^(\s*listen\s+${ip_re}:[0-9]+\s+quic)\s+reuseport\b/\1/" "$conf"
 			fi
 		done
 		process_quic_reuseport_ip "$ip_conf"
@@ -56,7 +59,7 @@ if { [ "$WEB_SYSTEM" = "nginx" ] || [ "$PROXY_SYSTEM" = "nginx" ]; } \
 			done
 			# Keep the old hooks while no other nginx config sets it for this IP
 			# (a custom file in /etc/nginx; domain configs are linked from conf.d/domains)
-			if ! grep -rqsE --exclude-dir=domains "^\s*listen\s+${ip//./\\.}:[0-9]+\s+quic\s+reuseport\b" /etc/nginx/; then
+			if ! grep -rqsE --exclude-dir=domains "^\s*listen\s+${ip_re}:[0-9]+\s+quic\s+reuseport\b" /etc/nginx/; then
 				quic_keep_hooks='yes'
 			fi
 		fi
@@ -90,7 +93,7 @@ if { [ "$WEB_SYSTEM" = "nginx" ] || [ "$PROXY_SYSTEM" = "nginx" ]; } \
 		add_upgrade_message "HTTP/3: the QUIC reuseport option could not be moved to /etc/nginx/conf.d/<ip>.conf because the nginx configuration test failed. Your previous configuration was restored. Run 'nginx -t' for details."
 	fi
 	rm -rf "$quic_bak_dir"
-	unset ip ip_conf conf quic_bak_dir quic_changed quic_first quic_keep_hooks i
+	unset ip ip_re ip_conf conf quic_bak_dir quic_changed quic_first quic_keep_hooks i
 fi
 
 # HTTP/3 (QUIC) runs over UDP, but the firewall only opened TCP 443. Servers that

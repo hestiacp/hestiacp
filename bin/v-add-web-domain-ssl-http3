@@ -58,9 +58,13 @@ if [ "$PROXY_SYSTEM" = 'nginx' ]; then
 else
 	quic_port="$WEB_SSL_PORT"
 fi
-if ! is_quic_port_free "$(get_real_ip "$IP")" "$quic_port"; then
-	check_result "$E_INUSE" "UDP port $quic_port is used by another service"
-fi
+# Check the addresses the domain listens on (IPv4 and, on dual-stack, IPv6)
+sconf="$HOMEDIR/$user/conf/web/$domain/nginx.ssl.conf"
+while read -r quic_address listen_port; do
+	if ! is_quic_port_free "$quic_address" "$listen_port"; then
+		check_result "$E_INUSE" "UDP port $listen_port is used by another service"
+	fi
+done < <(get_nginx_ssl_listens "$sconf")
 
 # Perform verification if read-only mode is enabled
 check_hestia_demo_mode
@@ -74,7 +78,6 @@ if [ -z "$SSL_HTTP3" ]; then
 fi
 update_object_value 'web' 'DOMAIN' "$domain" '$SSL_HTTP3' 'yes'
 
-sconf="$HOMEDIR/$user/conf/web/$domain/nginx.ssl.conf"
 write_web_http3_config "$user" "$domain" "$sconf"
 
 # A QUIC listener nginx can't load would stop every site on the next

@@ -1354,6 +1354,17 @@ function delete_http3_firewall_rules() {
         refute_output
     done
     assert_file_not_contains "$HESTIA/data/firewall/rules.conf" "COMMENT='HTTP3'"
+
+    # Same for the IPv6 firewall, when it is enabled
+    local rules6="$HESTIA/data/firewall/rules6.conf"
+    if [ -f "$rules6" ]; then
+        while rule=$(grep -m1 "COMMENT='HTTP3'" "$rules6" | grep -o "^RULE='[0-9]*'" | cut -d "'" -f 2) && [ -n "$rule" ]; do
+            run v-delete-firewall-rule-ipv6 "$rule"
+            assert_success
+            refute_output
+        done
+        assert_file_not_contains "$rules6" "COMMENT='HTTP3'"
+    fi
 }
 
 @test "WEB: Enable HTTP/3" {
@@ -1376,9 +1387,20 @@ function delete_http3_firewall_rules() {
     run v-list-web-domain $user $domain json
     assert_output --partial '"SSL_HTTP3": "yes"'
 
+    # Dual-stack: a QUIC listener on the IPv6 address of the domain too
+    local ip6
+    ip6=$(v-list-web-domain $user $domain json | grep -o '"IP6": "[^"]*"' | cut -d '"' -f 4)
+    if [ -n "$ip6" ]; then
+        run grep -cF "listen [$ip6]:443 quic;" "$http3conf"
+        assert_output "1"
+    fi
+
     # HTTP/3 runs over UDP
     if [ -n "$FIREWALL_SYSTEM" ]; then
         assert_file_contains "$HESTIA/data/firewall/rules.conf" "PROTOCOL='UDP' PORT='443'"
+        if [ -f "$HESTIA/data/firewall/rules6.conf" ]; then
+            assert_file_contains "$HESTIA/data/firewall/rules6.conf" "PROTOCOL='UDP' PORT='443'"
+        fi
     fi
 }
 

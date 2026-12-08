@@ -150,3 +150,11 @@ if [ "$WEB_BACKEND" = "php-fpm" ]; then
 	done
 	unset www_conf
 fi
+
+# Ensure ProFTPD AppArmor local rules allow listing ~/web and capability chown (#6047)
+if [[ "$FTP_SYSTEM" =~ proftpd ]] && [[ -e /etc/apparmor.d/proftpd || -L /etc/apparmor.d/proftpd ]]; then
+	(
+		source "$HESTIA/func/syshealth.sh"
+		add_proftpd_apparmor_rules --restart
+	) || true
+fi

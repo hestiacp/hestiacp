@@ -108,3 +108,13 @@ if [ -n "$FIREWALL_SYSTEM" ] && [ "$FIREWALL_SYSTEM" != "no" ] \
 	echo "[ * ] Opening UDP port 443 in the firewall for HTTP/3"
 	add_http3_firewall_rule 443
 fi
+
+# hestia-php now includes sodium, so the File Manager can use the default KEX
+# algorithms: drop the legacy diffie-hellman-group-exchange-sha256 override.
+# The hestia-php postinst does the same, for when hestia-php is upgraded later.
+# ssh is reloaded at the end of the upgrade by upgrade_restart_services
+_KEX_CONF="/etc/ssh/sshd_config.d/hestia-kex.conf"
+if [[ -f "$_KEX_CONF" ]] && "$HESTIA/php/bin/php" -m 2> /dev/null | grep -qx 'sodium'; then
+	echo "[ * ] Removing $_KEX_CONF, hestia-php includes sodium"
+	rm -f "$_KEX_CONF"
+fi

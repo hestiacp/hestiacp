@@ -595,3 +595,51 @@ function validate_web_domain() {
     assert_success
     refute_output
 }
+
+# Round trip of a fresh backup: web.conf keys that v-restore-user rebuilds
+# one by one must survive the restore
+@test "Restore[5]: Hestia backup keeps SSL_KEY_ALGO of web domains" {
+    local domain="ssl-key-algo.hestia.com"
+
+    if [ -d "$HOMEDIR/$userbk" ]; then
+        run v-delete-user $userbk
+        assert_success
+        refute_output
+    fi
+
+    run v-add-user $userbk $userbk test@hestia.com
+    assert_success
+
+    run v-add-web-domain $userbk $domain
+    assert_success
+
+    USER_DATA=$HESTIA/data/users/$userbk
+    add_object_key 'web' 'DOMAIN' "$domain" 'SSL_KEY_ALGO' 'LETSENCRYPT'
+    update_object_value 'web' 'DOMAIN' "$domain" '$SSL_KEY_ALGO' 'ecdsa-384'
+    assert_equal "$(get_object_value 'web' 'DOMAIN' "$domain" '$SSL_KEY_ALGO')" 'ecdsa-384'
+
+    run v-backup-user $userbk
+    assert_success
+
+    local archive_name
+    archive_name=$(grep -o "^BACKUP='[^']*'" "$USER_DATA/backup.conf" | tail -n1 | cut -d "'" -f 2)
+    refute [ -z "$archive_name" ]
+    assert_file_exist "$BACKUP/$archive_name"
+
+    run v-delete-user $userbk
+    assert_success
+    refute_output
+
+    run v-restore-user $userbk "$archive_name"
+    assert_success
+
+    rm -f "$BACKUP/$archive_name"
+
+    assert_equal "$(get_object_value 'web' 'DOMAIN' "$domain" '$SSL_KEY_ALGO')" 'ecdsa-384'
+}
+
+@test "Restore[5]: Cleanup" {
+    run v-delete-user $userbk
+    assert_success
+    refute_output
+}

@@ -33,11 +33,10 @@
 						<span class="name"><?= tohtml( _("Type")) ?> <i class="fas fa-arrow-down-a-z"></i></span><span class="up"><i class="fas fa-arrow-up-a-z"></i></span>
 					</li>
 				</ul>
-			</div>
-					<?php if ($read_only !== true) { ?>
-						<form x-data x-bind="BulkEdit" action="/bulk/restore/incremental/" method="post">
-							<input type="hidden" name="snapshot" value="<?= tohtml($_GET["snapshot"]) ?>">
-							<input type="hidden" name="token" value="<?= tohtml($_SESSION["token"]) ?>">
+				<?php if ($read_only !== true) { ?>
+					<form x-data x-bind="BulkEdit" action="/bulk/restore/incremental/" method="post">
+						<input type="hidden" name="snapshot" value="<?= tohtml($_GET["snapshot"]) ?>">
+						<input type="hidden" name="token" value="<?= tohtml($_SESSION["token"]) ?>">
 						<select class="form-select" name="action">
 							<option value=""><?= tohtml( _("Apply to selected")) ?></option>
 							<option value="restore"><?= tohtml( _("Restore Files")) ?></option>
@@ -47,7 +46,8 @@
 						</button>
 					</form>
 				<?php } ?>
-				<div class="toolbar-search">
+			</div>
+			<div class="toolbar-search">
 					<form action="/list/backup/incremental/" method="get">
 						<input type="hidden" name="snapshot" value="<?= tohtml($_GET["snapshot"]) ?>">
 						<input type="hidden" name="browse" value="yes">

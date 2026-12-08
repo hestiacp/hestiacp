@@ -30,19 +30,19 @@
 						<span class="name"><?= tohtml( _("Name")) ?> <i class="fas fa-arrow-down-a-z"></i></span><span class="up"><i class="fas fa-arrow-up-a-z"></i></span>
 					</li>
 				</ul>
+				<?php if ($read_only !== true) { ?>
+					<form x-data x-bind="BulkEdit" action="/bulk/backup/incremental/" method="post">
+						<input type="hidden" name="token" value="<?= tohtml($_SESSION["token"]) ?>">
+						<select class="form-select" name="action">
+							<option value=""><?= tohtml( _("Apply to selected")) ?></option>
+							<option value="delete"><?= tohtml( _("Delete")) ?></option>
+						</select>
+						<button type="submit" class="toolbar-input-submit" title="<?= tohtml( _("Apply to selected")) ?>">
+							<i class="fas fa-arrow-right"></i>
+						</button>
+					</form>
+				<?php } ?>
 			</div>
-			<?php if ($read_only !== true) { ?>
-				<form x-data x-bind="BulkEdit" action="/bulk/backup/incremental/" method="post">
-					<input type="hidden" name="token" value="<?= tohtml($_SESSION["token"]) ?>">
-					<select class="form-select" name="action">
-						<option value=""><?= tohtml( _("Apply to selected")) ?></option>
-						<option value="delete"><?= tohtml( _("Delete")) ?></option>
-					</select>
-					<button type="submit" class="toolbar-input-submit" title="<?= tohtml( _("Apply to selected")) ?>">
-						<i class="fas fa-arrow-right"></i>
-					</button>
-				</form>
-			<?php } ?>
 			<div class="toolbar-search">
 				<form action="/list/backup/incremental/" method="get">
 					<input type="hidden" name="token" value="<?= tohtml($_SESSION["token"]) ?>">

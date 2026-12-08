@@ -1,0 +1,23 @@
+name = "hestia-apt-stats"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+# Served next to the website so the home page can fetch it without CORS
+routes = [{ pattern = "hestiacp.com/api/apt-stats.json", zone_name = "hestiacp.com" }]
+
+[triggers]
+# 01:30 UTC, after the previous UTC day has been fully logged
+crons = ["30 1 * * *"]
+
+[vars]
+BUCKET = "hestia"
+CF_ACCOUNT_ID = "9ce520470f3cc750a19c3cc4e04aa7ad"
+HISTORY_DAYS = "90"
+
+# npx wrangler kv namespace create STATS  -> paste the id below
+[[kv_namespaces]]
+binding = "STATS"
+id = "a002065dcebb480c92cef440e8838362"
+
+# Secret (not in this file): npx wrangler secret put CF_API_TOKEN
+# Token permission needed: Account > Workers Observability > Edit

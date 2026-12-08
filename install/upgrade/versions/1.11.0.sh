@@ -32,3 +32,11 @@ if [[ -f "$_KEX_CONF" ]] && "$HESTIA/php/bin/php" -m 2> /dev/null | grep -qx 'so
 	echo "[ * ] Removing $_KEX_CONF, hestia-php includes sodium"
 	rm -f "$_KEX_CONF"
 fi
+
+# Ensure ProFTPD AppArmor local rules allow listing ~/web and capability chown (#6047)
+if [[ "$FTP_SYSTEM" =~ proftpd ]] && [[ -e /etc/apparmor.d/proftpd || -L /etc/apparmor.d/proftpd ]]; then
+	(
+		source "$HESTIA/func/syshealth.sh"
+		add_proftpd_apparmor_rules --restart
+	) || true
+fi

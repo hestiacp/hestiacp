@@ -1897,7 +1897,7 @@ if [ "$proftpd" = 'yes' ]; then
 
 	# In Ubuntu 26.04 we need to:
 	#   1.- Add modules.conf to proftpd.conf so tls mod is loaded.
-	#   2.- Add rules to AppArmor to allow ProFTPD to read the certificates and create the socket.
+	#   2.- Add rules to AppArmor to allow ProFTPD to read the certificates, create the socket, list ~/web, and drop capabilities cleanly (#6047).
 	ubuntu_major="${release%%.*}"
 	if [[ "$ubuntu_major" -ge 26 ]]; then
 		# Add modules.conf
@@ -1908,24 +1908,10 @@ if [ "$proftpd" = 'yes' ]; then
 		fi
 
 		# Add ruleset for AppArmor
-		mkdir -p /etc/apparmor.d/local
-		if [[ ! -f /etc/apparmor.d/local/proftpd ]]; then
-			cat > /etc/apparmor.d/local/proftpd << 'EOF'
-# Configuration added by Hestia
-/usr/local/hestia/ssl/certificate.crt r,
-/usr/local/hestia/ssl/certificate.key r,
-/run/proftpd.sock rw,
-EOF
-			apparmor_parser -r /etc/apparmor.d/proftpd 2> /dev/null
-		elif ! grep -qF "# Configuration added by Hestia" /etc/apparmor.d/local/proftpd; then
-			cat >> /etc/apparmor.d/local/proftpd << 'EOF'
-# Configuration added by Hestia
-/usr/local/hestia/ssl/certificate.crt r,
-/usr/local/hestia/ssl/certificate.key r,
-/run/proftpd.sock rw,
-EOF
-			apparmor_parser -r /etc/apparmor.d/proftpd 2> /dev/null
-		fi
+		(
+			source "$HESTIA/func/syshealth.sh"
+			add_proftpd_apparmor_rules >> "$LOG" 2>&1 || true
+		)
 	fi
 
 	update-rc.d proftpd defaults > /dev/null 2>&1

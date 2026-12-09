@@ -59,8 +59,7 @@ const format = (n) => n.toLocaleString("en");
 <template>
 	<section v-if="latest && latest.uniqueIps > 0" class="AptStats">
 		<h2 class="AptStats-title">
-			<span class="AptStats-number">{{ format(latest.uniqueIps) }}</span>
-			servers checked for Hestia updates
+			<span class="AptStats-number">{{ format(latest.uniqueIps) }}</span> active installs
 		</h2>
 		<p class="AptStats-date">Unique IP addresses on {{ date }}</p>
 		<ul class="AptStats-list">
@@ -87,17 +86,13 @@ const format = (n) => n.toLocaleString("en");
 }
 
 .AptStats-title {
+	/* Reset the theme's default h2 spacing and divider line */
 	margin: 0;
-	font-size: 1.25rem;
+	padding: 0;
+	border: 0;
+	font-size: 1.5rem;
 	font-weight: 600;
 	line-height: 1.4;
-}
-
-.AptStats-number {
-	display: block;
-	font-size: 2.5rem;
-	line-height: 1.2;
-	color: var(--vp-c-brand-1);
 	font-variant-numeric: tabular-nums;
 }
 
@@ -144,6 +139,14 @@ const format = (n) => n.toLocaleString("en");
 .AptStats-count {
 	text-align: right;
 	font-variant-numeric: tabular-nums;
+}
+
+.AptStats-number {
+	display: inline-block;
+	margin-left: 0px;
+	font-size: 1.5rem;
+	font-weight: 600;
+	color: var(--vp-c-brand-1);
 }
 
 @media (max-width: 640px) {

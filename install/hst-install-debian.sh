@@ -2381,7 +2381,7 @@ fi
 #----------------------------------------------------------#
 
 if [ "$api" = "yes" ]; then
-	# Keep legacy api enabled until transition is complete
+	# Disable legacy API on default installation even if API is set to yes
 	write_config_value "API" "no"
 	write_config_value "API_SYSTEM" "1"
 	write_config_value "API_ALLOWED_IP" ""

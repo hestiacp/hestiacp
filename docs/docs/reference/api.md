@@ -10,6 +10,10 @@ Examples can be found in a separate [repo](https://github.com/hestiacp/hestiacp-
 
 ## Upgrading from username/password authentication to access/secret keys
 
+::: danger
+Admin and password authentication will be removed in version 1.11.
+:::
+
 Replace the following code:
 
 ```php

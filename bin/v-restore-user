@@ -839,6 +839,29 @@ if [ "$mail" != 'no' ] && [ -n "$MAIL_SYSTEM" ]; then
 		fi
 
 		"$BIN"/v-rebuild-mail-domain "$user" "$domain"
+		webmail_rebuild_status=$?
+		webmail_member="./mail/$domain/hestia/webmail.json"
+		if ! webmail_members=$(tar -tf "$BACKUP/$backup" --no-wildcards); then
+			check_result "$E_PARSING" "Can't list backup for webmail restore"
+			exit 1
+		fi
+		if grep -Fxq -- "$webmail_member" <<< "$webmail_members"; then
+			if ! (
+				set -o pipefail
+				umask 077
+				[[ "$webmail_rebuild_status" -eq 0 && "${WEBMAIL_SYSTEM:-}" == roundcube ]] || exit 1
+				[[ $(grep -Fxc -- "$webmail_member" <<< "$webmail_members") -eq 1 ]] || exit 1
+				webmail_stage=$(mktemp -d /run/hestia-webmail-restore.XXXXXXXX) || exit 1
+				trap 'rm -rf -- "$webmail_stage"' EXIT
+				tar -xOf "$BACKUP/$backup" --no-wildcards "$webmail_member" > "$webmail_stage/webmail.json" || exit 1
+				"$BIN/v-webmail-data" import "$domain" "$webmail_stage/webmail.json" --owner="$user"
+			); then
+				rm -rf -- "$tmpdir"
+				sed -i "/ $user /d" "$HESTIA/data/queue/backup.pipe"
+				check_result "$E_PARSING" "Webmail import failed for $domain"
+				exit 1
+			fi
+		fi
 
 	done
 

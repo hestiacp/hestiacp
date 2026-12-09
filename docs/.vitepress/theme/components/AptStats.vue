@@ -1,8 +1,9 @@
 <script setup>
 import { computed, onMounted, ref } from "vue";
+import { loadStats, STATS_URL } from "../stats.js";
 
 const props = defineProps({
-	src: { type: String, default: "/api/apt-stats.json" },
+	src: { type: String, default: STATS_URL },
 });
 
 const NAMES = {
@@ -17,15 +18,9 @@ const NAMES = {
 
 const days = ref([]);
 
+// Stats are optional: without data the section stays hidden
 onMounted(async () => {
-	try {
-		const response = await fetch(props.src);
-		if (response.ok) {
-			days.value = (await response.json()).days ?? [];
-		}
-	} catch {
-		// Stats are optional: leave the section hidden
-	}
+	days.value = (await loadStats(props.src))?.days ?? [];
 });
 
 const latest = computed(() => days.value.at(-1));

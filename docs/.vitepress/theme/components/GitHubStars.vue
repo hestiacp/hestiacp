@@ -1,30 +1,19 @@
 <script setup>
 import { onMounted, ref } from "vue";
+import { loadStats, STATS_URL } from "../stats.js";
 
 const props = defineProps({
 	repo: { type: String, default: "hestiacp/hestiacp" },
+	src: { type: String, default: STATS_URL },
 });
-
-const CACHE_KEY = `github-stars:${props.repo}`;
-const CACHE_MS = 3_600_000;
 
 const stars = ref(null);
 
+// The star count comes from our own daily statistics, so visitors never contact GitHub
 onMounted(async () => {
-	try {
-		const cached = JSON.parse(localStorage.getItem(CACHE_KEY) ?? "null");
-		if (cached && Date.now() - cached.time < CACHE_MS) {
-			stars.value = cached.stars;
-			return;
-		}
-		// Unauthenticated GitHub API: 60 requests per hour per visitor IP, hence the cache
-		const response = await fetch(`https://api.github.com/repos/${props.repo}`);
-		if (!response.ok) return;
-		const { stargazers_count } = await response.json();
-		stars.value = stargazers_count;
-		localStorage.setItem(CACHE_KEY, JSON.stringify({ stars: stargazers_count, time: Date.now() }));
-	} catch {
-		// Show the button without a count
+	const github = (await loadStats(props.src))?.github;
+	if (github?.repo === props.repo && Number.isInteger(github.stars)) {
+		stars.value = github.stars;
 	}
 });
 

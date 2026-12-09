@@ -11,6 +11,7 @@ The result is served at `https://hestiacp.com/api/apt-stats.json` and shown on t
 cd workers/apt-stats
 npx wrangler kv namespace create STATS # put the id in wrangler.toml
 npx wrangler secret put CF_API_TOKEN   # token with Account > Workers Observability > Edit
+npx wrangler secret put GITHUB_TOKEN   # GitHub token without permissions, for the star count
 npx wrangler deploy
 ```
 

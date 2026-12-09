@@ -13,6 +13,7 @@ crons = ["30 1 * * *"]
 BUCKET = "hestia"
 CF_ACCOUNT_ID = "9ce520470f3cc750a19c3cc4e04aa7ad"
 HISTORY_DAYS = "90"
+GITHUB_REPO = "hestiacp/hestiacp"
 
 # npx wrangler kv namespace create STATS  -> paste the id below
 [[kv_namespaces]]
@@ -21,3 +22,5 @@ id = "a002065dcebb480c92cef440e8838362"
 
 # Secret (not in this file): npx wrangler secret put CF_API_TOKEN
 # Token permission needed: Account > Workers Observability > Edit
+# Optional secret: npx wrangler secret put GITHUB_TOKEN
+# Fine-grained GitHub token, public repositories read-only, no permissions; avoids GitHub rate limits

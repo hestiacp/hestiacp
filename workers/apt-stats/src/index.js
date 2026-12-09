@@ -9,6 +9,8 @@
  *
  * No IP addresses are stored or published, only counts.
  *
+ * It also stores the GitHub star count, so website visitors never contact GitHub themselves.
+ *
  * The result is kept in KV as one JSON document (last HISTORY_DAYS days) and served at
  * the route configured in wrangler.toml, so the website reads it at runtime and never
  * needs a rebuild.
@@ -77,6 +79,7 @@ async function updateStats(env) {
 
 	history.days.sort((a, b) => a.date.localeCompare(b.date));
 	history.days = history.days.slice(-historyDays);
+	history.github = (await fetchGitHub(env)) ?? history.github;
 	history.updated = new Date().toISOString();
 
 	await env.STATS.put(STATS_KEY, JSON.stringify(history));
@@ -124,6 +127,35 @@ async function queryDay(env, from, to) {
 		uniqueIps: Number(aggregates(total)[0]?.value ?? 0),
 		distributions,
 	};
+}
+
+/** Star count of the GitHub repository; null on failure, so the previous value is kept */
+async function fetchGitHub(env) {
+	const repo = env.GITHUB_REPO || 'hestiacp/hestiacp';
+	try {
+		const headers = {
+			accept: 'application/vnd.github+json',
+			'user-agent': 'hestia-apt-stats',
+		};
+		// Without a token GitHub allows 60 requests per hour per IP, and Workers share their
+		// outgoing IPs, so unauthenticated requests are often refused. Any token works: the
+		// repository is public, so it needs no permissions.
+		if (env.GITHUB_TOKEN) {
+			headers.authorization = `Bearer ${env.GITHUB_TOKEN}`;
+		}
+		const response = await fetch(`https://api.github.com/repos/${repo}`, { headers });
+		if (!response.ok) {
+			console.error(
+				`GitHub API returned HTTP ${response.status}: ${(await response.text()).slice(0, 200)}`,
+			);
+			return null;
+		}
+		const { stargazers_count } = await response.json();
+		return Number.isInteger(stargazers_count) ? { repo, stars: stargazers_count } : null;
+	} catch (error) {
+		console.error(error);
+		return null;
+	}
 }
 
 function aggregates(result) {

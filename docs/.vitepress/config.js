@@ -42,7 +42,7 @@ export default defineConfig({
 		},
 
 		footer: {
-			message: 'Released under the GPLv3 License.',
+			message: 'Released under the GPLv3 License. · <a href="/privacy">Privacy policy</a>',
 			copyright: 'Copyright © 2019-present Hestia Control Panel',
 		},
 

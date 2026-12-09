@@ -216,6 +216,17 @@
 							RSA 4096
 						</option>
 					</select>
+					<?php if ($v_le_dns_api_available || $v_le_challenge == "cloudflare") { ?>
+						<label for="v_le_challenge" class="form-label u-mt10"><?= tohtml( _("Validation")) ?></label>
+						<select class="form-select" name="v_le_challenge" id="v_le_challenge">
+							<option value="http" <?php if ($v_le_challenge == "http") echo 'selected'; ?>>
+								<?= tohtml( _("HTTP (the web server must be reachable from the internet)")) ?>
+							</option>
+							<option value="cloudflare" <?php if ($v_le_challenge == "cloudflare") echo 'selected'; ?>>
+								<?= tohtml( _("DNS through the Cloudflare API (allows wildcard aliases)")) ?>
+							</option>
+						</select>
+					<?php } ?>
 				</div>
 				<div class="form-check u-mb10">
 					<input class="form-check-input" type="checkbox" name="v_ssl_forcessl" id="v_ssl_forcessl" <?php if ($v_ssl_forcessl == 'yes') echo 'checked' ?>>

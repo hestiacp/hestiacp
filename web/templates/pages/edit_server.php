@@ -1094,6 +1094,40 @@
 							<span class="values-list-value"><?= tohtml($v_ssl_issuer) ?></span>
 						</li>
 					</ul>
+					<h3 class="u-mt20 u-mb10"><?= tohtml( _("Let's Encrypt DNS validation")) ?></h3>
+					<div class="u-mb10">
+						<label for="v_le_dns_api_token" class="form-label">
+							<?= tohtml( _("Cloudflare API token")) ?>
+						</label>
+						<input type="password" class="form-control" name="v_le_dns_api_token" id="v_le_dns_api_token" value="" autocomplete="new-password" spellcheck="false">
+						<p class="hint">
+							<?php if (($v_le_dns_api["CONFIGURED"] ?? "") == "yes") { ?>
+								<?= tohtml( _("A token is saved. Leave blank to keep it.")) ?>
+							<?php } ?>
+							<?= tohtml( _("Used for domains whose users have no token of their own. Needs the Zone - Zone - Read and Zone - DNS - Edit permissions.")) ?>
+						</p>
+						<?php if (($v_le_dns_api["CONFIGURED"] ?? "") == "yes") { ?>
+							<div class="form-check u-mt10">
+								<input class="form-check-input" type="checkbox" name="v_le_dns_api_delete" id="v_le_dns_api_delete">
+								<label for="v_le_dns_api_delete">
+									<?= tohtml( _("Delete the saved token")) ?>
+								</label>
+							</div>
+						<?php } ?>
+					</div>
+					<div class="u-mb10">
+						<label for="v_le_dns_api_shared" class="form-label">
+							<?= tohtml( _("Who may use the server's token")) ?>
+						</label>
+						<select class="form-select" name="v_le_dns_api_shared" id="v_le_dns_api_shared">
+							<option value="no" <?= ($_SESSION["LE_DNS_API_SHARED"] ?? "no") != "yes" ? "selected" : "" ?>>
+								<?= tohtml( _("Administrators only")) ?>
+							</option>
+							<option value="yes" <?= ($_SESSION["LE_DNS_API_SHARED"] ?? "no") == "yes" ? "selected" : "" ?>>
+								<?= tohtml( _("All users (they can get certificates for any zone the token may edit)")) ?>
+							</option>
+						</select>
+					</div>
 				</div>
 			</details>
 

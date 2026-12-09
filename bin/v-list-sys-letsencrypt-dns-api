@@ -1,0 +1,80 @@
+#!/bin/bash
+# info: list the server's DNS API credentials for Let's Encrypt
+# options: [FORMAT]
+#
+# example: v-list-sys-letsencrypt-dns-api json
+#
+# This function shows whether a server-wide DNS provider token is stored for
+# Let's Encrypt DNS validation, and whether users other than admins may use it
+# (SHARED). The token itself is never shown.
+
+#----------------------------------------------------------#
+#                Variables & Functions                     #
+#----------------------------------------------------------#
+
+# Argument definition
+format=${1-shell}
+
+# Includes
+# shellcheck source=/etc/hestiacp/hestia.conf
+source /etc/hestiacp/hestia.conf
+# shellcheck source=/usr/local/hestia/func/main.sh
+source $HESTIA/func/main.sh
+# shellcheck source=/usr/local/hestia/func/dns-api.sh
+source $HESTIA/func/dns-api.sh
+# load config file
+source_conf "$HESTIA/conf/hestia.conf"
+
+# JSON list function
+json_list() {
+	echo '{'
+	echo '    "PROVIDER": "'$provider'",
+    "CONFIGURED": "'$configured'",
+    "SHARED": "'$shared'"'
+	echo '}'
+}
+
+# SHELL list function
+shell_list() {
+	echo "PROVIDER:       $provider"
+	echo "CONFIGURED:     $configured"
+	echo "SHARED:         $shared"
+}
+
+# PLAIN list function
+plain_list() {
+	echo -e "$provider\t$configured\t$shared"
+}
+
+# CSV list function
+csv_list() {
+	echo "PROVIDER,CONFIGURED,SHARED"
+	echo "$provider,$configured,$shared"
+}
+
+#----------------------------------------------------------#
+#                       Action                             #
+#----------------------------------------------------------#
+
+conf=$(dns_api_conf_path)
+provider=''
+configured='no'
+if [ -f "$conf" ]; then
+	provider=$(dns_api_conf_value "$conf" PROVIDER)
+	configured='yes'
+fi
+shared=${LE_DNS_API_SHARED:-no}
+
+# Listing data
+case $format in
+	json) json_list ;;
+	plain) plain_list ;;
+	csv) csv_list ;;
+	shell) shell_list ;;
+esac
+
+#----------------------------------------------------------#
+#                       Hestia                             #
+#----------------------------------------------------------#
+
+exit

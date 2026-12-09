@@ -567,11 +567,48 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 		}
 	}
 
+	// Let's Encrypt DNS validation: the user's Cloudflare API token
+	if (!empty($_POST["v_le_dns_api_delete"]) && empty($_SESSION["error_msg"])) {
+		exec(
+			HESTIA_CMD . "v-delete-letsencrypt-dns-api " . quoteshellarg($v_username),
+			$output,
+			$return_var,
+		);
+		check_return_code($return_var, $output);
+		unset($output);
+	} elseif (trim($_POST["v_le_dns_api_token"] ?? "") !== "" && empty($_SESSION["error_msg"])) {
+		// The token goes to the command on stdin, never on its command line
+		$token_file = tempnam("/tmp", "hst");
+		file_put_contents($token_file, trim($_POST["v_le_dns_api_token"]) . "\n");
+		exec(
+			HESTIA_CMD .
+				"v-add-letsencrypt-dns-api " .
+				quoteshellarg($v_username) .
+				" cloudflare < " .
+				quoteshellarg($token_file),
+			$output,
+			$return_var,
+		);
+		unlink($token_file);
+		check_return_code($return_var, $output);
+		unset($output);
+	}
+
 	// Set success message
 	if (empty($_SESSION["error_msg"])) {
 		$_SESSION["ok_msg"] = _("Changes have been saved.");
 	}
 }
+
+// Let's Encrypt DNS validation: which token the user's domains use (never the token itself)
+exec(
+	HESTIA_CMD . "v-list-letsencrypt-dns-api " . quoteshellarg($v_username) . " json",
+	$output,
+	$return_var,
+);
+$v_le_dns_api = json_decode(implode("", $output), true);
+$v_le_dns_api = is_array($v_le_dns_api) ? reset($v_le_dns_api) : [];
+unset($output);
 
 // Render page
 render_page($user, $TAB, "edit_user");

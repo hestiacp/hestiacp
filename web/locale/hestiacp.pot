@@ -5146,3 +5146,63 @@ msgstr ""
 #: ../../web/add/ip/index.php:32 ../../web/templates/pages/add_ip.php:39
 msgid "Netmask / Prefix Length"
 msgstr ""
+
+#: ../../web/templates/pages/edit_web.php ../../web/templates/pages/edit_mail.php
+msgid "Validation"
+msgstr ""
+
+#: ../../web/templates/pages/edit_web.php ../../web/templates/pages/edit_mail.php
+msgid "HTTP (the web server must be reachable from the internet)"
+msgstr ""
+
+#: ../../web/templates/pages/edit_web.php
+msgid "DNS through the Cloudflare API (allows wildcard aliases)"
+msgstr ""
+
+#: ../../web/templates/pages/edit_mail.php
+msgid "DNS through the Cloudflare API"
+msgstr ""
+
+#: ../../web/templates/pages/edit_user.php
+msgid "Cloudflare API token for Let's Encrypt DNS validation"
+msgstr ""
+
+#: ../../web/templates/pages/edit_user.php ../../web/templates/pages/edit_server.php
+msgid "A token is saved. Leave blank to keep it."
+msgstr ""
+
+#: ../../web/templates/pages/edit_user.php
+msgid "The server's token is used. Enter a token to use your own."
+msgstr ""
+
+#: ../../web/templates/pages/edit_user.php
+msgid "Needs the Zone - Zone - Read and Zone - DNS - Edit permissions. Lets certificates be issued without the server being reachable from the internet."
+msgstr ""
+
+#: ../../web/templates/pages/edit_user.php ../../web/templates/pages/edit_server.php
+msgid "Delete the saved token"
+msgstr ""
+
+#: ../../web/templates/pages/edit_server.php
+msgid "Let's Encrypt DNS validation"
+msgstr ""
+
+#: ../../web/templates/pages/edit_server.php
+msgid "Cloudflare API token"
+msgstr ""
+
+#: ../../web/templates/pages/edit_server.php
+msgid "Used for domains whose users have no token of their own. Needs the Zone - Zone - Read and Zone - DNS - Edit permissions."
+msgstr ""
+
+#: ../../web/templates/pages/edit_server.php
+msgid "Who may use the server's token"
+msgstr ""
+
+#: ../../web/templates/pages/edit_server.php
+msgid "Administrators only"
+msgstr ""
+
+#: ../../web/templates/pages/edit_server.php
+msgid "All users (they can get certificates for any zone the token may edit)"
+msgstr ""

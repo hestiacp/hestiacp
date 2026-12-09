@@ -387,22 +387,53 @@ v-add-fs-file admin readme.md
 
 This function creates new files on file system
 
+## v-add-letsencrypt-dns-api
+
+[Source](https://github.com/hestiacp/hestiacp/blob/release/bin/v-add-letsencrypt-dns-api)
+
+add DNS API credentials for Let's Encrypt DNS validation
+
+**Options**: `USER` `PROVIDER` `[TOKEN]`
+
+**Examples**:
+
+```bash
+v-add-letsencrypt-dns-api admin cloudflare
+echo "$CF_TOKEN" | v-add-letsencrypt-dns-api admin cloudflare
+```
+
+This function stores the API token of a DNS provider for a user. Let's Encrypt
+certificates of the user's domains that use DNS validation then publish their
+challenge as a TXT record through that API, so the server doesn't need to be
+reachable over HTTP. Only "cloudflare" is supported: create an API token with
+the "Zone - Zone - Read" and "Zone - DNS - Edit" permissions for the zones you
+use. The token is checked against the API before it is saved. When TOKEN is
+omitted it is read from stdin, which keeps it out of the process list and the
+shell history. The token is never shown again and isn't included in backups.
+
 ## v-add-letsencrypt-domain
 
 [Source](https://github.com/hestiacp/hestiacp/blob/release/bin/v-add-letsencrypt-domain)
 
 check letsencrypt domain
 
-**Options**: `USER` `DOMAIN` `[ALIASES]` `[MAIL]`
+**Options**: `USER` `DOMAIN` `[ALIASES]` `[MAIL]` `[KEY_ALGO]` `[CHALLENGE]`
 
 **Examples**:
 
 ```bash
 v-add-letsencrypt-domain admin wonderland.com www.wonderland.com,demo.wonderland.com
-example: v-add-letsencrypt-domain admin wonderland.com '' yes
+v-add-letsencrypt-domain admin wonderland.com '' yes
+v-add-letsencrypt-domain admin wonderland.com '*.wonderland.com' '' '' cloudflare
 ```
 
 This function check and validates domain with Let's Encrypt
+
+CHALLENGE is "http" (default: Let's Encrypt fetches a file from the web server)
+or "cloudflare" (DNS validation: the challenge is published as a TXT record
+with the Cloudflare API, see v-add-letsencrypt-dns-api, so the server doesn't
+need to be reachable from the internet and wildcard aliases are possible).
+When omitted, the challenge stored for the domain is used.
 
 ## v-add-letsencrypt-host
 
@@ -804,6 +835,29 @@ For example, if you set a1.myhosting.com as name, each new domain created on
 this IP will automatically receive alias $domain.a1.myhosting.com. Of course
 you must have wildcard record *.a1.myhosting.com pointed to IP. This feature
 is very handy when customer wants to test domain before dns migration.
+
+## v-add-sys-letsencrypt-dns-api
+
+[Source](https://github.com/hestiacp/hestiacp/blob/release/bin/v-add-sys-letsencrypt-dns-api)
+
+add the server's DNS API credentials for Let's Encrypt DNS validation
+
+**Options**: `PROVIDER` `[TOKEN]`
+
+**Examples**:
+
+```bash
+v-add-sys-letsencrypt-dns-api cloudflare
+echo "$CF_TOKEN" | v-add-sys-letsencrypt-dns-api cloudflare
+```
+
+This function stores the server-wide API token of a DNS provider for Let's
+Encrypt DNS validation. Users with a token of their own use theirs. Admins
+can always use the server token; other users only when LE_DNS_API_SHARED is
+set to "yes" (v-change-sys-config-value LE_DNS_API_SHARED yes), because the
+token gives access to every zone it is allowed to edit. Only "cloudflare" is
+supported. When TOKEN is omitted it is read from stdin. The token is checked
+against the API before it is saved and is never shown again.
 
 ## v-add-sys-mail-dnsbl
 
@@ -3083,6 +3137,25 @@ v-delete-fs-file admin readme.txt
 
 This function deletes file on the file system
 
+## v-delete-letsencrypt-dns-api
+
+[Source](https://github.com/hestiacp/hestiacp/blob/release/bin/v-delete-letsencrypt-dns-api)
+
+delete DNS API credentials for Let's Encrypt DNS validation
+
+**Options**: `USER`
+
+**Examples**:
+
+```bash
+v-delete-letsencrypt-dns-api admin
+```
+
+This function deletes the DNS provider API token stored for a user. Domains
+that still use DNS validation fall back to the server's token when the user
+may use it (see v-add-sys-letsencrypt-dns-api), otherwise their renewal fails
+until a token is added again or they are switched back to HTTP validation.
+
 ## v-delete-letsencrypt-domain
 
 [Source](https://github.com/hestiacp/hestiacp/blob/release/bin/v-delete-letsencrypt-domain)
@@ -3477,6 +3550,24 @@ v-delete-sys-ip 203.0.113.1
 
 This function for deleting a system IP. It does not allow to delete first IP
 on interface and do not allow to delete IP which is used by a web domain.
+
+## v-delete-sys-letsencrypt-dns-api
+
+[Source](https://github.com/hestiacp/hestiacp/blob/release/bin/v-delete-sys-letsencrypt-dns-api)
+
+delete the server's DNS API credentials for Let's Encrypt
+
+**Options**: –
+
+**Examples**:
+
+```bash
+v-delete-sys-letsencrypt-dns-api
+```
+
+This function deletes the server-wide DNS provider API token. Domains that
+use DNS validation and have no token of their user's own can't be renewed
+until a token is added again or they are switched back to HTTP validation.
 
 ## v-delete-sys-mail-dnsbl
 
@@ -4804,6 +4895,24 @@ v-list-fs-directory /home/admin/web
 
 This function lists directory on the file system
 
+## v-list-letsencrypt-dns-api
+
+[Source](https://github.com/hestiacp/hestiacp/blob/release/bin/v-list-letsencrypt-dns-api)
+
+list the DNS API credentials a user's Let's Encrypt validation uses
+
+**Options**: `USER` `[FORMAT]`
+
+**Examples**:
+
+```bash
+v-list-letsencrypt-dns-api admin json
+```
+
+This function shows which DNS provider token Let's Encrypt DNS validation
+uses for a user: the user's own (SCOPE user) or the server's (SCOPE system).
+The token itself is never shown.
+
 ## v-list-letsencrypt-user
 
 [Source](https://github.com/hestiacp/hestiacp/blob/release/bin/v-list-letsencrypt-user)
@@ -5132,6 +5241,24 @@ v-list-sys-languages json
 
 This function for obtaining the available languages for HestiaCP
 Output is always in the ISO language code
+
+## v-list-sys-letsencrypt-dns-api
+
+[Source](https://github.com/hestiacp/hestiacp/blob/release/bin/v-list-sys-letsencrypt-dns-api)
+
+list the server's DNS API credentials for Let's Encrypt
+
+**Options**: `[FORMAT]`
+
+**Examples**:
+
+```bash
+v-list-sys-letsencrypt-dns-api json
+```
+
+This function shows whether a server-wide DNS provider token is stored for
+Let's Encrypt DNS validation, and whether users other than admins may use it
+(SHARED). The token itself is never shown.
 
 ## v-list-sys-mail-dnsbl
 
@@ -6463,15 +6590,17 @@ This function runs a limited list of cli commands with dropped privileges as the
 
 adding cronjob for letsencrypt certificate installation
 
-**Options**: `USER` `DOMAIN` `[ALIASES]`
+**Options**: `USER` `DOMAIN` `[ALIASES]` `[CHALLENGE]`
 
 **Examples**:
 
 ```bash
 v-schedule-letsencrypt-domain admin example.com www.example.com
+v-schedule-letsencrypt-domain admin example.com '' cloudflare
 ```
 
-This function adds cronjob for letsencrypt ssl certificate installation
+This function adds cronjob for letsencrypt ssl certificate installation.
+CHALLENGE is passed on to v-add-letsencrypt-domain (http or cloudflare).
 
 ## v-schedule-user-backup
 

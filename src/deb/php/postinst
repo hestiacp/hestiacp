@@ -42,6 +42,18 @@ if [ -f "/etc/init.d/hestia" ]; then
 	systemctl restart hestia > /dev/null 2>&1
 fi
 
+# hestia-php with sodium lets the File Manager use the default KEX algorithms:
+# drop the legacy diffie-hellman-group-exchange-sha256 override. Done here as
+# well as in the 1.11.0 upgrade because hestia is usually upgraded before
+# hestia-php, so sodium may not be available yet when that upgrade runs
+_KEX_CONF="/etc/ssh/sshd_config.d/hestia-kex.conf"
+if [ -f "$_KEX_CONF" ] && "$HESTIA/php/bin/php" -m 2> /dev/null | grep -qx 'sodium'; then
+	rm -f "$_KEX_CONF"
+	if sshd -t > /dev/null 2>&1; then
+		systemctl try-reload-or-restart ssh > /dev/null 2>&1 || true
+	fi
+fi
+
 # Check if preinstall hook exists
 if [ -e "/etc/hestiacp/hooks/php/post_install.sh" ]; then
 	/etc/hestiacp/hooks/php/post_install.sh

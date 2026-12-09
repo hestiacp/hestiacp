@@ -1,0 +1,120 @@
+#!/bin/bash
+# info: enable HTTP/3 (QUIC) for the webmail of a mail domain
+# options: USER DOMAIN [RESTART] [QUIET]
+#
+# example: v-add-mail-domain-ssl-http3 admin example.com
+#
+# This function enables HTTP/3 for the webmail of a mail domain with SSL:
+# nginx gets a QUIC listener on the HTTPS port of the webmail and announces
+# HTTP/3 to browsers with an Alt-Svc header. It works with every webmail
+# client and template. When the firewall is enabled, UDP on the HTTPS port is
+# opened as well, since HTTP/3 runs over UDP. Requires nginx with the
+# http_v3_module.
+
+#----------------------------------------------------------#
+#                Variables & Functions                     #
+#----------------------------------------------------------#
+
+# Argument definition
+user=$1
+domain=$2
+restart=$3
+quiet=$4
+
+# Includes
+# shellcheck source=/etc/hestiacp/hestia.conf
+source /etc/hestiacp/hestia.conf
+# shellcheck source=/usr/local/hestia/func/main.sh
+source $HESTIA/func/main.sh
+# shellcheck source=/usr/local/hestia/func/domain.sh
+source $HESTIA/func/domain.sh
+# load config file
+source_conf "$HESTIA/conf/hestia.conf"
+
+#----------------------------------------------------------#
+#                    Verifications                         #
+#----------------------------------------------------------#
+
+check_args '2' "$#" 'USER DOMAIN [RESTART] [QUIET]'
+is_format_valid 'user' 'domain' 'restart'
+is_system_enabled "$MAIL_SYSTEM" 'MAIL_SYSTEM'
+is_system_enabled "$WEB_SYSTEM" 'WEB_SYSTEM'
+is_object_valid 'user' 'USER' "$user"
+is_object_unsuspended 'user' 'USER' "$user"
+is_object_valid 'mail' 'DOMAIN' "$domain"
+is_object_unsuspended 'mail' 'DOMAIN' "$domain"
+
+parse_object_kv_list $(grep "DOMAIN='$domain'" $USER_DATA/mail.conf)
+if [ "$SSL" != 'yes' ]; then
+	check_result "$E_NOTEXIST" "SSL is not enabled for $domain"
+fi
+if [ -z "$WEBMAIL" ]; then
+	check_result "$E_NOTEXIST" "Webmail is not enabled for $domain"
+fi
+if [ "$PROXY_SYSTEM" != 'nginx' ] && [ "$WEB_SYSTEM" != 'nginx' ]; then
+	check_result "$E_NOTEXIST" "HTTP/3 requires nginx as web or proxy server"
+fi
+if ! is_nginx_http3_supported; then
+	check_result "$E_NOTEXIST" "nginx was built without HTTP/3 support (http_v3_module)"
+fi
+
+# The webmail is served by the nginx SSL config of the mail domain
+sconf="$HOMEDIR/$user/conf/mail/$domain/nginx.ssl.conf"
+if ! listen=$(get_nginx_ssl_listen "$sconf"); then
+	check_result "$E_NOTEXIST" "nginx SSL webmail configuration of $domain not found, rebuild the mail domain"
+fi
+read -r quic_address quic_port <<< "$listen"
+while read -r quic_address listen_port; do
+	if ! is_quic_port_free "$quic_address" "$listen_port"; then
+		check_result "$E_INUSE" "UDP port $listen_port is used by another service"
+	fi
+done < <(get_nginx_ssl_listens "$sconf")
+
+# Perform verification if read-only mode is enabled
+check_hestia_demo_mode
+
+#----------------------------------------------------------#
+#                       Action                             #
+#----------------------------------------------------------#
+
+if [ -z "$SSL_HTTP3" ]; then
+	add_object_key 'mail' 'DOMAIN' "$domain" 'SSL_HTTP3' 'LETSENCRYPT'
+	# Very old mail domains may lack LETSENCRYPT
+	if ! grep "DOMAIN='$domain'" "$USER_DATA/mail.conf" | grep -q "SSL_HTTP3="; then
+		add_object_key 'mail' 'DOMAIN' "$domain" 'SSL_HTTP3' 'SUSPENDED'
+	fi
+fi
+update_object_value 'mail' 'DOMAIN' "$domain" '$SSL_HTTP3' 'yes'
+
+write_mail_http3_config "$user" "$domain" "$sconf"
+
+# A QUIC listener nginx can't load would stop every site on the next
+# restart: test first and roll back on failure
+if ! nginx_check=$(nginx -t 2>&1); then
+	delete_mail_http3_config "$user" "$domain"
+	update_object_value 'mail' 'DOMAIN' "$domain" '$SSL_HTTP3' 'no'
+	echo "$nginx_check" | tail -n 3
+	check_result "$E_PARSING" "HTTP/3 could not be enabled, nginx configuration test failed"
+fi
+
+# HTTP/3 runs over UDP
+add_http3_firewall_rule "$quic_port"
+
+#----------------------------------------------------------#
+#                       Hestia                             #
+#----------------------------------------------------------#
+
+# Restart services if requested
+$BIN/v-restart-web "$restart"
+check_result $? "Web restart failed" > /dev/null
+
+$BIN/v-restart-proxy "$restart"
+check_result $? "Proxy restart failed" > /dev/null
+
+# Logging
+if [ "$quiet" != "yes" ]; then
+	$BIN/v-log-action "$user" "Info" "Mail" "Webmail HTTP/3 enabled (Domain: $domain)."
+fi
+log_event "$OK" "$ARGUMENTS"
+
+exit

@@ -9,10 +9,20 @@ All notable changes to this project will be documented in this file.
 - Add web domain applications: run Node.js, Python or custom-command apps per web domain as systemd services under the domain owner, proxied by nginx (new `app` template), with PM2-style start/stop/restart, live CPU/memory/uptime/restarts, logs, `.env` editor and dependency install from the panel (`v-*-web-domain-app*`)
 - Add `v-add-sys-nodejs`, `v-delete-sys-nodejs` and `v-list-sys-nodejs` to install additional Node.js versions for web domain applications
 - Include web domain applications (settings and environment) in user and restic backups and restore them
+- Add an HTTP/3 (QUIC) option for web domains with SSL (`v-add-web-domain-ssl-http3`, `v-delete-web-domain-ssl-http3`, and a checkbox in the web domain settings). It works with every nginx web and proxy template, including custom ones, and on the IPv4 and IPv6 address of the domain
+- Add an HTTP/3 (QUIC) option for webmail of mail domains with SSL (`v-add-mail-domain-ssl-http3`, `v-delete-mail-domain-ssl-http3`, and a checkbox in the mail domain settings). It works with every webmail client
+- Show whether HTTP/3 is enabled (`SSL_HTTP3`) in `v-list-web-domain`, `v-list-web-domains`, `v-list-mail-domain` and `v-list-mail-domains`
+
+### Changes
+
+- Remove the `wordpress-http3`, `wordpress-disable-xmlrpc-http3` and `wordpress_mu_subdir-http3` templates from new installations. Use the matching template without `-http3` with the HTTP/3 option instead. Existing servers keep their copies, which are no longer updated
 
 ### Bugfixes
 
 - Restart the web server and proxy after `v-restore-web-domain-restic` so restored domains are served right away
+- Open UDP port 443 in the firewall when HTTP/3 is used. Only TCP was open, so QUIC packets were dropped and browsers showed QUIC errors before falling back to HTTP/2. Rebuilding a web or mail domain with HTTP/3 enabled adds the rule again if it was deleted
+- Set the nginx `quic reuseport` option once per IP address instead of in the first HTTP/3 domain, so HTTP/3 connections no longer stall when several domains share an IP or that domain is removed. nginx now listens on UDP 443 on every IP when it supports HTTP/3; browsers only use it on domains with HTTP/3 enabled #6021
+- Fix misaligned columns in the `plain` and `csv` output of `v-list-mail-domains` and the `csv` output of `v-list-mail-domain`
 
 ## [1.10.10] - Service Release
 

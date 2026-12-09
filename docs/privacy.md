@@ -39,25 +39,57 @@ Our APT repository (apt.hestiacp.com) is hosted on **Cloudflare R2**. When a ser
 
 We use these logs to count once a day how many unique servers checked for updates, in total and per operating system version. This helps us decide which distributions to support and is shown on our home page. Only these totals are stored and published, never IP addresses or anything else that identifies a server. We do this in our legitimate interest in understanding how Hestia is used (for the GDPR: Article 6(1)(f)).
 
+### Using the demo server
+
+The demo server (demo.hestiacp.com) runs a standard installation of Hestia Control Panel. Like any Hestia server, it logs:
+
+- every request to the control panel: IP address, date and time, the requested page and the user agent
+- every login, successful or failed: IP address, date and time, user agent and session ID
+- repeated failed logins, to block the IP address temporarily against brute-force attacks
+
+We use these logs only to keep the demo working and secure. The control panel sets one cookie (`HESTIASID`) that keeps you logged in; it is deleted when you log out or close your browser.
+
+The demo account is shared with everyone who tries the demo: anything you enter there, such as domain names or e-mail addresses, can be seen by other visitors. Please do not enter real personal data.
+
+### Using the forum
+
+Our forum (forum.hestiacp.com) runs on Discourse, hosted on our own server. You can read it without an account. When you register and take part, we process:
+
+- your username, e-mail address and, if you enter it, your name and profile details
+- the posts, messages and reactions you write
+- the IP address used when you register, log in and post, and server logs of requests to the forum
+- cookies needed to keep you logged in and to remember your settings
+
+We use this to run the forum: to show your posts, send you the notifications you choose, and prevent spam and abuse. Forum e-mails are sent from the forum server itself; no external e-mail service is involved. Your posts and username are public; your e-mail address and IP addresses are only visible to the forum moderators.
+
+To keep out spam bots, the registration form is protected by **hCaptcha**. When you register, hCaptcha receives your IP address and information about your browser and how you use the form, to check that you are a person. See the [hCaptcha privacy policy](https://www.hcaptcha.com/privacy).
+
 ## How long we keep it
 
-| Data                                     | Retention                                        |
-| ---------------------------------------- | ------------------------------------------------ |
-| APT repository access logs               | 7 days, then deleted automatically by Cloudflare |
-| Daily totals (no personal data)          | 90 days                                          |
-| Website requests processed by Cloudflare | According to the Cloudflare privacy policy       |
-| Search requests processed by Algolia     | According to the Algolia privacy policy          |
+| Data                                            | Retention                                            |
+| ----------------------------------------------- | ---------------------------------------------------- |
+| APT repository access logs                      | 7 days, then deleted automatically by Cloudflare     |
+| Daily totals (no personal data)                 | 90 days                                              |
+| Demo server request and login logs              | 1 day                                                |
+| Forum account, posts and messages               | Until you delete your account or ask us to delete it |
+| Forum server logs (IP address of every request) | Up to 90 days                                        |
+| Forum IP addresses of accounts and posts        | Up to 5 years                                        |
+| Website requests processed by Cloudflare        | According to the Cloudflare privacy policy           |
+| Search requests processed by Algolia            | According to the Algolia privacy policy              |
+| Registration checks processed by hCaptcha       | According to the hCaptcha privacy policy             |
 
 ## Service providers
 
-| Provider   | Used for                                                       |
-| ---------- | -------------------------------------------------------------- |
-| Cloudflare | Website hosting, APT repository, access logs, daily statistics |
-| Algolia    | Documentation search                                           |
+| Provider          | Used for                                                              |
+| ----------------- | --------------------------------------------------------------------- |
+| Cloudflare        | Website hosting, forum, APT repository, access logs, daily statistics |
+| Algolia           | Documentation search                                                  |
+| Hetzner (Germany) | Hosting of the demo server and the forum                              |
+| hCaptcha          | Spam protection when registering on the forum                         |
 
-Both providers may process data outside Switzerland and the European Union, under the safeguards described in their privacy policies.
+Cloudflare, Algolia and hCaptcha may process data outside Switzerland and the European Union, under the safeguards described in their privacy policies.
 
-Links to other sites, such as GitHub, our forum, the demo server, X and Facebook, are covered by the privacy policies of those sites.
+Links to other sites, such as GitHub, X and Facebook, are covered by the privacy policies of those sites.
 
 ## Your rights
 

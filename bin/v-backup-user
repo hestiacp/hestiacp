@@ -538,8 +538,7 @@ if [ -n "$MAIL_SYSTEM" ] && [ "$MAIL" != '*' ]; then
 			for account in "${accounts[@]}"; do
 				webmail_args+=("--account=$account")
 			done
-			if ! "$BIN/v-webmail-data" export "$domain" "$tmpdir/mail/$domain/hestia/webmail.json" \
-				--owner="$user" "${webmail_args[@]}"; then
+			if ! "$BIN/v-webmail-data" export "$domain" "$tmpdir/mail/$domain/hestia/webmail.json" --owner="$user" "${webmail_args[@]}"; then
 				cd /
 				rm -rf -- "$tmpdir"
 				sed -i "/v-backup-user $user /d" "$HESTIA/data/queue/backup.pipe"

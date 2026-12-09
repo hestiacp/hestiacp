@@ -5102,6 +5102,13 @@ msgstr ""
 msgid "web terminal backend"
 msgstr ""
 
+#: ../../web/templates/pages/edit_web.php:212
+msgid "Enable HTTP/3 (QUIC)"
+msgstr ""
+
+#: ../../web/templates/pages/edit_mail.php:134
+msgid "Enable HTTP/3 (QUIC) for webmail"
+
 #: ../../web/templates/pages/list_firewall.php:20
 msgid "IPv6 Firewall"
 msgstr ""

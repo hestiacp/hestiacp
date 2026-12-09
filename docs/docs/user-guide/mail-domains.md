@@ -76,6 +76,20 @@ If you want to use your own SSL certificate you can enter the SSL certificate in
 
 If you are having issues with enabling Let’s Encrypt, please refer to our [SSL certificates](../server-administration/ssl-certificates) documentation.
 
+### Enabling HTTP/3 for webmail
+
+HTTP/3 makes webmail load faster on mobile and lossy connections. To enable it, check **Enable HTTP/3 (QUIC) for webmail** under the SSL options and click **<i class="fas fa-fw fa-save"></i> Save**. It needs SSL and a webmail client (or the **Disabled** page), and works with every webmail client. It only affects webmail: IMAP, POP3 and SMTP are not changed. HTTP/3 is served on the IPv4 and the IPv6 address of the webmail.
+
+From the command line, use `v-add-mail-domain-ssl-http3` and `v-delete-mail-domain-ssl-http3`. Whether a mail domain has HTTP/3 enabled is shown in the `SSL_HTTP3` field of `v-list-mail-domain` and in the `HTTP3` column of `v-list-mail-domains`.
+
+HTTP/3 runs over UDP. When the Hestia firewall is enabled, UDP port 443 is opened automatically, in the IPv6 firewall too. If that rule is deleted, rebuilding a domain with HTTP/3 enabled adds it again. If there is another firewall in front of the server (for example at your hosting provider), allow UDP port 443 there as well, otherwise browsers fall back to HTTP/2 after a QUIC error.
+
+Disabling SSL also disables HTTP/3. Disabling the webmail client keeps the setting, and HTTP/3 comes back when a webmail client is enabled again. If you wrote `nginx.ssl.conf_http3` in `/home/<user>/conf/mail/<domain>/` yourself, Hestia keeps your file.
+
+::: info
+HTTP/3 needs nginx (as web server or as proxy) with the `http_v3_module`. The nginx packages Hestia installs include it. The option is not shown when nginx doesn't support it.
+:::
+
 ### SMTP relay
 
 This option allows the user to use a different SMTP relay than server defined one or bypass the default Exim route. This can enhance deliverability.

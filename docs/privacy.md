@@ -80,12 +80,12 @@ To keep out spam bots, the registration form is protected by **hCaptcha**. When 
 
 ## Service providers
 
-| Provider          | Used for                                                              |
-| ----------------- | --------------------------------------------------------------------- |
-| Cloudflare        | Website hosting, forum, APT repository, access logs, daily statistics |
-| Algolia           | Documentation search                                                  |
-| Hetzner (Germany) | Hosting of the demo server and the forum                              |
-| hCaptcha          | Spam protection when registering on the forum                         |
+| Provider   | Used for                                                              |
+| ---------- | --------------------------------------------------------------------- |
+| Cloudflare | Website hosting, forum, APT repository, access logs, daily statistics |
+| Algolia    | Documentation search                                                  |
+| Hetzner    | Hosting of the demo server and the forum                              |
+| hCaptcha   | Spam protection when registering on the forum                         |
 
 Cloudflare, Algolia and hCaptcha may process data outside Switzerland and the European Union, under the safeguards described in their privacy policies.
 

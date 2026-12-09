@@ -2382,7 +2382,7 @@ fi
 
 if [ "$api" = "yes" ]; then
 	# Keep legacy api enabled until transition is complete
-	write_config_value "API" "yes"
+	write_config_value "API" "no"
 	write_config_value "API_SYSTEM" "1"
 	write_config_value "API_ALLOWED_IP" ""
 else

@@ -106,7 +106,7 @@ Once the test is completed, it will show an error or a success message, containi
 
 ## Can I enable Cloudflare’s proxy with Let’s Encrypt?
 
-Yes. With [DNS validation](#let-s-encrypt-dns-validation-with-cloudflare) the proxy can stay enabled. With HTTP validation you need to follow some special steps:
+Yes. With DNS validation (see Let’s Encrypt DNS validation with Cloudflare above) the proxy can stay enabled. With HTTP validation you need to follow some special steps:
 
 1. Disable Cloudflare’s proxy for the desired domain.
 2. Wait at least 5 minutes, for DNS caches to expire.

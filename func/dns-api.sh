@@ -133,7 +133,8 @@ cf_api() {
 	answer=$(printf 'header = "Authorization: Bearer %s"\n' "$DNS_API_TOKEN" \
 		| curl "${args[@]}" "$CF_API_BASE$2" 2>&1)
 	if [ "$(echo "$answer" | jq -r '.success' 2> /dev/null)" != 'true' ]; then
-		DNS_API_ERROR=$(echo "$answer" | jq -r '[.errors[]? | "\(.code): \(.message)"] | join(", ")' 2> /dev/null)
+		# Cloudflare puts the precise reason in error_chain (6003 -> "Invalid format for Authorization header")
+		DNS_API_ERROR=$(echo "$answer" | jq -r '[.errors[]? | "\(.code): \(.message)" + ([.error_chain[]?.message] | if length > 0 then " (" + join(", ") + ")" else "" end)] | join(", ")' 2> /dev/null)
 		if [ -z "$DNS_API_ERROR" ]; then
 			DNS_API_ERROR=$(echo "$answer" | head -n 1 | cut -c 1-200)
 		fi

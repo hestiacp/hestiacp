@@ -301,6 +301,14 @@ $v_ssl_signature = $ssl_str["HESTIA"]["SIGNATURE"];
 $v_ssl_pub_key = $ssl_str["HESTIA"]["PUB_KEY"];
 $v_ssl_issuer = $ssl_str["HESTIA"]["ISSUER"];
 
+// Let's Encrypt DNS validation: is a server token saved (never the token itself)
+// and may all users use it
+function list_le_dns_api() {
+	exec(HESTIA_CMD . "v-list-sys-letsencrypt-dns-api json", $output, $return_var);
+	return json_decode(implode("", $output), true) ?: [];
+}
+$v_le_dns_api = list_le_dns_api();
+
 // Check POST request
 if (!empty($_POST["save"])) {
 	$require_refresh = false;
@@ -2002,7 +2010,7 @@ if (!empty($_POST["save"])) {
 	}
 	$v_le_dns_api_shared_post = ($_POST["v_le_dns_api_shared"] ?? "") == "yes" ? "yes" : "no";
 	if (
-		$v_le_dns_api_shared_post != ($_SESSION["LE_DNS_API_SHARED"] ?? "no") &&
+		$v_le_dns_api_shared_post != ($v_le_dns_api["SHARED"] ?? "no") &&
 		empty($_SESSION["error_msg"])
 	) {
 		exec(
@@ -2036,10 +2044,8 @@ foreach ($sys_arr as $key => $value) {
 	$_SESSION[$key] = $value;
 }
 
-// Let's Encrypt DNS validation: is a server token saved (never the token itself)
-exec(HESTIA_CMD . "v-list-sys-letsencrypt-dns-api json", $output, $return_var);
-$v_le_dns_api = json_decode(implode("", $output), true) ?: [];
-unset($output);
+// Let's Encrypt DNS validation: current state after saving
+$v_le_dns_api = list_le_dns_api();
 
 // Render page
 render_page($user, $TAB, "edit_server");

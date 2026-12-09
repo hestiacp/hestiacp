@@ -1120,10 +1120,10 @@
 							<?= tohtml( _("Who may use the server's token")) ?>
 						</label>
 						<select class="form-select" name="v_le_dns_api_shared" id="v_le_dns_api_shared">
-							<option value="no" <?= ($_SESSION["LE_DNS_API_SHARED"] ?? "no") != "yes" ? "selected" : "" ?>>
+							<option value="no" <?= ($v_le_dns_api["SHARED"] ?? "no") != "yes" ? "selected" : "" ?>>
 								<?= tohtml( _("Administrators only")) ?>
 							</option>
-							<option value="yes" <?= ($_SESSION["LE_DNS_API_SHARED"] ?? "no") == "yes" ? "selected" : "" ?>>
+							<option value="yes" <?= ($v_le_dns_api["SHARED"] ?? "no") == "yes" ? "selected" : "" ?>>
 								<?= tohtml( _("All users (they can get certificates for any zone the token may edit)")) ?>
 							</option>
 						</select>

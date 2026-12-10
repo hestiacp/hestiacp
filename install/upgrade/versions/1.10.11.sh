@@ -358,3 +358,35 @@ for restic_conf in "$HESTIA"/data/users/*/restic.conf; do
 	fi
 done
 unset restic_conf
+
+# Start warning about the legacy API authentication for the DNS cluster
+# Syncing the DNS cluster with a user/password or a key generated with
+# v-generate-api-key will be dropped in 1.11. Warn when this server is part
+# of a DNS cluster: a master (dns-cluster.conf is present) or a slave (a user
+# has DNS zones with SLAVE='yes').
+check_dns_cluster_legacy_api() {
+	local _dcl_admin="${ROOT_USER:-admin}"
+	local _dcl_msg _dcl_cluster="no"
+
+	# Master: dns-cluster.conf is present
+	if [ -s "$HESTIA/conf/dns-cluster.conf" ]; then
+		_dcl_cluster="yes"
+	fi
+	# Slave: a user has DNS zones with SLAVE='yes'
+	if grep -qsF "SLAVE='yes'" "$HESTIA"/data/users/*/dns.conf; then
+		_dcl_cluster="yes"
+	fi
+
+	if [ "$_dcl_cluster" != "yes" ]; then
+		return 0
+	fi
+
+	echo "[ ! ] Syncing the DNS cluster via the API with a user/password or API key will be dropped in the next 1.11 release Make sure to use the new API system with fine-grained access control (access keys) instead."
+	_dcl_msg="Syncing the DNS cluster via the API with a user and password, or with a key generated with v-generate-api-key, will be dropped in the next 1.11 release. Make sure to use the new API system with fine-grained access control (access keys) instead."
+
+	add_upgrade_message "Warning: $_dcl_msg"
+	$BIN/v-add-user-notification "$_dcl_admin" "Warning: DNS cluster sync" "<p>$_dcl_msg</p><p><a href=\"https://hestiacp.com/docs/server-administration/dns.html\" target=\"_blank\">More info</a></p>" > /dev/null 2>&1
+}
+
+check_dns_cluster_legacy_api
+unset -f check_dns_cluster_legacy_api 2> /dev/null || true

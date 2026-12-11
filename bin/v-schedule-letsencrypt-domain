@@ -1,10 +1,12 @@
 #!/bin/bash
 # info: adding cronjob for letsencrypt certificate installation
-# options: USER DOMAIN [ALIASES]
+# options: USER DOMAIN [ALIASES] [CHALLENGE]
 #
 # example: v-schedule-letsencrypt-domain admin example.com www.example.com
+# example: v-schedule-letsencrypt-domain admin example.com '' cloudflare
 #
-# This function adds cronjob for letsencrypt ssl certificate installation
+# This function adds cronjob for letsencrypt ssl certificate installation.
+# CHALLENGE is passed on to v-add-letsencrypt-domain (http or cloudflare).
 
 #----------------------------------------------------------#
 #                Variables & Functions                     #
@@ -14,6 +16,7 @@
 user=$1
 domain=$2
 aliases=$3
+challenge=$4
 
 # Includes
 # shellcheck source=/etc/hestiacp/hestia.conf
@@ -29,8 +32,8 @@ source_conf "$HESTIA/conf/hestia.conf"
 #                    Verifications                         #
 #----------------------------------------------------------#
 
-check_args '2' "$#" 'USER DOMAIN [ALIASES]'
-is_format_valid 'user' 'domain' 'aliases'
+check_args '2' "$#" 'USER DOMAIN [ALIASES] [CHALLENGE]'
+is_format_valid 'user' 'domain' 'aliases' 'challenge'
 is_system_enabled "$WEB_SYSTEM" 'WEB_SYSTEM'
 is_system_enabled "$WEB_SSL" 'SSL_SUPPORT'
 is_object_valid 'user' 'USER' "$user"
@@ -55,7 +58,7 @@ fi
 $BIN/v-add-cron-letsencrypt-job
 
 # Adding LE task
-echo "$BIN/v-add-letsencrypt-domain $user $domain '$aliases' no" \
+echo "$BIN/v-add-letsencrypt-domain $user $domain '$aliases' no '' '$challenge'" \
 	>> $HESTIA/data/queue/letsencrypt.pipe
 
 #----------------------------------------------------------#

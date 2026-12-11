@@ -2022,6 +2022,13 @@ is_key_algo_format_valid() {
 	fi
 }
 
+# Let's Encrypt challenge validator: http (web server) or a DNS API provider
+is_le_challenge_format_valid() {
+	if ! [[ "$1" =~ ^(http|cloudflare)$ ]]; then
+		check_result "$E_INVALID" "invalid challenge format :: $1"
+	fi
+}
+
 # DKIM selector format validator
 is_dkim_selector_format_valid() {
 	object_name=${2-dkim selector}
@@ -2097,6 +2104,7 @@ is_format_valid() {
 				autoreply) is_autoreply_format_valid "$arg" ;;
 				backup) is_backup_format_valid "$arg" 'backup' ;;
 				charset) is_object_format_valid "$arg" "$arg_name" ;;
+				challenge) is_le_challenge_format_valid "$arg" ;;
 				charsets) is_common_format_valid "$arg" 'charsets' ;;
 				chain) is_object_format_valid "$arg" 'chain' ;;
 				comment) is_comment_format_valid "$arg" 'comment' ;;

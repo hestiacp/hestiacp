@@ -184,6 +184,30 @@
 						<option value='name' <?php if ($v_sort_order === 'name') echo 'selected' ?>><?= tohtml( _("Name")) ?></option>
 					</select>
 				</div>
+			<?php if (!empty($_SESSION["WEB_SYSTEM"]) || !empty($_SESSION["MAIL_SYSTEM"])) { ?>
+				<div class="u-mb10">
+					<label for="v_le_dns_api_token" class="form-label">
+						<?= tohtml( _("Cloudflare API token for Let's Encrypt DNS validation")) ?>
+					</label>
+					<input type="password" class="form-control" name="v_le_dns_api_token" id="v_le_dns_api_token" value="" autocomplete="new-password" spellcheck="false">
+					<p class="hint">
+						<?php if (($v_le_dns_api["USER_TOKEN"] ?? "") == "yes") { ?>
+							<?= tohtml( _("A token is saved. Leave blank to keep it.")) ?>
+						<?php } elseif (($v_le_dns_api["SCOPE"] ?? "") == "system") { ?>
+							<?= tohtml( _("The server's token is used. Enter a token to use your own.")) ?>
+						<?php } ?>
+						<?= tohtml( _("Needs the Zone - Zone - Read and Zone - DNS - Edit permissions. Lets certificates be issued without the server being reachable from the internet.")) ?>
+					</p>
+					<?php if (($v_le_dns_api["USER_TOKEN"] ?? "") == "yes") { ?>
+						<div class="form-check u-mt10">
+							<input class="form-check-input" type="checkbox" name="v_le_dns_api_delete" id="v_le_dns_api_delete">
+							<label for="v_le_dns_api_delete">
+								<?= tohtml( _("Delete the saved token")) ?>
+							</label>
+						</div>
+					<?php } ?>
+				</div>
+			<?php } ?>
 			<?php if ($_SESSION['userContext'] === 'admin') { ?>
 				<div class="u-mb20">
 					<label for="v_package" class="form-label"><?= tohtml( _("Package")) ?></label>

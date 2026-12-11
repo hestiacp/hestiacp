@@ -301,6 +301,14 @@ $v_ssl_signature = $ssl_str["HESTIA"]["SIGNATURE"];
 $v_ssl_pub_key = $ssl_str["HESTIA"]["PUB_KEY"];
 $v_ssl_issuer = $ssl_str["HESTIA"]["ISSUER"];
 
+// Let's Encrypt DNS validation: is a server token saved (never the token itself)
+// and may all users use it
+function list_le_dns_api() {
+	exec(HESTIA_CMD . "v-list-sys-letsencrypt-dns-api json", $output, $return_var);
+	return json_decode(implode("", $output), true) ?: [];
+}
+$v_le_dns_api = list_le_dns_api();
+
 // Check POST request
 if (!empty($_POST["save"])) {
 	$require_refresh = false;
@@ -1982,6 +1990,38 @@ if (!empty($_POST["save"])) {
 		}
 	}
 
+	// Let's Encrypt DNS validation: the server's Cloudflare API token
+	if (!empty($_POST["v_le_dns_api_delete"]) && empty($_SESSION["error_msg"])) {
+		exec(HESTIA_CMD . "v-delete-sys-letsencrypt-dns-api", $output, $return_var);
+		check_return_code($return_var, $output);
+		unset($output);
+	} elseif (trim($_POST["v_le_dns_api_token"] ?? "") !== "" && empty($_SESSION["error_msg"])) {
+		// The token goes to the command on stdin, never on its command line
+		$token_file = tempnam("/tmp", "hst");
+		file_put_contents($token_file, trim($_POST["v_le_dns_api_token"]) . "\n");
+		exec(
+			HESTIA_CMD . "v-add-sys-letsencrypt-dns-api cloudflare < " . quoteshellarg($token_file),
+			$output,
+			$return_var,
+		);
+		unlink($token_file);
+		check_return_code($return_var, $output);
+		unset($output);
+	}
+	$v_le_dns_api_shared_post = ($_POST["v_le_dns_api_shared"] ?? "") == "yes" ? "yes" : "no";
+	if (
+		$v_le_dns_api_shared_post != ($v_le_dns_api["SHARED"] ?? "no") &&
+		empty($_SESSION["error_msg"])
+	) {
+		exec(
+			HESTIA_CMD . "v-change-sys-config-value LE_DNS_API_SHARED " . $v_le_dns_api_shared_post,
+			$output,
+			$return_var,
+		);
+		check_return_code($return_var, $output);
+		unset($output);
+	}
+
 	// Flush field values on success
 	if (empty($_SESSION["error_msg"])) {
 		$_SESSION["ok_msg"] = _("Changes have been saved.");
@@ -2003,6 +2043,9 @@ $sys_arr = $data["config"];
 foreach ($sys_arr as $key => $value) {
 	$_SESSION[$key] = $value;
 }
+
+// Let's Encrypt DNS validation: current state after saving
+$v_le_dns_api = list_le_dns_api();
 
 // Render page
 render_page($user, $TAB, "edit_server");

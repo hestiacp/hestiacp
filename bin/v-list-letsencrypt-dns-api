@@ -1,0 +1,97 @@
+#!/bin/bash
+# info: list the DNS API credentials a user's Let's Encrypt validation uses
+# options: USER [FORMAT]
+#
+# example: v-list-letsencrypt-dns-api admin json
+#
+# This function shows which DNS provider token Let's Encrypt DNS validation
+# uses for a user: the user's own (SCOPE user) or the server's (SCOPE system).
+# The token itself is never shown.
+
+#----------------------------------------------------------#
+#                Variables & Functions                     #
+#----------------------------------------------------------#
+
+# Argument definition
+user=$1
+format=${2-shell}
+
+# Includes
+# shellcheck source=/etc/hestiacp/hestia.conf
+source /etc/hestiacp/hestia.conf
+# shellcheck source=/usr/local/hestia/func/main.sh
+source $HESTIA/func/main.sh
+# shellcheck source=/usr/local/hestia/func/dns-api.sh
+source $HESTIA/func/dns-api.sh
+# load config file
+source_conf "$HESTIA/conf/hestia.conf"
+
+# JSON list function
+json_list() {
+	echo '{'
+	echo '    "'$user'": {
+        "PROVIDER": "'$DNS_API_PROVIDER'",
+        "SCOPE": "'$DNS_API_SCOPE'",
+        "CONFIGURED": "'$configured'",
+        "USER_TOKEN": "'$user_token'"
+    }'
+	echo '}'
+}
+
+# SHELL list function
+shell_list() {
+	echo "USER:           $user"
+	echo "PROVIDER:       $DNS_API_PROVIDER"
+	echo "SCOPE:          $DNS_API_SCOPE"
+	echo "CONFIGURED:     $configured"
+	echo "USER_TOKEN:     $user_token"
+}
+
+# PLAIN list function
+plain_list() {
+	echo -e "$user\t$DNS_API_PROVIDER\t$DNS_API_SCOPE\t$configured\t$user_token"
+}
+
+# CSV list function
+csv_list() {
+	echo "USER,PROVIDER,SCOPE,CONFIGURED,USER_TOKEN"
+	echo "$user,$DNS_API_PROVIDER,$DNS_API_SCOPE,$configured,$user_token"
+}
+
+#----------------------------------------------------------#
+#                    Verifications                         #
+#----------------------------------------------------------#
+
+check_args '1' "$#" 'USER [FORMAT]'
+is_format_valid 'user'
+is_object_valid 'user' 'USER' "$user"
+
+#----------------------------------------------------------#
+#                       Action                             #
+#----------------------------------------------------------#
+
+configured='no'
+if dns_api_load "$user"; then
+	configured='yes'
+fi
+# Never print the token
+unset DNS_API_TOKEN
+
+user_token='no'
+if [ -f "$(dns_api_conf_path "$user")" ]; then
+	user_token='yes'
+fi
+
+# Listing data
+case $format in
+	json) json_list ;;
+	plain) plain_list ;;
+	csv) csv_list ;;
+	shell) shell_list ;;
+esac
+
+#----------------------------------------------------------#
+#                       Hestia                             #
+#----------------------------------------------------------#
+
+exit

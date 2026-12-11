@@ -21,6 +21,12 @@ source "$HESTIA/func/main.sh"
 # load config file
 source_conf "$HESTIA/conf/hestia.conf"
 
+# Key comments are free text, escape them so quotes, backslashes or control
+# characters can't turn the JSON output invalid (the web UI then shows no keys)
+json_escape() {
+	printf '%s' "$1" | tr -d '\000-\037\177' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'
+}
+
 # JSON list function
 json_list() {
 	IFS=$'\n'
@@ -28,11 +34,11 @@ json_list() {
 	objects=$(echo "$keys" | wc -l)
 	echo "{"
 	for str in $keys; do
-		KEY=$(awk '{print $2}' <<< "$str")
-		ID=$(awk '{for (i=3; i<NF; i++) printf "%s%s", $i, (i<NF-1 ? OFS : ORS)}' <<< "$str")
-		echo -n '    "'$ID'": {
-        "ID": "'$ID'",
-        "KEY": "'$KEY'"
+		KEY=$(json_escape "$(awk '{print $2}' <<< "$str")")
+		ID=$(json_escape "$(awk '{for (i=3; i<NF; i++) printf "%s%s", $i, (i<NF-1 ? OFS : ORS)}' <<< "$str")")
+		echo -n '    "'"$ID"'": {
+        "ID": "'"$ID"'",
+        "KEY": "'"$KEY"'"
         }'
 		if [ "$i" -lt "$objects" ]; then
 			echo ','
@@ -100,8 +106,10 @@ fi
 # ~/.ssh is owned by the user, who can replace authorized_keys with a symlink
 # at any time, so read it with the user's privileges
 first_loop=1
-while read l; do
-	sshkey=$([[ -n $l && ${l###} = $l ]] && ssh-keygen -l -f <(echo $l))
+while IFS= read -r l || [ -n "$l" ]; do
+	# A CRLF line ending would otherwise end up in the key comment
+	l=${l%$'\r'}
+	sshkey=$([[ -n $l && ${l###} = "$l" ]] && ssh-keygen -l -f <(printf '%s\n' "$l") 2> /dev/null)
 	if [ -n "$sshkey" ]; then
 		(($first_loop)) && keys="$sshkey" || keys="$keys"$'\n'"$sshkey"
 		unset first_loop

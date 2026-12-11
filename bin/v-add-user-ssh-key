@@ -52,6 +52,13 @@ fi
 
 [ -z "$key" ] && check_result "$E_NOTEXIST" "Empty ssh public key"
 
+# Accept exactly one key on one line. ssh-keygen below only validates the
+# first key it reads, so any extra lines (a blank line, a second key, other
+# clipboard content) would be appended to authorized_keys unchecked.
+if [[ "$key" == *$'\n'* || "$key" == *$'\r'* ]]; then
+	check_result "$E_INVALID" "SSH public key must be a single line"
+fi
+
 if ! echo "$key" | ssh-keygen -l -f - > /dev/null 2>&1; then
 	check_result "$E_PARSING" "Validating user private key"
 fi

@@ -232,26 +232,9 @@ if [[ "$FTP_SYSTEM" =~ proftpd ]]; then
 			echo "[ - ] ProFTPd already configured, nothing to do"
 		fi
 	fi
-	mkdir -p /etc/apparmor.d/local
-	if [[ ! -f /etc/apparmor.d/local/proftpd ]]; then
-		echo "[ + ] Updating AppArmor rules for ProFTPd"
-		cat > /etc/apparmor.d/local/proftpd << 'EOF'
-# Configuration added by Hestia
-/usr/local/hestia/ssl/certificate.crt r,
-/usr/local/hestia/ssl/certificate.key r,
-/run/proftpd.sock rw,
-EOF
-		apparmor_parser -r /etc/apparmor.d/proftpd 2> /dev/null
-		restart_proftpd=true
-	elif ! grep -qF "# Configuration added by Hestia" /etc/apparmor.d/local/proftpd; then
-		echo "[ + ] Updating AppArmor rules for ProFTPd"
-		cat >> /etc/apparmor.d/local/proftpd << 'EOF'
-# Configuration added by Hestia
-/usr/local/hestia/ssl/certificate.crt r,
-/usr/local/hestia/ssl/certificate.key r,
-/run/proftpd.sock rw,
-EOF
-		apparmor_parser -r /etc/apparmor.d/proftpd 2> /dev/null
+	source "$HESTIA/func/syshealth.sh"
+	add_proftpd_apparmor_rules || true
+	if [ "$PROFTPD_APPARMOR_UPDATED" = true ]; then
 		restart_proftpd=true
 	fi
 	if $restart_proftpd; then

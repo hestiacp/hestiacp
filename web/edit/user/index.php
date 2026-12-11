@@ -111,6 +111,21 @@ if ($v_suspended == "yes") {
 $v_time = $data[$v_username]["TIME"];
 $v_date = $data[$v_username]["DATE"];
 
+// List passkeys
+exec(
+	HESTIA_CMD . "v-list-user-passkeys " . quoteshellarg($v_username) . " json",
+	$output,
+	$return_var,
+);
+$passkeys = $return_var === 0 ? json_decode(implode("", $output), true) : [];
+if (!is_array($passkeys)) {
+	$passkeys = [];
+}
+unset($output);
+// Passkeys need the domain name of the Control Panel, they don't work with an IP address
+require_once $_SERVER["DOCUMENT_ROOT"] . "/inc/passkeys.php";
+$passkeys_available = passkey_relying_party() !== null;
+
 if (empty($v_phpcli)) {
 	$v_phpcli = substr(DEFAULT_PHP_VERSION, 4);
 }

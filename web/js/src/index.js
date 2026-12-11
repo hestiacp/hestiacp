@@ -19,6 +19,7 @@ import handleIpListDataSource from './ipListDataSource';
 import handleListSorting from './listSorting';
 import handleListUnitSelect from './listUnitSelect';
 import handleNameServerInput from './nameServerInput';
+import handlePasskeys from './passkeys';
 import handlePasswordInput from './passwordInput';
 import initRrdCharts from './rrdCharts';
 import handleShortcuts from './shortcuts';
@@ -48,6 +49,7 @@ function initListeners() {
 	handleListSorting();
 	handleListUnitSelect();
 	handleNameServerInput();
+	handlePasskeys();
 	handlePasswordInput();
 	handleStickyToolbar();
 	handleSyncEmailValues();

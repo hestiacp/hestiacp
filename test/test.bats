@@ -824,6 +824,138 @@ function check_ip_not_banned(){
 }
 
 #----------------------------------------------------------#
+#                        Passkeys                          #
+#----------------------------------------------------------#
+
+# Creates a random base64url challenge
+function passkey_challenge() {
+    head -c 32 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\n'
+}
+
+# Prints the values of a passkey login response: CLIENT_DATA AUTHENTICATOR_DATA SIGNATURE
+function passkey_login_response() {
+    $HESTIA_PHP "$BATS_TEST_DIRNAME/passkey-fixture.php" login /tmp/hestia-test-passkey.pem \
+        "${3:-panel.test-5285.hestiacp.com}" "${4:-https://panel.test-5285.hestiacp.com:8083}" "$1" "$2" "${5:-5}"
+}
+
+@test "Passkey: List passkeys of a user without passkeys" {
+  run v-list-user-passkeys $user json
+  assert_success
+  assert_output "{
+}"
+}
+
+@test "Passkey: Add passkey" {
+  challenge=$(passkey_challenge)
+  read -r client_data attestation credential_id < <($HESTIA_PHP "$BATS_TEST_DIRNAME/passkey-fixture.php" register /tmp/hestia-test-passkey.pem panel.test-5285.hestiacp.com https://panel.test-5285.hestiacp.com:8083 "$challenge")
+  echo "passkey_credential_id=$credential_id" >> /tmp/hestia-test-env.sh
+
+  run v-add-user-passkey $user panel.test-5285.hestiacp.com https://panel.test-5285.hestiacp.com:8083 dGVzdC1oYW5kbGU "$challenge" "$client_data" "$attestation" "Test passkey"
+  assert_success
+  refute_output
+
+  run v-list-user-passkeys $user csv
+  assert_success
+  assert_output --partial '1,"Test passkey",panel.test-5285.hestiacp.com,'
+}
+
+@test "Passkey: Add passkey with a wrong origin" {
+  challenge=$(passkey_challenge)
+  read -r client_data attestation credential_id < <($HESTIA_PHP "$BATS_TEST_DIRNAME/passkey-fixture.php" register /tmp/hestia-test-passkey-2.pem panel.test-5285.hestiacp.com https://evil.test-5285.hestiacp.com:8083 "$challenge")
+
+  run v-add-user-passkey $user panel.test-5285.hestiacp.com https://panel.test-5285.hestiacp.com:8083 dGVzdC1oYW5kbGU "$challenge" "$client_data" "$attestation" "Wrong origin"
+  assert_failure $E_INVALID
+  assert_output --partial "invalid origin"
+  rm -f /tmp/hestia-test-passkey-2.pem
+}
+
+@test "Passkey: Add passkey with a wrong challenge" {
+  challenge=$(passkey_challenge)
+  read -r client_data attestation credential_id < <($HESTIA_PHP "$BATS_TEST_DIRNAME/passkey-fixture.php" register /tmp/hestia-test-passkey-2.pem panel.test-5285.hestiacp.com https://panel.test-5285.hestiacp.com:8083 "$challenge")
+
+  run v-add-user-passkey $user panel.test-5285.hestiacp.com https://panel.test-5285.hestiacp.com:8083 dGVzdC1oYW5kbGU "$(passkey_challenge)" "$client_data" "$attestation" "Wrong challenge"
+  assert_failure $E_INVALID
+  rm -f /tmp/hestia-test-passkey-2.pem
+}
+
+@test "Passkey: Add passkey with an IP address as relying party" {
+  run v-add-user-passkey $user 198.18.0.1 https://198.18.0.1:8083 dGVzdC1oYW5kbGU "$(passkey_challenge)" e30 o2Nm "IP address"
+  assert_failure $E_INVALID
+}
+
+@test "Passkey: Check passkey login" {
+  challenge=$(passkey_challenge)
+  read -r client_data authenticator_data signature < <(passkey_login_response "$challenge" 1)
+
+  run v-check-user-passkey "$passkey_credential_id" panel.test-5285.hestiacp.com https://panel.test-5285.hestiacp.com:8083 "$challenge" "$client_data" "$authenticator_data" "$signature" dGVzdC1oYW5kbGU 198.18.0.1
+  assert_success
+  assert_output "$user"
+  assert_file_contains "$HESTIA/log/auth.log" "$user 198.18.0.1 successfully logged in (passkey)"
+}
+
+@test "Passkey: Check passkey login with a sign count that did not increase" {
+  challenge=$(passkey_challenge)
+  read -r client_data authenticator_data signature < <(passkey_login_response "$challenge" 1)
+
+  run v-check-user-passkey "$passkey_credential_id" panel.test-5285.hestiacp.com https://panel.test-5285.hestiacp.com:8083 "$challenge" "$client_data" "$authenticator_data" "$signature" dGVzdC1oYW5kbGU 198.18.0.1
+  assert_failure $E_PASSWORD
+}
+
+@test "Passkey: Check passkey login without user verification" {
+  challenge=$(passkey_challenge)
+  read -r client_data authenticator_data signature < <(passkey_login_response "$challenge" 3 "" "" 1)
+
+  run v-check-user-passkey "$passkey_credential_id" panel.test-5285.hestiacp.com https://panel.test-5285.hestiacp.com:8083 "$challenge" "$client_data" "$authenticator_data" "$signature" dGVzdC1oYW5kbGU 198.18.0.1
+  assert_failure $E_PASSWORD
+}
+
+@test "Passkey: Check passkey login with a wrong relying party" {
+  challenge=$(passkey_challenge)
+  read -r client_data authenticator_data signature < <(passkey_login_response "$challenge" 4 other.test-5285.hestiacp.com https://other.test-5285.hestiacp.com:8083)
+
+  run v-check-user-passkey "$passkey_credential_id" other.test-5285.hestiacp.com https://other.test-5285.hestiacp.com:8083 "$challenge" "$client_data" "$authenticator_data" "$signature" dGVzdC1oYW5kbGU 198.18.0.1
+  assert_failure $E_PASSWORD
+}
+
+@test "Passkey: Check passkey login with a wrong user handle" {
+  challenge=$(passkey_challenge)
+  read -r client_data authenticator_data signature < <(passkey_login_response "$challenge" 5)
+
+  run v-check-user-passkey "$passkey_credential_id" panel.test-5285.hestiacp.com https://panel.test-5285.hestiacp.com:8083 "$challenge" "$client_data" "$authenticator_data" "$signature" b3RoZXItaGFuZGxl 198.18.0.1
+  assert_failure $E_PASSWORD
+}
+
+@test "Passkey: Check passkey login with an unknown passkey" {
+  challenge=$(passkey_challenge)
+  read -r client_data authenticator_data signature < <(passkey_login_response "$challenge" 6)
+
+  run v-check-user-passkey dW5rbm93bi1wYXNza2V5 panel.test-5285.hestiacp.com https://panel.test-5285.hestiacp.com:8083 "$challenge" "$client_data" "$authenticator_data" "$signature" dGVzdC1oYW5kbGU 198.18.0.1
+  assert_failure $E_PASSWORD
+  assert_file_contains "$HESTIA/log/auth.log" "unknown 198.18.0.1 failed to login (passkey)"
+}
+
+@test "Passkey: Delete passkey" {
+  run v-delete-user-passkey $user 1
+  assert_success
+  refute_output
+
+  run v-list-user-passkeys $user plain
+  assert_success
+  refute_output
+
+  challenge=$(passkey_challenge)
+  read -r client_data authenticator_data signature < <(passkey_login_response "$challenge" 7)
+  run v-check-user-passkey "$passkey_credential_id" panel.test-5285.hestiacp.com https://panel.test-5285.hestiacp.com:8083 "$challenge" "$client_data" "$authenticator_data" "$signature" dGVzdC1oYW5kbGU 198.18.0.1
+  assert_failure $E_PASSWORD
+  rm -f /tmp/hestia-test-passkey.pem
+}
+
+@test "Passkey: Delete passkey that doesn't exist" {
+  run v-delete-user-passkey $user 1
+  assert_failure $E_NOTEXIST
+}
+
+#----------------------------------------------------------#
 #                         Cron                             #
 #----------------------------------------------------------#
 

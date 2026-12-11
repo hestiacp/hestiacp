@@ -28,7 +28,7 @@ export default defineConfig({
 
 		socialLinks: [
 			{ icon: 'github', link: 'https://github.com/hestiacp/hestiacp' },
-			{ icon: 'twitter', link: 'https://twitter.com/HestiaPanel' },
+			{ icon: 'x', link: 'https://x.com/HestiaPanel' },
 			{ icon: 'facebook', link: 'https://www.facebook.com/hestiacp' },
 		],
 
@@ -42,7 +42,7 @@ export default defineConfig({
 		},
 
 		footer: {
-			message: 'Released under the GPLv3 License.',
+			message: 'Released under the GPLv3 License. · <a href="/privacy">Privacy policy</a>',
 			copyright: 'Copyright © 2019-present Hestia Control Panel',
 		},
 

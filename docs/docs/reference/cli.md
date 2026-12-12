@@ -5090,6 +5090,25 @@ list system interfaces
 
 This function for obtaining the list of network interfaces.
 
+## v-list-sys-inventory
+
+[Source](https://github.com/hestiacp/hestiacp/blob/release/bin/v-list-sys-inventory)
+
+list all users with their web, mail and dns domains and databases
+
+**Options**: `[FORMAT]`
+
+**Examples**:
+
+```bash
+v-list-sys-inventory json
+```
+
+This function lists every user with package, suspension and disk usage and
+the web domains, mail domains, dns domains and databases of the user, in one
+call. It reads the configuration files directly and contains no contact data.
+SSL_NOT_AFTER is the expiry date of the certificate in UTC.
+
 ## v-list-sys-ip
 
 [Source](https://github.com/hestiacp/hestiacp/blob/release/bin/v-list-sys-ip)

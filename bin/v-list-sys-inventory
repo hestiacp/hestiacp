@@ -1,0 +1,227 @@
+#!/bin/bash
+# info: list all users with their web, mail and dns domains and databases
+# options: [FORMAT]
+#
+# example: v-list-sys-inventory json
+#
+# This function lists every user with package, suspension and disk usage and
+# the web domains, mail domains, dns domains and databases of the user, in one
+# call. It reads the configuration files directly and contains no contact data.
+# SSL_NOT_AFTER is the expiry date of the certificate in UTC.
+#
+# The plain and shell formats print one line per object:
+# USER user USER SUSPENDED PACKAGE U_DISK
+# USER web DOMAIN SUSPENDED ALIASES TPL BACKEND SSL SSL_NOT_AFTER
+# USER mail DOMAIN SUSPENDED ACCOUNTS DKIM
+# USER dns DOMAIN SUSPENDED SERIAL DNSSEC
+# USER db DATABASE SUSPENDED TYPE
+
+#----------------------------------------------------------#
+#                Variables & Functions                     #
+#----------------------------------------------------------#
+
+# Argument definition
+format=${1-shell}
+
+# Includes
+# shellcheck source=/etc/hestiacp/hestia.conf
+source /etc/hestiacp/hestia.conf
+# shellcheck source=/usr/local/hestia/func/main.sh
+source $HESTIA/func/main.sh
+# load config file
+source_conf "$HESTIA/conf/hestia.conf"
+
+#----------------------------------------------------------#
+#                    Verifications                         #
+#----------------------------------------------------------#
+
+case "$format" in
+	json | plain | shell) ;;
+	*) check_result "$E_INVALID" "invalid format (use json, plain or shell)" ;;
+esac
+
+#----------------------------------------------------------#
+#                       Action                             #
+#----------------------------------------------------------#
+
+# Users with a valid name and a user.conf, symlinks are skipped
+users=()
+shopt -s nullglob
+for user_dir in "$HESTIA/data/users"/*/; do
+	user_dir="${user_dir%/}"
+	user="${user_dir##*/}"
+	[[ "$user" =~ ^[A-Za-z0-9][-_.A-Za-z0-9]{0,63}$ ]] || continue
+	[[ -L "$user_dir" || -L "$user_dir/user.conf" || ! -f "$user_dir/user.conf" ]] && continue
+	users+=("$user")
+done
+
+# Parse the configuration of all users in a single PHP process
+output=$(
+	"$HESTIA_PHP" -- \
+		"$HESTIA/func/object-parser.php" \
+		"$HESTIA_RESERVED_CONF_KEYS" \
+		"$HESTIA_OBJECT_KEY_EXCEPTIONS" \
+		"$HESTIA/data/users" \
+		"$format" \
+		"${users[@]}" << 'EOPHP'
+<?php
+
+declare(strict_types=1);
+
+[$script, $parser, $reservedString, $exceptionsString, $usersDir, $format] = $argv;
+$users = array_slice($argv, 6);
+
+require $parser;
+
+$reserved = parseObjectKvList($reservedString);
+$exceptions = parseObjectKvList($exceptionsString);
+
+// Records of a configuration file, an empty list if the file doesn't exist
+function readConf(string $file, array $reserved, array $exceptions): array {
+    if (!is_file($file) || is_link($file)) {
+        return [];
+    }
+    return parseObjectKvFile($file, $reserved, $exceptions);
+}
+
+// Expiry date of a certificate in UTC, empty if there is none
+function certNotAfter(string $file): string {
+    if (!is_file($file) || is_link($file)) {
+        return '';
+    }
+    $cert = openssl_x509_parse((string) file_get_contents($file));
+    if ($cert === false || !isset($cert['validTo_time_t'])) {
+        return '';
+    }
+    return gmdate('Y-m-d\TH:i:s\Z', (int) $cert['validTo_time_t']);
+}
+
+function yesNo(?string $value): string {
+    return $value === 'yes' ? 'yes' : 'no';
+}
+
+$inventory = [];
+
+foreach ($users as $user) {
+    $dir = $usersDir . '/' . $user;
+    $userConf = readConf($dir . '/user.conf', $reserved, $exceptions)[0] ?? [];
+
+    $web = [];
+    foreach (readConf($dir . '/web.conf', $reserved, $exceptions) as $record) {
+        $domain = $record['DOMAIN'] ?? '';
+        if (!preg_match('/^[^\/\s]+$/', $domain)) {
+            continue;
+        }
+        $aliases = array_filter(explode(',', $record['ALIAS'] ?? ''), 'strlen');
+        $ssl = yesNo($record['SSL'] ?? '');
+        $web[$domain] = [
+            'ALIASES' => (string) count($aliases),
+            'TPL' => $record['TPL'] ?? '',
+            'BACKEND' => $record['BACKEND'] ?? '',
+            'SSL' => $ssl,
+            'LETSENCRYPT' => yesNo($record['LETSENCRYPT'] ?? ''),
+            'SSL_NOT_AFTER' => $ssl === 'yes' ? certNotAfter($dir . '/ssl/' . $domain . '.crt') : '',
+            'SUSPENDED' => yesNo($record['SUSPENDED'] ?? ''),
+        ];
+    }
+
+    $mail = [];
+    foreach (readConf($dir . '/mail.conf', $reserved, $exceptions) as $record) {
+        $domain = $record['DOMAIN'] ?? '';
+        if ($domain === '') {
+            continue;
+        }
+        $mail[$domain] = [
+            'ACCOUNTS' => $record['ACCOUNTS'] ?? '0',
+            'DKIM' => yesNo($record['DKIM'] ?? ''),
+            'SUSPENDED' => yesNo($record['SUSPENDED'] ?? ''),
+        ];
+    }
+
+    $dns = [];
+    foreach (readConf($dir . '/dns.conf', $reserved, $exceptions) as $record) {
+        $domain = $record['DOMAIN'] ?? '';
+        if ($domain === '') {
+            continue;
+        }
+        $dns[$domain] = [
+            'SERIAL' => $record['SERIAL'] ?? '',
+            'DNSSEC' => yesNo($record['DNSSEC'] ?? ''),
+            'SUSPENDED' => yesNo($record['SUSPENDED'] ?? ''),
+        ];
+    }
+
+    $db = [];
+    foreach (readConf($dir . '/db.conf', $reserved, $exceptions) as $record) {
+        $database = $record['DB'] ?? '';
+        if ($database === '') {
+            continue;
+        }
+        $db[$database] = [
+            'TYPE' => $record['TYPE'] ?? '',
+            'SUSPENDED' => yesNo($record['SUSPENDED'] ?? ''),
+        ];
+    }
+
+    $inventory[$user] = [
+        'PACKAGE' => $userConf['PACKAGE'] ?? '',
+        'SUSPENDED' => yesNo($userConf['SUSPENDED'] ?? ''),
+        'U_DISK' => $userConf['U_DISK'] ?? '0',
+        'WEB' => (object) $web,
+        'MAIL' => (object) $mail,
+        'DNS' => (object) $dns,
+        'DB' => (object) $db,
+    ];
+}
+
+if ($format === 'json') {
+    echo objectParserEncodeJson($inventory);
+    exit(0);
+}
+
+$lines = [];
+if ($format === 'shell') {
+    $lines[] = ['USER', 'TYPE', 'NAME', 'SPND', 'DETAILS'];
+    $lines[] = ['----', '----', '----', '----', '-------'];
+}
+foreach ($inventory as $user => $data) {
+    $lines[] = [$user, 'user', $user, $data['SUSPENDED'], $data['PACKAGE'], $data['U_DISK']];
+    foreach ($data['WEB'] as $domain => $web) {
+        $lines[] = [$user, 'web', $domain, $web['SUSPENDED'], $web['ALIASES'], $web['TPL'],
+            $web['BACKEND'], $web['SSL'], $web['SSL_NOT_AFTER']];
+    }
+    foreach ($data['MAIL'] as $domain => $mail) {
+        $lines[] = [$user, 'mail', $domain, $mail['SUSPENDED'], $mail['ACCOUNTS'], $mail['DKIM']];
+    }
+    foreach ($data['DNS'] as $domain => $dns) {
+        $lines[] = [$user, 'dns', $domain, $dns['SUSPENDED'], $dns['SERIAL'], $dns['DNSSEC']];
+    }
+    foreach ($data['DB'] as $database => $db) {
+        $lines[] = [$user, 'db', $database, $db['SUSPENDED'], $db['TYPE']];
+    }
+}
+$separator = $format === 'plain' ? "\t" : ' ';
+foreach ($lines as $line) {
+    // Empty values would shift the columns of the shell format
+    if ($format === 'shell') {
+        $line = array_map(fn($value) => $value === '' ? '-' : $value, $line);
+    }
+    echo implode($separator, $line) . PHP_EOL;
+}
+EOPHP
+)
+check_result "$?" "Invalid object format while listing the inventory" "$E_INVALID"
+
+# Listing data
+if [ -n "$output" ]; then
+	case $format in
+		json | plain) echo "$output" ;;
+		shell) echo "$output" | column -t ;;
+	esac
+fi
+
+#----------------------------------------------------------#
+#                       Hestia                             #
+#----------------------------------------------------------#
+
+exit

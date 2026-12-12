@@ -3923,9 +3923,51 @@ EVIL='x'" > /tmp/backup_exclusions_unknownkey
     validate_database mysql $database $dbuser 1234
 }
 
+@test "Inventory: List users with domains and databases" {
+    run v-list-sys-inventory json
+    assert_success
+    echo "$output" | jq -e --arg u "$user" --arg d "$domain" --arg db "$database" '
+        .[$u].SUSPENDED == "no"
+        and .[$u].WEB[$d].SUSPENDED == "no"
+        and (.[$u].MAIL[$d].ACCOUNTS | test("^[0-9]+$"))
+        and .[$u].DNS[$d].SUSPENDED == "no"
+        and .[$u].DB[$db].TYPE == "mysql"'
+
+    # The certificate expiry is set for domains with SSL
+    ssl=$(echo "$output" | jq -r --arg u "$user" --arg d "$domain" '.[$u].WEB[$d].SSL')
+    if [ "$ssl" = "yes" ]; then
+        echo "$output" | jq -e --arg u "$user" --arg d "$domain" \
+            '.[$u].WEB[$d].SSL_NOT_AFTER | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$")'
+    fi
+
+    # No contact data
+    refute_output --partial "CONTACT"
+    refute_output --partial "@"
+}
+
+@test "Inventory: List users in plain format" {
+    run v-list-sys-inventory plain
+    assert_success
+    tab=$'\t'
+    assert_line --regexp "^$user${tab}user${tab}$user${tab}no${tab}"
+    assert_line "$user${tab}db${tab}$database${tab}no${tab}mysql"
+}
+
+@test "Inventory: Invalid format" {
+    run v-list-sys-inventory csv
+    assert_failure $E_INVALID
+}
+
 @test "Suspend: Suspend user" {
     run v-suspend-user $user
     assert_success
+}
+
+@test "Inventory: Suspended user" {
+    run v-list-sys-inventory json
+    assert_success
+    echo "$output" | jq -e --arg u "$user" --arg d "$domain" \
+        '.[$u].SUSPENDED == "yes" and .[$u].WEB[$d].SUSPENDED == "yes"'
 }
 
 @test "Suspend: Check if login is disabled" {

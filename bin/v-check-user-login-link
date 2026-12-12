@@ -25,6 +25,8 @@ source $HESTIA/func/main.sh
 source_conf "$HESTIA/conf/hestia.conf"
 
 links="$HESTIA/data/login-links"
+# Set from the link, not from the environment
+user=""
 
 time_n_date=$(date +'%T %F')
 time=$(echo "$time_n_date" | cut -f 1 -d \ )

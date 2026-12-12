@@ -821,6 +821,32 @@ v-add-sys-mail-dnsbl zen.spamhaus.org
 
 This function adds a new DNSBL server for Exim to check.
 
+## v-add-sys-oidc
+
+[Source](https://github.com/hestiacp/hestiacp/blob/release/bin/v-add-sys-oidc)
+
+add OpenID Connect login to the Control Panel
+
+**Options**: `ISSUER` `CLIENT_ID` `[CLIENT_SECRET]` `[NAME]` `[USERNAME_CLAIM]` `[ADMIN_GROUP]` `[GROUPS_CLAIM]`
+
+**Examples**:
+
+```bash
+v-add-sys-oidc https://id.example.com/realms/hosting hestia /tmp/tmp.Ws2nV9kQ3a 'Example ID'
+```
+
+This function adds a "Log in with NAME" button to the login page. The provider
+is found with OpenID Connect discovery, the redirect URI to register at the
+provider is https://<hostname>:<port>/login/oidc/. The value of USERNAME_CLAIM
+(default preferred_username) must be the name of an existing user, users are
+not created. If ADMIN_GROUP is set, users with the admin role can only log in
+if GROUPS_CLAIM (default groups) contains this group. The login with the
+provider replaces password and 2FA, the password login keeps working unless
+OIDC_PASSWORD_LOGIN is set to no. CLIENT_SECRET can be a file in /tmp, like
+passwords, it is stored readable for root only. Leave it empty ('') for a
+public client, without the argument the stored secret is kept. Run the
+command again after the provider changed its endpoints.
+
 ## v-add-sys-pma-restrict
 
 [Source](https://github.com/hestiacp/hestiacp/blob/release/bin/v-add-sys-pma-restrict)
@@ -3504,6 +3530,23 @@ delete exim mail queue
 
 This function checks for messages stuck in the exim mail queue
 and prompts the user to clear the queue if desired.
+
+## v-delete-sys-oidc
+
+[Source](https://github.com/hestiacp/hestiacp/blob/release/bin/v-delete-sys-oidc)
+
+delete OpenID Connect login from the Control Panel
+
+**Options**: –
+
+**Examples**:
+
+```bash
+v-delete-sys-oidc
+```
+
+This function removes the OpenID Connect login and the stored client secret.
+The password login is enabled again.
 
 ## v-delete-sys-pma-restrict
 

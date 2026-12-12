@@ -736,6 +736,138 @@ function check_ip_not_banned(){
   chmod u-w /etc/shadow
 }
 
+#----------------------------------------------------------#
+#                     OpenID Connect                       #
+#----------------------------------------------------------#
+
+# Sets the ID token claims (JSON) and other settings of the test provider (oidc-fixture.php)
+# and prints a login request file for v-check-user-oidc
+function oidc_login_request() {
+  local claims=$1 settings=${2:-'{}'} nonce file
+  nonce=$(random 16)
+  jq -n --argjson claims "$claims" --argjson settings "$settings" --arg nonce "$nonce" '
+    {code: "test-code", code_verifier: "test-verifier", client_id: "hestia-test",
+     client_secret: "test-secret", claims: ({nonce: $nonce} + $claims)} + $settings' \
+    > /tmp/hestia-test-oidc/config.json
+  file=$(mktemp)
+  jq -n --arg nonce "$nonce" '{code: "test-code", code_verifier: "test-verifier",
+    nonce: $nonce, redirect_uri: "https://panel.test-5285.hestiacp.com:8083/login/oidc/"}' > "$file"
+  echo "$file"
+}
+
+@test "OIDC: Start test provider" {
+  mkdir -p /tmp/hestia-test-oidc
+  openssl genrsa -out /tmp/hestia-test-oidc/key.pem 2048
+  openssl genrsa -out /tmp/hestia-test-oidc/other-key.pem 2048
+  echo '{}' > /tmp/hestia-test-oidc/config.json
+  "$HESTIA_PHP" -S 127.0.0.1:18089 "$BATS_TEST_DIRNAME/oidc-fixture.php" > /tmp/hestia-test-oidc/server.log 2>&1 3>&- &
+  echo $! > /tmp/hestia-test-oidc/server.pid
+  for i in $(seq 1 20); do
+    curl -sf http://127.0.0.1:18089/.well-known/openid-configuration > /dev/null && break
+    sleep 0.5
+  done
+  run curl -sf http://127.0.0.1:18089/.well-known/openid-configuration
+  assert_success
+}
+
+@test "OIDC: Add provider with a wrong issuer" {
+  run v-add-sys-oidc http://127.0.0.1:18089/other hestia-test test-secret
+  assert_failure $E_CONNECT
+  assert_output --partial "issuer"
+}
+
+@test "OIDC: Add provider" {
+  secret=$(mktemp)
+  echo 'test-secret' > "$secret"
+  run v-add-sys-oidc http://127.0.0.1:18089 hestia-test "$secret" 'Test ID' preferred_username hestia-admins
+  assert_success
+  refute_output
+  rm -f "$secret"
+
+  run v-list-sys-config json
+  echo "$output" | jq -e '.config | .OIDC_ISSUER == "http://127.0.0.1:18089"
+    and .OIDC_NAME == "Test ID" and .OIDC_TOKEN_ENDPOINT == "http://127.0.0.1:18089/token"
+    and .OIDC_TOKEN_AUTH_METHOD == "client_secret_basic" and .OIDC_PASSWORD_LOGIN == "yes"'
+  refute_output --partial "test-secret"
+
+  run stat -c '%a %U' "$HESTIA/conf/oidc.secret"
+  assert_output '600 root'
+  assert_file_contains "$HESTIA/conf/oidc.secret" 'test-secret'
+}
+
+@test "OIDC: Log in" {
+  file=$(oidc_login_request "{\"preferred_username\": \"$user\"}")
+  run v-check-user-oidc "$file" 198.18.0.1
+  assert_success
+  assert_output "$user"
+  assert_file_contains "$HESTIA/log/auth.log" "$user 198.18.0.1 successfully logged in (oidc)"
+  rm -f "$file"
+}
+
+@test "OIDC: Refuse invalid ID tokens" {
+  # Wrong nonce, issuer, audience, expired, unsupported or no signature, another key
+  for case in '{"nonce": "wrong"}|{}' '{"iss": "http://127.0.0.1:18089/other"}|{}' \
+    '{"aud": "other-client"}|{}' '{"aud": ["hestia-test", "other-client"]}|{}' \
+    '{"exp": 1000000000}|{}' '{}|{"alg": "none"}' '{}|{"alg": "HS256"}' \
+    '{}|{"sign_key": "/tmp/hestia-test-oidc/other-key.pem"}' \
+    '{}|{"client_secret": "other-secret"}'; do
+    claims=$(echo "{\"preferred_username\": \"$user\"}" | jq -c --argjson c "${case%%|*}" '. + $c')
+    file=$(oidc_login_request "$claims" "${case#*|}")
+    run v-check-user-oidc "$file" 198.18.0.1
+    rm -f "$file"
+    echo "# $case: $output"
+    assert_failure $E_PASSWORD
+  done
+}
+
+@test "OIDC: Refuse unknown users" {
+  file=$(oidc_login_request '{"preferred_username": "nonexistent-user-5285"}')
+  run v-check-user-oidc "$file" 198.18.0.1
+  assert_failure $E_PASSWORD
+  assert_output --partial "unknown user"
+  rm -f "$file"
+
+  file=$(oidc_login_request '{"preferred_username": "../admin"}')
+  run v-check-user-oidc "$file" 198.18.0.1
+  assert_failure $E_PASSWORD
+  rm -f "$file"
+}
+
+@test "OIDC: Administrators need the admin group" {
+  file=$(oidc_login_request "{\"preferred_username\": \"$ROOT_USER\", \"groups\": [\"users\"]}")
+  run v-check-user-oidc "$file" 198.18.0.1
+  assert_failure $E_PASSWORD
+  assert_output --partial "admin group"
+  rm -f "$file"
+
+  file=$(oidc_login_request "{\"preferred_username\": \"$ROOT_USER\", \"groups\": [\"hestia-admins\"]}")
+  run v-check-user-oidc "$file" 198.18.0.1
+  assert_success
+  assert_output "$ROOT_USER"
+  rm -f "$file"
+}
+
+@test "OIDC: Only temporary files are accepted" {
+  run v-check-user-oidc /etc/passwd 198.18.0.1
+  assert_failure $E_INVALID
+}
+
+@test "OIDC: Delete provider" {
+  run v-delete-sys-oidc
+  assert_success
+  refute_output
+  refute grep -q '^OIDC_' "$HESTIA/conf/hestia.conf"
+  assert_file_not_exist "$HESTIA/conf/oidc.secret"
+
+  file=$(oidc_login_request "{\"preferred_username\": \"$user\"}")
+  run v-check-user-oidc "$file" 198.18.0.1
+  assert_failure $E_DISABLED
+  rm -f "$file"
+
+  kill "$(cat /tmp/hestia-test-oidc/server.pid)"
+  rm -rf /tmp/hestia-test-oidc
+}
+
 @test "User: Log user login ipv4" {
   session="bats$(random 12)"
   run v-log-user-login $user 192.168.2.10 success "$session" "bats-agent"

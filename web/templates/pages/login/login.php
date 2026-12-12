@@ -18,4 +18,5 @@
 			<i class="fas fa-right-to-bracket"></i><?= tohtml( _("Next")) ?>
 		</button>
 	</form>
+	<?php require $_SERVER["HESTIA"] . "/web/templates/includes/login-oidc.php"; ?>
 </div>

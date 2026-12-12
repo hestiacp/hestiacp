@@ -1,15 +1,23 @@
 #!/bin/bash
 # info: delete exim mail queue
-# options: none
+# options: [ID[,ID...]|bounces]
 #
+# example: v-delete-sys-mail-queue 1vRTmd-0000000Fm5V-1Xk3,1vRTme-0000000Fm6A-0bQ9
+# example: v-delete-sys-mail-queue bounces
 # example: v-delete-sys-mail-queue
 #
 # This function checks for messages stuck in the exim mail queue
 # and prompts the user to clear the queue if desired.
+# With message ids only these messages are deleted, "bounces" deletes all
+# frozen messages with an empty sender (bounces that can't be delivered).
+# Both run without a prompt.
 
 #----------------------------------------------------------#
 #                Variables & Functions                     #
 #----------------------------------------------------------#
+
+# Argument definition
+messages=$1
 
 # Includes
 # shellcheck source=/etc/hestiacp/hestia.conf
@@ -22,24 +30,68 @@ source_conf "$HESTIA/conf/hestia.conf"
 # Perform verification if read-only mode is enabled
 check_hestia_demo_mode
 
-message_count=$(exim -bpc)
+# Exim message ids: 1abcDE-000123-AB before exim 4.97, 1abcDE-00000000123-ABCD since
+is_exim_message_id_valid() {
+	if ! [[ "$1" =~ ^[0-9A-Za-z]{6}-([0-9A-Za-z]{6}-[0-9A-Za-z]{2}|[0-9A-Za-z]{11}-[0-9A-Za-z]{4})$ ]]; then
+		check_result "$E_INVALID" "invalid message id :: $1"
+	fi
+}
+
+#----------------------------------------------------------#
+#                    Verifications                         #
+#----------------------------------------------------------#
+
+if [ -n "$messages" ]; then
+	is_system_enabled "$MAIL_SYSTEM" 'MAIL_SYSTEM'
+	queue=$(exim -bp 2> /dev/null)
+	check_result "$?" "unable to read the mail queue"
+
+	ids=()
+	if [ "$messages" = 'bounces' ]; then
+		# Frozen messages with the null sender <>
+		while read -r id; do
+			ids+=("$id")
+		done < <(echo "$queue" | awk '$4 == "<>" && /\*\*\* frozen \*\*\*/ {print $3}')
+	else
+		for id in ${messages//,/ }; do
+			is_exim_message_id_valid "$id"
+			if ! echo "$queue" | awk '{print $3}' | grep -qxF "$id"; then
+				check_result "$E_NOTEXIST" "message $id doesn't exist in the mail queue"
+			fi
+			ids+=("$id")
+		done
+	fi
+fi
 
 #----------------------------------------------------------#
 #                       Action                             #
 #----------------------------------------------------------#
 
-if [ "$message_count" -gt 0 ]; then
-	read -p "Are you sure you want to delete $message_count messages from the exim queue? [y/N] " answer
+if [ -z "$messages" ]; then
+	message_count=$(exim -bpc)
+	if [ "$message_count" -gt 0 ]; then
+		read -p "Are you sure you want to delete $message_count messages from the exim queue? [y/N] " answer
 
-	if [ "$answer" = "y" ] || [ "$answer" = "Y" ]; then
-		exiqgrep -i | xargs exim -Mrm
+		if [ "$answer" = "y" ] || [ "$answer" = "Y" ]; then
+			exiqgrep -i | xargs exim -Mrm
+		fi
 	fi
+elif [ "${#ids[@]}" -gt 0 ]; then
+	printf '%s\n' "${ids[@]}" | xargs exim -Mrm > /dev/null
+	check_result "$?" "unable to delete messages from the mail queue"
 fi
+
 #----------------------------------------------------------#
 #                       Hestia                             #
 #----------------------------------------------------------#
 
-$BIN/v-log-action "system" "Info" "System" "Mail queue ($message_count) has been deleted"
+if [ -z "$messages" ]; then
+	$BIN/v-log-action "system" "Info" "System" "Mail queue ($message_count) has been deleted"
+elif [ "$messages" = 'bounces' ]; then
+	$BIN/v-log-action "system" "Info" "System" "Frozen bounces (${#ids[@]}) deleted from the mail queue"
+else
+	$BIN/v-log-action "system" "Info" "System" "Messages deleted from the mail queue (IDs: $messages)"
+fi
 log_event "$OK" "$ARGUMENTS"
 
 exit

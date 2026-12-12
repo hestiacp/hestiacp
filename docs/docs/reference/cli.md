@@ -4182,6 +4182,25 @@ generate api key
 
 This function creates a key file in $HESTIA/data/keys/
 
+## v-generate-login-link
+
+[Source](https://github.com/hestiacp/hestiacp/blob/release/bin/v-generate-login-link)
+
+generate a one-time login link
+
+**Options**: `USER` `[TTL]` `[FORMAT]`
+
+**Examples**:
+
+```bash
+v-generate-login-link alice 120 json
+```
+
+This function creates a link that logs the user in to the Control Panel once,
+without password and 2FA, for example for support or a billing panel. The link
+is valid for TTL seconds (default 60, at most 600) and can only be used once.
+Only a hash of the token is stored.
+
 ## v-generate-password-hash
 
 [Source](https://github.com/hestiacp/hestiacp/blob/release/bin/v-generate-password-hash)

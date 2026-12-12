@@ -1,0 +1,100 @@
+#!/bin/bash
+# info: check a one-time login link
+# options: TOKEN_FILE [IP]
+#
+# example: v-check-user-login-link /tmp/php8a6bF2 203.0.113.10
+#
+# This function checks the token of a link created with v-generate-login-link
+# and prints the user it belongs to. The link is deleted on the first use. It
+# is used by the Control Panel, the token is passed in a temporary file.
+
+#----------------------------------------------------------#
+#                Variables & Functions                     #
+#----------------------------------------------------------#
+
+# Argument definition
+token_file=$1
+ip46=${2-127.0.0.1}
+
+# Includes
+# shellcheck source=/etc/hestiacp/hestia.conf
+source /etc/hestiacp/hestia.conf
+# shellcheck source=/usr/local/hestia/func/main.sh
+source $HESTIA/func/main.sh
+# load config file
+source_conf "$HESTIA/conf/hestia.conf"
+
+links="$HESTIA/data/login-links"
+
+time_n_date=$(date +'%T %F')
+time=$(echo "$time_n_date" | cut -f 1 -d \ )
+date=$(echo "$time_n_date" | cut -f 2 -d \ )
+
+# Log a failed login attempt (picked up by fail2ban) and exit
+login_link_failed() {
+	echo "Error: invalid or expired login link"
+	echo "$date $time ${user:-unknown} $ip46 failed to login (login link)" >> $HESTIA/log/auth.log
+	exit "$E_PASSWORD"
+}
+
+#----------------------------------------------------------#
+#                    Verifications                         #
+#----------------------------------------------------------#
+
+check_args '1' "$#" 'TOKEN_FILE [IP]'
+is_format_valid 'ip46'
+
+if ! is_secret_file "$token_file"; then
+	check_result "$E_INVALID" "Invalid token file"
+fi
+token=$(head -n 1 "$token_file")
+if ! [[ "$token" =~ ^[0-9a-f]{64}$ ]]; then
+	login_link_failed
+fi
+
+#----------------------------------------------------------#
+#                       Action                             #
+#----------------------------------------------------------#
+
+# Links are stored by the SHA-256 of the token. Move the link away before it
+# is read, so it can only be used once even with parallel requests.
+hash=$(printf '%s' "$token" | sha256sum | cut -d ' ' -f 1)
+link="$links/$hash"
+if [ ! -f "$link" ] || [ -L "$link" ] || ! mv "$link" "$link.$$" 2> /dev/null; then
+	login_link_failed
+fi
+USER='' EXPIRES=''
+parse_object_kv_list "$(cat "$link.$$")"
+rm -f "$link.$$"
+
+user="$USER"
+if ! [[ "$EXPIRES" =~ ^[0-9]+$ ]] || [ "$EXPIRES" -lt "$(date +%s)" ]; then
+	login_link_failed
+fi
+if [ -z "$user" ] || [ ! -d "$HESTIA/data/users/$user" ]; then
+	login_link_failed
+fi
+is_format_valid 'user'
+USER_DATA="$HESTIA/data/users/$user"
+
+# Suspended users can't log in, like with a password: v-suspend-user locks the
+# password, unless POLICY_USER_VIEW_SUSPENDED allows them to view their account.
+shadow=$(grep "^$user:" /etc/shadow | cut -f 2 -d :)
+if [[ "$shadow" == '!'* ]] \
+	|| { grep -q "SUSPENDED='yes'" "$USER_DATA/user.conf" && [ "$POLICY_USER_VIEW_SUSPENDED" != 'yes' ]; }; then
+	echo "Error: Account has been suspended"
+	echo "$date $time $user $ip46 has been suspended" >> $HESTIA/log/auth.log
+	exit "$E_SUSPENDED"
+fi
+
+#----------------------------------------------------------#
+#                       Hestia                             #
+#----------------------------------------------------------#
+
+# Logging
+echo "$date $time $user $ip46 successfully logged in (login link)" >> $HESTIA/log/auth.log
+$BIN/v-log-action "$user" "Info" "Security" "Logged in via login link (IP: $ip46)."
+
+echo "$user"
+
+exit

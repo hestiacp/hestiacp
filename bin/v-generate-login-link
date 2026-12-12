@@ -1,0 +1,98 @@
+#!/bin/bash
+# info: generate a one-time login link
+# options: USER [TTL] [FORMAT]
+#
+# example: v-generate-login-link alice 120 json
+#
+# This function creates a link that logs the user in to the Control Panel once,
+# without password and 2FA, for example for support or a billing panel. The link
+# is valid for TTL seconds (default 60, at most 600) and can only be used once.
+# Only a hash of the token is stored.
+
+#----------------------------------------------------------#
+#                Variables & Functions                     #
+#----------------------------------------------------------#
+
+# Argument definition
+user=$1
+ttl=${2-60}
+format=${3-plain}
+
+# Includes
+# shellcheck source=/etc/hestiacp/hestia.conf
+source /etc/hestiacp/hestia.conf
+# shellcheck source=/usr/local/hestia/func/main.sh
+source $HESTIA/func/main.sh
+# load config file
+source_conf "$HESTIA/conf/hestia.conf"
+
+links="$HESTIA/data/login-links"
+
+# JSON list function
+json_list() {
+	echo '{'
+	echo '    "URL": "'$url'",'
+	echo '    "EXPIRES": "'$(date -d "@$expires" +'%F %T')'"'
+	echo '}'
+}
+
+# CSV list function
+csv_list() {
+	echo "URL,EXPIRES"
+	echo "$url,$(date -d "@$expires" +'%F %T')"
+}
+
+#----------------------------------------------------------#
+#                    Verifications                         #
+#----------------------------------------------------------#
+
+check_args '1' "$#" 'USER [TTL] [FORMAT]'
+is_format_valid 'user' 'ttl' 'format'
+is_object_valid 'user' 'USER' "$user"
+is_object_unsuspended 'user' 'USER' "$user"
+if [ "$ttl" -lt 10 ] || [ "$ttl" -gt 600 ]; then
+	check_result "$E_INVALID" "TTL must be between 10 and 600 seconds"
+fi
+if [ "$(get_user_value '$LOGIN_DISABLED')" = 'yes' ]; then
+	check_result "$E_DISABLED" "login is disabled for user $user"
+fi
+
+# Perform verification if read-only mode is enabled
+check_hestia_demo_mode
+
+#----------------------------------------------------------#
+#                       Action                             #
+#----------------------------------------------------------#
+
+if [ ! -d "$links" ]; then
+	mkdir -m 700 "$links"
+fi
+
+# Remove expired links, no link is valid for more than 10 minutes
+find "$links" -maxdepth 1 -type f -mmin +11 -delete
+
+# Random token, only its SHA-256 is stored
+token=$(openssl rand -hex 32)
+hash=$(printf '%s' "$token" | sha256sum | cut -d ' ' -f 1)
+expires=$(($(date +%s) + ttl))
+install -m 600 /dev/null "$links/$hash"
+echo "USER='$user' EXPIRES='$expires'" > "$links/$hash"
+
+url="https://$(hostname -f 2> /dev/null || hostname):${BACKEND_PORT:-8083}/login/?login_token=$token"
+
+# Listing data
+case $format in
+	json) json_list ;;
+	csv) csv_list ;;
+	*) echo "$url" ;;
+esac
+
+#----------------------------------------------------------#
+#                       Hestia                             #
+#----------------------------------------------------------#
+
+# Logging
+$BIN/v-log-action "$user" "Info" "Security" "One-time login link created (valid for $ttl seconds)."
+log_event "$OK" "$ARGUMENTS"
+
+exit

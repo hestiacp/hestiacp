@@ -3928,6 +3928,8 @@ EVIL='x'" > /tmp/backup_exclusions_unknownkey
     assert_success
     echo "$output" | jq -e --arg u "$user" --arg d "$domain" --arg db "$database" '
         .[$u].SUSPENDED == "no"
+        and .[$u].PACKAGE != ""
+        and (.[$u].U_DISK | test("^[0-9]+$"))
         and .[$u].WEB[$d].SUSPENDED == "no"
         and (.[$u].MAIL[$d].ACCOUNTS | test("^[0-9]+$"))
         and .[$u].DNS[$d].SUSPENDED == "no"

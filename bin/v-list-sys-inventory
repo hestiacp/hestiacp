@@ -104,7 +104,8 @@ $inventory = [];
 
 foreach ($users as $user) {
     $dir = $usersDir . '/' . $user;
-    $userConf = readConf($dir . '/user.conf', $reserved, $exceptions)[0] ?? [];
+    // user.conf has one key per line
+    $userConf = array_merge([], ...readConf($dir . '/user.conf', $reserved, $exceptions));
 
     $web = [];
     foreach (readConf($dir . '/web.conf', $reserved, $exceptions) as $record) {

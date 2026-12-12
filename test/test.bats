@@ -3424,6 +3424,63 @@ function mysql_add_legacy_grant() {
   assert_success
 }
 
+@test "System: List mail queue" {
+  # Queue a bounce and a normal message without delivery and freeze both
+  printf 'Subject: bounce\n\ntest\n' | exim -odq -f '<>' nobody@example.invalid
+  bounce_id=$(exim -bp | awk '$4 == "<>" {print $3}' | tail -n1)
+  printf 'Subject: test\n\ntest\n' | exim -odq -f "info@$domain" alice@example.invalid bob@example.net
+  message_id=$(exim -bp | awk -v s="<info@$domain>" '$4 == s {print $3}' | tail -n1)
+  refute [ -z "$bounce_id" ]
+  refute [ -z "$message_id" ]
+  exim -Mf "$bounce_id" "$message_id"
+  echo "mail_bounce_id=$bounce_id" >> /tmp/hestia-test-env.sh
+  echo "mail_message_id=$message_id" >> /tmp/hestia-test-env.sh
+
+  run v-list-sys-mail-queue json
+  assert_success
+  echo "$output" | jq -e --arg b "$bounce_id" --arg m "$message_id" --arg d "$domain" '
+    .[$b].BOUNCE == "yes" and .[$b].FROZEN == "yes" and .[$b].SENDER_DOMAIN == ""
+    and .[$b].RECIPIENT_DOMAINS == "example.invalid"
+    and .[$m].BOUNCE == "no" and .[$m].SENDER_DOMAIN == $d
+    and .[$m].RECIPIENT_DOMAINS == "example.invalid,example.net"'
+  # Only domains, no local parts
+  refute_output --partial "nobody@"
+  refute_output --partial "alice@"
+  refute_output --partial "info@"
+
+  run v-list-sys-mail-queue plain
+  assert_success
+  assert_line --partial "$message_id"
+}
+
+@test "System: Delete mail queue with an invalid message id" {
+  run v-delete-sys-mail-queue '1abcDE-000123-AB;id'
+  assert_failure $E_INVALID
+
+  run v-delete-sys-mail-queue 1abcDE-000123-AB
+  assert_failure $E_NOTEXIST
+}
+
+@test "System: Delete frozen bounces from the mail queue" {
+  run v-delete-sys-mail-queue bounces
+  assert_success
+  refute_output
+
+  run v-list-sys-mail-queue json
+  assert_success
+  echo "$output" | jq -e --arg b "$mail_bounce_id" --arg m "$mail_message_id" \
+    '(has($b) | not) and has($m)'
+}
+
+@test "System: Delete message from the mail queue" {
+  run v-delete-sys-mail-queue "$mail_message_id"
+  assert_success
+  refute_output
+
+  run bash -c "exim -bp | grep -F '$mail_message_id'"
+  assert_failure
+}
+
 
 #----------------------------------------------------------#
 #                        Firewall                          #

@@ -31,6 +31,10 @@ $config = json_decode((string) file_get_contents(OIDC_FIXTURE_DIR . "/config.jso
 $key = openssl_pkey_get_private("file://" . OIDC_FIXTURE_DIR . "/key.pem");
 $details = openssl_pkey_get_details($key);
 $path = parse_url($_SERVER["REQUEST_URI"], PHP_URL_PATH);
+// Discovery below another path reports the issuer above, for the test with a wrong issuer
+if (str_ends_with((string) $path, "/.well-known/openid-configuration")) {
+	$path = "/.well-known/openid-configuration";
+}
 
 switch ($path) {
 	case "/.well-known/openid-configuration":

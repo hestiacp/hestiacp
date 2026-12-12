@@ -830,6 +830,7 @@ function oidc_login_request() {
   file=$(oidc_login_request '{"preferred_username": "../admin"}')
   run v-check-user-oidc "$file" 198.18.0.1
   assert_failure $E_PASSWORD
+  assert_file_contains "$HESTIA/log/auth.log" "unknown 198.18.0.1 failed to login (oidc: "
   rm -f "$file"
 }
 

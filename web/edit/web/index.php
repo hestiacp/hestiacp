@@ -84,6 +84,12 @@ if (empty($v_letsencrypt)) {
 	$v_letsencrypt = "no";
 }
 
+// ACME certificate authority of the domain, "" = none yet (server default)
+$v_acme_ca = acme_domain_ca(
+	$data[$v_domain]["ACME_CA"] ?? "",
+	$data[$v_domain]["LETSENCRYPT"] ?? "",
+);
+$v_acme_ca_choices = acme_ca_choices($v_acme_ca);
 $v_ssl_key_algo = strtolower($data[$v_domain]["SSL_KEY_ALGO"] ?? "");
 if (empty($v_ssl_key_algo) || !in_array($v_ssl_key_algo, ["ecdsa-256", "ecdsa-384", "rsa"], true)) {
 	$v_ssl_key_algo = $v_ssl == "yes" ? "rsa" : "ecdsa-384";
@@ -222,6 +228,7 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 	// Check token
 	verify_csrf($_POST);
 
+	$v_acme_ca_post = acme_ca_from_post($v_acme_ca);
 	// Default for new Let's Encrypt certificates. Domains that already have one
 	// keep their current key algorithm unless the user picks another one
 	$v_ssl_key_algo_post = $v_letsencrypt == "yes" ? $v_ssl_key_algo : "ecdsa-384";
@@ -710,20 +717,20 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 			if (
 				array_diff($valiases, $aliases) ||
 				array_diff($aliases, $valiases) ||
-				$v_ssl_key_algo_post != $v_ssl_key_algo
+				$v_ssl_key_algo_post != $v_ssl_key_algo ||
+				$v_acme_ca_post !== $v_acme_ca
 			) {
-				// Add certificate with new aliases / key algorithm
+				// Add certificate with new aliases / key algorithm / CA
 				$l_aliases = str_replace("\n", ",", $v_aliases);
 				exec(
-					HESTIA_CMD .
-						"v-add-letsencrypt-domain " .
-						$user .
-						" " .
-						quoteshellarg($v_domain) .
-						" " .
-						quoteshellarg($l_aliases) .
-						" '' " .
-						quoteshellarg($v_ssl_key_algo_post),
+					acme_issue_command(
+						$user,
+						$v_domain,
+						$l_aliases,
+						"",
+						$v_ssl_key_algo_post,
+						$v_acme_ca_post,
+					),
 					$output,
 					$return_var,
 				);
@@ -732,6 +739,9 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 				$v_letsencrypt = "yes";
 				$v_ssl = "yes";
 				$v_ssl_key_algo = $v_ssl_key_algo_post;
+				if ($return_var == 0) {
+					$v_acme_ca = $v_acme_ca_post;
+				}
 				$restart_web = "yes";
 				$restart_proxy = "yes";
 
@@ -941,15 +951,14 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 	) {
 		$l_aliases = str_replace("\n", ",", $v_aliases);
 		exec(
-			HESTIA_CMD .
-				"v-add-letsencrypt-domain " .
-				$user .
-				" " .
-				quoteshellarg($v_domain) .
-				" " .
-				quoteshellarg($l_aliases) .
-				" '' " .
-				quoteshellarg($v_ssl_key_algo_post),
+			acme_issue_command(
+				$user,
+				$v_domain,
+				$l_aliases,
+				"",
+				$v_ssl_key_algo_post,
+				$v_acme_ca_post,
+			),
 			$output,
 			$return_var,
 		);
@@ -960,6 +969,7 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 		} else {
 			$v_letsencrypt = "yes";
 			$v_ssl_key_algo = $v_ssl_key_algo_post;
+			$v_acme_ca = $v_acme_ca_post;
 		}
 		$v_ssl = "yes";
 		if ($_POST["v_ssl_forcessl"] == "on") {

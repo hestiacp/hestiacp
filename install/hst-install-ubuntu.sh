@@ -1581,6 +1581,12 @@ mkdir -p /var/www/document_errors
 cp -rf $HESTIA_COMMON_DIR/templates/web/unassigned/index.html /var/www/html/
 cp -rf $HESTIA_COMMON_DIR/templates/web/skel/document_errors/* /var/www/document_errors/
 
+# Installing ACME certificate authorities (see v-list-sys-acme-ca)
+mkdir -p $HESTIA/data/ssl
+chmod 750 $HESTIA/data/ssl
+cp -f $HESTIA_COMMON_DIR/acme/acme-ca.conf $HESTIA/data/ssl/acme-ca.conf
+chmod 600 $HESTIA/data/ssl/acme-ca.conf
+
 # Installing firewall rules
 cp -rf $HESTIA_COMMON_DIR/firewall $HESTIA/data/
 rm -f $HESTIA/data/firewall/ipset/blacklist.sh $HESTIA/data/firewall/ipset/blacklist.ipv6.sh

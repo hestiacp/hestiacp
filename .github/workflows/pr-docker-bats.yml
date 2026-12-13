@@ -144,6 +144,33 @@ jobs:
             bats test/mysql_grants.bats test/pgsql_import.bats test/test.bats test/ipv6.bats test/upgrade/1.10.6.bats test/upgrade/1.10.7.bats test/restore.bats test/checks.bats
           '
 
+      - name: Start Pebble ACME test server
+        run: |
+          # Pebble is the ACME test server of Let's Encrypt. Challenges always
+          # pass, so domains don't need to be reachable from it.
+          docker run -d \
+            --name pebble \
+            --network hestia-ci-net \
+            --network-alias pebble \
+            -e PEBBLE_VA_ALWAYS_VALID=1 \
+            -e PEBBLE_ALTERNATE_ROOTS=1 \
+            -v "${GITHUB_WORKSPACE}/test/pebble:/cfg:ro" \
+            ghcr.io/letsencrypt/pebble:latest -config /cfg/pebble-config.json
+          docker cp pebble:/test/certs/pebble.minica.pem /tmp/pebble.minica.pem
+          docker cp /tmp/pebble.minica.pem hestia-ci:/etc/ssl/pebble.minica.pem
+
+      - name: Run ACME BATS tests against Pebble
+        run: |
+          docker exec hestia-ci bash -lc '
+            set -euxo pipefail
+            cd /hestiacp-git
+            for _ in {1..50}; do
+              curl -sf --cacert /etc/ssl/pebble.minica.pem https://pebble:14000/dir > /dev/null && break
+              sleep 0.2
+            done
+            bats test/acme.bats
+          '
+
       - name: Collect logs on failure
         if: failure()
         run: |
@@ -166,7 +193,7 @@ jobs:
       - name: Cleanup container
         if: always()
         run: |
-          docker rm -f hestia-ci || true
+          docker rm -f hestia-ci pebble || true
           docker network rm hestia-ci-net || true
 
   # Same suite against an nginx-only install (no Apache2). Runs in parallel

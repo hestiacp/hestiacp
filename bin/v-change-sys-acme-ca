@@ -1,0 +1,121 @@
+#!/bin/bash
+# info: change ACME certificate authority setting
+# options: ID KEY [VALUE]
+#
+# example: v-change-sys-acme-ca google EAB_KID 5e1fa2b4c6d8
+# example: v-change-sys-acme-ca google EAB_HMAC_KEY c2VjcmV0LWhtYWMta2V5
+# example: v-change-sys-acme-ca google ENABLED yes
+# example: v-change-sys-acme-ca letsencrypt PREFERRED_CHAIN 'ISRG Root X1'
+#
+# This function changes a setting of an ACME certificate authority.
+# KEY is one of NAME, DIRECTORY, CAA, EAB_REQUIRED, EAB_KID, EAB_HMAC_KEY,
+# CA_BUNDLE, PREFERRED_CHAIN or ENABLED. An empty VALUE clears the setting.
+# EAB_KID and EAB_HMAC_KEY are the server wide External Account Binding
+# credentials; per user credentials are set with v-add-acme-user.
+# ENABLED=yes lets users pick the CA in the web interface.
+# PREFERRED_CHAIN is the common name of the root the chain should end at.
+
+#----------------------------------------------------------#
+#                Variables & Functions                     #
+#----------------------------------------------------------#
+
+# Argument definition
+acme_ca=$1
+key=${2^^}
+value=$3
+
+# Includes
+# shellcheck source=/etc/hestiacp/hestia.conf
+source /etc/hestiacp/hestia.conf
+# shellcheck source=/usr/local/hestia/func/main.sh
+source $HESTIA/func/main.sh
+# shellcheck source=/usr/local/hestia/func/acme.sh
+source $HESTIA/func/acme.sh
+# load config file
+source_conf "$HESTIA/conf/hestia.conf"
+
+#----------------------------------------------------------#
+#                    Verifications                         #
+#----------------------------------------------------------#
+
+check_args '2' "$#" 'ID KEY [VALUE]'
+is_format_valid 'acme_ca'
+if ! acme_ca_load "$acme_ca"; then
+	check_result "$E_NOTEXIST" "ACME CA $acme_ca doesn't exist"
+fi
+
+if ! acme_is_safe_value "$value"; then
+	check_result "$E_INVALID" "invalid $key value"
+fi
+
+case "$key" in
+	NAME)
+		# Quotes and shell characters are refused by acme_is_safe_value above
+		if [ -z "$value" ] || [ "${#value}" -gt 64 ] || [[ "$value" == -* ]]; then
+			check_result "$E_INVALID" "invalid name format :: $value"
+		fi
+		;;
+	DIRECTORY)
+		if ! [[ "$value" =~ ^https://[[:alnum:].:_/%~+=-]+$ ]]; then
+			check_result "$E_INVALID" "invalid directory URL, it must start with https:// :: $value"
+		fi
+		;;
+	CAA)
+		[ -n "$value" ] && is_domain_format_valid "$value" 'caa'
+		;;
+	EAB_REQUIRED | ENABLED)
+		is_boolean_format_valid "$value" "${key,,}"
+		;;
+	EAB_KID)
+		if [ -n "$value" ] && ! [[ "$value" =~ ^[[:alnum:]._:/+=-]{1,256}$ ]]; then
+			check_result "$E_INVALID" "invalid EAB_KID format"
+		fi
+		;;
+	EAB_HMAC_KEY)
+		if [ -n "$value" ] && ! [[ "$value" =~ ^[[:alnum:]_+/=-]{1,512}$ ]]; then
+			check_result "$E_INVALID" "invalid EAB_HMAC_KEY format"
+		fi
+		;;
+	CA_BUNDLE)
+		if [ -n "$value" ] && { [ ! -f "$value" ] || ! openssl x509 -in "$value" -noout 2> /dev/null; }; then
+			check_result "$E_NOTEXIST" "CA bundle $value is not a PEM certificate file"
+		fi
+		;;
+	PREFERRED_CHAIN)
+		if [ -n "$value" ] && ! [[ "$value" =~ ^[[:alnum:]][[:alnum:]\ ._()\&+-]{0,127}$ ]]; then
+			check_result "$E_INVALID" "invalid preferred chain format :: $value"
+		fi
+		;;
+	*)
+		check_result "$E_INVALID" "unknown key $key"
+		;;
+esac
+
+# Perform verification if read-only mode is enabled
+check_hestia_demo_mode
+
+#----------------------------------------------------------#
+#                       Action                             #
+#----------------------------------------------------------#
+
+printf -v "ACME_CA_$key" '%s' "$value"
+
+if [ "$key" = 'DIRECTORY' ] || [ "$key" = 'CA_BUNDLE' ]; then
+	unset ACME_DIRECTORY_JSON
+	if ! acme_directory_load; then
+		check_result "$E_CONNECT" "$ACME_ERROR"
+	fi
+fi
+
+acme_ca_save
+check_result $? "Unable to save ACME CA $acme_ca"
+
+#----------------------------------------------------------#
+#                       Hestia                             #
+#----------------------------------------------------------#
+
+# Logging, without secrets
+$BIN/v-log-action "system" "Info" "System" "ACME CA setting changed (ID: $acme_ca, Key: $key)."
+log_event "$OK" "$acme_ca $key"
+
+exit

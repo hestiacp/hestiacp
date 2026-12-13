@@ -1,0 +1,650 @@
+#!/bin/bash
+# info: add ACME certificate for a domain
+# options: USER DOMAIN [ALIASES] [MAIL] [KEY_ALGO] [CA]
+#
+# example: v-add-acme-domain admin wonderland.com www.wonderland.com,demo.wonderland.com
+# example: v-add-acme-domain admin wonderland.com '' yes
+# example: v-add-acme-domain admin wonderland.com '' no ecdsa-256 zerossl
+#
+# This function validates the domain with an ACME certificate authority and
+# installs the certificate. v-add-letsencrypt-domain is the same command.
+# CA is the id of a CA from v-list-sys-acme-ca.
+# When CA is not given, the CA that issued the current certificate of the
+# domain is used (Let's Encrypt for certificates from Hestia 1.10 and older),
+# or the server default (ACME_DEFAULT_CA, Let's Encrypt).
+
+#----------------------------------------------------------#
+#                Variables & Functions                     #
+#----------------------------------------------------------#
+
+# Argument definition
+user=$1
+domain=$2
+aliases=$3
+mail=${4// /}
+# Key algorithm: ecdsa-384 (default) | ecdsa-256 | rsa
+key_algo="${5:-ecdsa-384}"
+key_algo="${key_algo,,}"
+acme_ca=$6
+
+# Define variables to preserve redirect/force-ssl if renewal fails
+deleted_redirect=0
+deleted_force_ssl=0
+
+# Includes
+# shellcheck source=/etc/hestiacp/hestia.conf
+source /etc/hestiacp/hestia.conf
+# shellcheck source=/usr/local/hestia/func/main.sh
+source $HESTIA/func/main.sh
+# shellcheck source=/usr/local/hestia/func/domain.sh
+source $HESTIA/func/domain.sh
+# shellcheck source=/usr/local/hestia/func/acme.sh
+source $HESTIA/func/acme.sh
+# load config file
+source_conf "$HESTIA/conf/hestia.conf"
+
+# LE Pre-Hook
+if [ -x "/etc/hestiacp/hooks/le_pre.sh" ]; then
+	/etc/hestiacp/hooks/le_pre.sh "$user" "$domain" "$aliases" "$mail"
+fi
+
+# Dump debug info
+debug_log() {
+	if [ -n "$log_file" ]; then
+		echo -e "\n==[${1}]==\n${2}\n" >> "$log_file"
+	fi
+}
+
+# Undo what this run changed and stop with an error
+acme_fail() {
+	local record
+	for record in $caa_added; do
+		$BIN/v-delete-dns-record "$user" "$caa_zone" "$record" > /dev/null 2>&1
+	done
+	caa_added=''
+	if [ -n "$ssl_dir" ] && [ -d "$ssl_dir" ]; then
+		rm -rf "$ssl_dir"
+	fi
+	if [ -n "$well_known" ]; then
+		rm -fr "$well_known"
+	fi
+	debug_log "Abort" "$2"
+	check_result "$1" "$2"
+}
+
+# Function to preserve redirect/force-ssl on cert renewal failure
+on_error_exit() {
+	local exit_code=$?
+	if [[ $exit_code -eq 0 ]]; then
+		exit "$exit_code"
+	fi
+
+	if [[ -z "$mail" ]]; then
+		if [[ "$domain_forcessl" == 'yes' && "${deleted_force_ssl:-0}" -eq 1 ]]; then
+			"$BIN/v-add-web-domain-ssl-force" "$user" "$domain"
+		fi
+		if [[ -n "$domain_redirect" && "${deleted_redirect:-0}" -eq 1 ]]; then
+			"$BIN/v-add-web-domain-redirect" "$user" "$domain" "$domain_redirect" "$domain_redirect_code"
+		fi
+	fi
+}
+
+# Trap exit code to keep redirect/force-ssl if cert renewal fails
+trap on_error_exit EXIT
+
+#----------------------------------------------------------#
+#                    Verifications                         #
+#----------------------------------------------------------#
+
+check_args '2' "$#" 'USER DOMAIN [ALIASES] [MAIL] [KEY_ALGO] [CA]'
+is_format_valid 'user' 'domain' 'aliases' 'key_algo' 'acme_ca'
+
+is_object_valid 'user' 'USER' "$user"
+is_object_unsuspended 'user' 'USER' "$user"
+if [ -n "$mail" ]; then
+	is_boolean_format_valid "$mail" 'mail'
+fi
+
+if [ -z "$mail" ] || [ "$mail" = 'no' ]; then
+	mail=''
+	is_system_enabled "$WEB_SYSTEM" 'WEB_SYSTEM'
+	is_object_valid 'web' 'DOMAIN' "$domain"
+	is_object_unsuspended 'web' 'DOMAIN' "$domain"
+	get_domain_values 'web'
+	# check if alias is the letsencrypt wildcard domain, if not, make the normal checks
+	if [[ "$aliases" != "*.$domain" ]]; then
+		for alias in $(echo "$aliases" | tr ',' '\n' | sort -u); do
+			check_alias="$(echo $ALIAS | tr ',' '\n' | grep ^$alias$)"
+			if [ -z "$check_alias" ]; then
+				check_result "$E_NOTEXIST" "domain alias $alias doesn't exist"
+			fi
+		done
+	fi
+	object='web'
+else
+	is_system_enabled "$MAIL_SYSTEM" 'MAIL_SYSTEM'
+	is_object_valid 'mail' 'DOMAIN' "$domain"
+	is_object_unsuspended 'mail' 'DOMAIN' "$domain"
+	object='mail'
+fi
+
+# CA: argument, the CA of the current certificate, or the server default
+stored_ca=$(get_object_value "$object" 'DOMAIN' "$domain" '$ACME_CA')
+stored_letsencrypt=$(get_object_value "$object" 'DOMAIN' "$domain" '$LETSENCRYPT')
+acme_ca=$(acme_resolve_ca "$acme_ca" "$(acme_domain_ca "$stored_ca" "$stored_letsencrypt")")
+if ! acme_ca_load "$acme_ca"; then
+	check_result "$E_NOTEXIST" "ACME CA $acme_ca doesn't exist"
+fi
+
+# Perform verification if read-only mode is enabled
+check_hestia_demo_mode
+
+#----------------------------------------------------------#
+#                       Action                             #
+#----------------------------------------------------------#
+
+# Generate correct variables for mail domain SSL certificates
+if [ -n "$mail" ]; then
+	root_domain=$domain
+	domain="mail.$root_domain"
+	webmail=$(get_object_value "mail" "DOMAIN" "$root_domain" '$WEBMAIL')
+	if [ -n "$webmail" ]; then
+		aliases="$WEBMAIL_ALIAS.$root_domain"
+	fi
+	current_crt="$HOMEDIR/$user/conf/mail/$root_domain/ssl/$root_domain.crt"
+	[ -f "$current_crt" ] || current_crt="$USER_DATA/ssl/mail.$root_domain.crt"
+	caa_zone=$root_domain
+else
+	parse_object_kv_list $(grep -F "DOMAIN='$domain'" $USER_DATA/web.conf)
+
+	domain_redirect="$REDIRECT"
+	if [[ -n "$domain_redirect" ]]; then
+		domain_redirect_code="$REDIRECT_CODE"
+		$BIN/v-delete-web-domain-redirect $user $domain
+		deleted_redirect=1
+	fi
+
+	domain_forcessl="$SSL_FORCE"
+	if [[ "$domain_forcessl" == 'yes' ]]; then
+		$BIN/v-delete-web-domain-ssl-force $user $domain
+		deleted_force_ssl=1
+	fi
+	current_crt="$USER_DATA/ssl/$domain.crt"
+	caa_zone=$domain
+fi
+
+log_file="/var/log/hestia/LE-${user}-${domain}.log"
+touch "$log_file"
+chmod 600 "$log_file"
+
+echo -e "\n\n=============================
+Date Time: $(date +%Y-%m-%d) $(date +%H:%M:%S)
+WEB_SYSTEM: ${WEB_SYSTEM}
+PROXY_SYSTEM: ${PROXY_SYSTEM}
+user: ${user}
+domain: ${domain}
+CA: ${ACME_CA_ID} (${ACME_CA_DIRECTORY})
+" >> "$log_file"
+
+# Registering ACME account
+msg=$($BIN/v-add-acme-user "$user" "$acme_ca")
+if [ "$?" -ne 0 ]; then
+	debug_log "Account" "$msg"
+	touch $HESTIA/data/queue/letsencrypt.pipe
+	sed -i "/ ${domain//./[.]} /d" $HESTIA/data/queue/letsencrypt.pipe
+	send_notice "LETSENCRYPT" "Account registration at $ACME_CA_NAME failed ($user)"
+	check_result "$E_CONNECT" "ACME account registration ($user): ${msg#Error: }"
+fi
+
+if ! acme_account_load "$user" || ! acme_directory_load; then
+	check_result "$E_CONNECT" "Unable to load the ACME account of $user at $ACME_CA_NAME ${ACME_ERROR}"
+fi
+THUMB=$ACME_THUMB
+
+# Checking wildcard alias
+if [ "$aliases" = "*.$domain" ]; then
+	wildcard='yes'
+	proto="dns-01"
+	if [ ! -e "$HESTIA/data/users/$user/dns/$domain.conf" ]; then
+		check_result "$E_NOTEXIST" "DNS domain $domain doesn't exist"
+	fi
+else
+	wildcard='no'
+	proto="http-01"
+fi
+
+echo -e "
+- aliases: ${aliases}
+- proto: ${proto}
+- wildcard: ${wildcard}
+" >> "$log_file"
+
+# Check if dns records exist for requested domain/aliases
+if [ "$proto" = "http-01" ]; then
+	for identifier in $(echo $domain,$aliases | tr ',' '\n' | sort -u); do
+		if [[ "$identifier" = *[![:ascii:]]* ]]; then
+			identifier=$(idn2 --quiet $identifier)
+		fi
+		if ! nslookup "${identifier}" > /dev/null 2>&1; then
+			# Attempt against Cloudflare DNS
+			if ! nslookup "${identifier}" 1.1.1.1 > /dev/null 2>&1; then
+				check_result "$E_NOTEXIST" "DNS record for $identifier doesn't exist"
+			fi
+		fi
+	done
+fi
+
+# Make sure the CAA records of the zone allow this CA. Existing records are
+# never removed; records added here are removed again if issuance fails.
+caa_added=''
+if [ -n "$DNS_SYSTEM" ] && [ -n "$ACME_CA_CAA" ]; then
+	caa_added=$(acme_caa_allow "$user" "$caa_zone" "$ACME_CA_CAA" "$wildcard")
+	debug_log "CAA" "- zone: ${caa_zone}\n- value: ${ACME_CA_CAA}\n- added: ${caa_added}"
+	if [ -n "$caa_added" ] && [ "$DNS_CLUSTER" = "yes" ]; then
+		$BIN/v-update-sys-queue dns-cluster
+	fi
+fi
+
+# Placing new order / STEP 1
+payload='{"identifiers":['
+for identifier in $(echo $domain,$aliases | tr ',' '\n' | sort -u); do
+	if [[ "$identifier" = *[![:ascii:]]* ]]; then
+		identifier=$(idn2 --quiet $identifier)
+	fi
+	payload=$payload'{"type":"dns","value":"'$identifier'"},'
+done
+payload=${payload%,}']'
+
+# Renewal of a certificate from the same CA: tell the CA which one is
+# replaced (ARI), which exempts the order from some rate limits
+replaces=''
+if [ -n "$ACME_URL_RENEWAL_INFO" ] && [ "$stored_letsencrypt" = 'yes' ] \
+	&& [ "$(acme_domain_ca "$stored_ca" yes)" = "$ACME_CA_ID" ] && [ -f "$current_crt" ]; then
+	replaces=$(acme_ari_cert_id "$current_crt")
+fi
+
+if [ -n "$replaces" ]; then
+	acme_request "$ACME_URL_NEW_ORDER" "$payload"',"replaces":"'"$replaces"'"}'
+	if [ "$ACME_STATUS" != 201 ]; then
+		debug_log "Step 1 (replaces)" "- status: ${ACME_STATUS}\n- answer: ${ACME_BODY}"
+		# The CA doesn't accept this certificate as predecessor: order without it
+		if [ "${ACME_STATUS:0:1}" = 4 ] && [ "$ACME_STATUS" != 429 ]; then
+			acme_request "$ACME_URL_NEW_ORDER" "$payload"'}'
+		fi
+	fi
+else
+	acme_request "$ACME_URL_NEW_ORDER" "$payload"'}'
+fi
+order=$ACME_LOCATION
+authz=$(printf '%s' "$ACME_BODY" | jq -r '.authorizations[]?' 2> /dev/null)
+finalize=$(printf '%s' "$ACME_BODY" | jq -r '.finalize // empty' 2> /dev/null)
+
+debug_log "Step 1" "- status: ${ACME_STATUS}\n- order: ${order}\n- authz: ${authz}\n- finalize: ${finalize}\n- payload: ${payload}\n- answer: ${ACME_BODY}"
+
+if [ "$ACME_STATUS" != 201 ] || [ -z "$finalize" ]; then
+	acme_fail "$E_CONNECT" "$ACME_CA_NAME new order status $ACME_STATUS ($domain): $(acme_error_detail)"
+fi
+
+# Write the HTTP-01 challenge response. The key authorization is
+# "<token>.<thumbprint>", so nginx can answer every token with one rule.
+http01_nginx_ready=''
+prepare_http01() {
+	local token=$1 conf sconf domain_config
+	if [ -z "$mail" ]; then
+		if [ "$WEB_SYSTEM" = 'nginx' ] || [ "$PROXY_SYSTEM" = 'nginx' ]; then
+			[ -n "$http01_nginx_ready" ] && return 0
+			conf="$HOMEDIR/$user/conf/web/$domain/nginx.conf_letsencrypt"
+			sconf="$HOMEDIR/$user/conf/web/$domain/nginx.ssl.conf_letsencrypt"
+		else
+			# Get root directory from configuration
+			domain_config="$HOMEDIR/$user/conf/web/$domain"
+			if [ -f "$domain_config/apache2.conf" ]; then
+				well_known="$(cat $domain_config/apache2.conf | egrep \
+					'^\s+DocumentRoot' | awk '{split($0, a, " "); \
+                                print a[2]}')/.well-known"
+			else
+				well_known="$(cat $domain_config/nginx.conf | egrep '^\s+root' \
+					| awk '{split($0, a, " "); print a[2]}' \
+					| sed 's/;$//')/.well-known"
+			fi
+			acme_challenge="$well_known/acme-challenge"
+			# create folder as user instead of root
+			user_exec mkdir -p -- "$acme_challenge"
+			check_result $? "Unable to create $acme_challenge"
+			printf '%s\n' "$token.$THUMB" \
+				| user_exec tee -- "$acme_challenge/$token" > /dev/null
+			check_result $? "Unable to write the ACME challenge in $acme_challenge"
+			return 0
+		fi
+	else
+		if [ "$WEB_SYSTEM" = 'nginx' ] || [ "$PROXY_SYSTEM" = 'nginx' ]; then
+			[ -n "$http01_nginx_ready" ] && return 0
+			conf="$HOMEDIR/$user/conf/mail/$root_domain/nginx.conf_letsencrypt"
+			sconf="$HOMEDIR/$user/conf/mail/$root_domain/nginx.ssl.conf_letsencrypt"
+		else
+			get_object_value 'mail' 'DOMAIN' "$root_domain" "WEBMAIL"
+			if [ -n "$WEBMAIL" ]; then
+				well_known="/var/lib/$WEBMAIL/.well-known"
+				acme_challenge="$well_known/acme-challenge"
+				mkdir -p $acme_challenge
+				echo "$token.$THUMB" > $acme_challenge/$token
+				chown -R $user:$user $well_known
+			fi
+			return 0
+		fi
+	fi
+
+	echo 'location ~ "^/\.well-known/acme-challenge/(.*)$" {' > $conf
+	echo '    default_type text/plain;' >> $conf
+	echo '    return 200 "$1.'$THUMB'";' >> $conf
+	echo '}' >> $conf
+	if [ ! -e "$sconf" ]; then
+		ln -s "$conf" "$sconf"
+	fi
+	if [ -n "$PROXY_SYSTEM" ]; then
+		$BIN/v-restart-proxy
+		check_result $? "Proxy restart failed" > /dev/null
+	fi
+	if [ "$WEB_SYSTEM" = 'nginx' ]; then
+		$BIN/v-restart-web
+		check_result $? "Web restart failed" > /dev/null
+	fi
+	http01_nginx_ready='yes'
+}
+
+# Authorizations / STEP 2 to 4
+for auth in $authz; do
+	acme_request "$auth"
+	auth_body=$ACME_BODY
+	auth_status=$(printf '%s' "$auth_body" | jq -r '.status // empty' 2> /dev/null)
+	identifier=$(printf '%s' "$auth_body" | jq -r '.identifier.value // empty' 2> /dev/null)
+	url=$(printf '%s' "$auth_body" | jq -r --arg t "$proto" '[.challenges[]? | select(.type == $t)][0].url // empty' 2> /dev/null)
+	token=$(printf '%s' "$auth_body" | jq -r --arg t "$proto" '[.challenges[]? | select(.type == $t)][0].token // empty' 2> /dev/null)
+
+	debug_log "Step 2" "- status: ${ACME_STATUS}\n- authz: ${auth}\n- authz status: ${auth_status}\n- identifier: ${identifier}\n- url: ${url}\n- token: ${token}\n- answer: ${auth_body}"
+
+	if [ "$ACME_STATUS" != 200 ]; then
+		acme_fail "$E_CONNECT" "$ACME_CA_NAME authorization status $ACME_STATUS ($domain): $(acme_error_detail)"
+	fi
+
+	# Authorized before (CAs may reuse authorizations)
+	if [ "$auth_status" = 'valid' ]; then
+		continue
+	fi
+	if [ "$auth_status" != 'pending' ]; then
+		acme_fail "$E_CONNECT" "$ACME_CA_NAME authorization for $identifier is $auth_status ($domain)"
+	fi
+	if [ -z "$url" ] || [ -z "$token" ]; then
+		acme_fail "$E_CONNECT" "$ACME_CA_NAME offers no $proto challenge for $identifier ($domain)"
+	fi
+	if ! [[ "$token" =~ ^[A-Za-z0-9_-]+$ ]]; then
+		acme_fail "$E_CONNECT" "$ACME_CA_NAME sent an invalid challenge token ($domain)"
+	fi
+
+	# Preparing challenge / STEP 3
+	if [ "$wildcard" = 'yes' ]; then
+		record=$(printf "%s" "$token.$THUMB" \
+			| openssl dgst -sha256 -binary | acme_b64url)
+		old_records=$($BIN/v-list-dns-records "$user" "$domain" plain | grep 'TXT')
+		old_records=$(echo "$old_records" | grep _acme-challenge | cut -f 1)
+		for old_record in $old_records; do
+			$BIN/v-delete-dns-record "$user" "$domain" "$old_record"
+		done
+		$BIN/v-add-dns-record "$user" "$domain" "_acme-challenge" "TXT" "$record"
+		check_result $? "DNS _acme-challenge record wasn't created ($domain)"
+	else
+		prepare_http01 "$token"
+	fi
+
+	if [ "$DNS_CLUSTER" = "yes" ]; then
+		$BIN/v-update-sys-queue dns-cluster
+	fi
+
+	# Requesting ACME validation / STEP 4
+	acme_request "$url" '{}'
+	debug_log "Step 3" "- status: ${ACME_STATUS}\n- url: ${url}\n- answer: ${ACME_BODY}"
+	if [ "${ACME_STATUS:0:1}" != 2 ]; then
+		acme_fail "$E_CONNECT" "$ACME_CA_NAME challenge status $ACME_STATUS ($domain): $(acme_error_detail)"
+	fi
+
+	# Polling the authorization until it is no longer pending
+	validation='pending'
+	i=0
+	while [ "$validation" = 'pending' ] || [ "$validation" = 'processing' ]; do
+		i=$((i + 1))
+		if [ "$i" -gt 30 ]; then
+			acme_fail "$E_CONNECT" "$ACME_CA_NAME domain validation timeout ($identifier)"
+		fi
+		sleep "$(acme_retry_after "$ACME_HEADERS" 3 30)"
+		acme_request "$auth"
+		validation=$(printf '%s' "$ACME_BODY" | jq -r '.status // empty' 2> /dev/null)
+		debug_log "Step 4" "- status: ${ACME_STATUS}\n- try: ${i}\n- validation: ${validation}\n- answer: ${ACME_BODY}"
+		if [ "$ACME_STATUS" != 200 ]; then
+			acme_fail "$E_CONNECT" "$ACME_CA_NAME validation status $ACME_STATUS ($domain): $(acme_error_detail)"
+		fi
+	done
+
+	if [ "$validation" != 'valid' ]; then
+		details=$(printf '%s' "$ACME_BODY" | jq -r --arg t "$proto" '
+			[.challenges[]? | select(.type == $t) | .error | select(.)
+				| ((.type // "") | sub("^urn:ietf:params:acme:error:"; "")) + ": " + (.detail // "")] | first // empty' 2> /dev/null)
+		acme_fail "$E_CONNECT" "$ACME_CA_NAME domain verification failed ($identifier)${details:+. Details: $details}"
+	fi
+done
+
+# Generating new ssl certificate
+ssl_dir=$($BIN/v-generate-ssl-cert "$domain" "info@$domain" "US" "California" \
+	"San Francisco" "Hestia" "IT" "$aliases" "shell" "$key_algo" | tail -n1 | awk '{print $2}')
+if [ -z "$ssl_dir" ] || [ ! -e "$ssl_dir/$domain.csr" ]; then
+	acme_fail "$E_NOTEXIST" "Unable to generate the certificate request ($domain)"
+fi
+
+# The order may still be pending for a moment after the last authorization
+i=0
+while [ -n "$order" ]; do
+	acme_request "$order"
+	order_status=$(printf '%s' "$ACME_BODY" | jq -r '.status // empty' 2> /dev/null)
+	[ "$order_status" = 'pending' ] || break
+	i=$((i + 1))
+	[ "$i" -gt 10 ] && break
+	sleep "$(acme_retry_after "$ACME_HEADERS" 2 10)"
+done
+
+# Sending CSR to finalize order / STEP 5
+csr=$(openssl req -in $ssl_dir/$domain.csr -outform DER | acme_b64url)
+acme_request "$finalize" '{"csr":"'$csr'"}'
+order_status=$(printf '%s' "$ACME_BODY" | jq -r '.status // empty' 2> /dev/null)
+certificate=$(printf '%s' "$ACME_BODY" | jq -r '.certificate // empty' 2> /dev/null)
+
+debug_log "Step 5" "- status: ${ACME_STATUS}\n- order status: ${order_status}\n- certificate: ${certificate}\n- answer: ${ACME_BODY}"
+
+if [ "$ACME_STATUS" != 200 ]; then
+	acme_fail "$E_CONNECT" "$ACME_CA_NAME finalize status $ACME_STATUS ($domain): $(acme_error_detail)"
+fi
+
+# Waiting for the certificate / STEP 6
+i=0
+while [ -z "$certificate" ] && [ "$order_status" != 'invalid' ]; do
+	i=$((i + 1))
+	if [ "$i" -gt 30 ] || [ -z "$order" ]; then
+		acme_fail "$E_CONNECT" "Certificate processing timeout ($domain)"
+	fi
+	sleep "$(acme_retry_after "$ACME_HEADERS" 2 30)"
+	acme_request "$order"
+	order_status=$(printf '%s' "$ACME_BODY" | jq -r '.status // empty' 2> /dev/null)
+	certificate=$(printf '%s' "$ACME_BODY" | jq -r '.certificate // empty' 2> /dev/null)
+	debug_log "Step 6" "- status: ${ACME_STATUS}\n- try: ${i}\n- order status: ${order_status}\n- certificate: ${certificate}\n- answer: ${ACME_BODY}"
+done
+if [ "$order_status" = 'invalid' ]; then
+	acme_fail "$E_CONNECT" "$ACME_CA_NAME order is invalid ($domain): $(acme_error_detail)"
+fi
+
+# Downloading signed certificate / STEP 7
+retry=0
+while true; do
+	acme_request "$certificate" '' "$ssl_dir/$domain.pem" 'application/pem-certificate-chain'
+	debug_log "Step 7" "- status: ${ACME_STATUS}\n- retry: ${retry}\n- headers: ${ACME_HEADERS}"
+	[ "$ACME_STATUS" = 200 ] && break
+	retry=$((retry + 1))
+	if [ "$retry" -ge 3 ]; then
+		acme_fail "$E_NOTEXIST" "$ACME_CA_NAME downloading signed cert failed status:$ACME_STATUS ($domain)"
+	fi
+	sleep $((retry * 2))
+done
+
+# Preferred chain: pick the alternate chain whose root matches
+if [ -n "$ACME_CA_PREFERRED_CHAIN" ] && [ "$(acme_chain_top_issuer "$ssl_dir/$domain.pem")" != "$ACME_CA_PREFERRED_CHAIN" ]; then
+	for alternate in $(acme_alternate_links "$ACME_HEADERS"); do
+		acme_request "$alternate" '' "$ssl_dir/$domain.alt.pem" 'application/pem-certificate-chain'
+		if [ "$ACME_STATUS" = 200 ] && [ "$(acme_chain_top_issuer "$ssl_dir/$domain.alt.pem")" = "$ACME_CA_PREFERRED_CHAIN" ]; then
+			mv -f "$ssl_dir/$domain.alt.pem" "$ssl_dir/$domain.pem"
+			debug_log "Preferred chain" "- using: ${alternate}"
+			break
+		fi
+	done
+	rm -f "$ssl_dir/$domain.alt.pem"
+fi
+
+debug_log "CERT DIR" "$(ls -las "$ssl_dir/")"
+debug_log "CERT PEM" "$(cat "$ssl_dir/$domain.pem")"
+
+# Splitting up downloaded pem into certificate and chain
+rm -f "$ssl_dir/$domain.crt" "$ssl_dir/$domain.ca"
+if ! acme_split_chain "$ssl_dir/$domain.pem" "$ssl_dir/$domain.crt" "$ssl_dir/$domain.ca"; then
+	acme_fail "$E_INVALID" "$ACME_CA_NAME returned no certificate ($domain)"
+fi
+debug_log "CERT CRT" "$(cat "$ssl_dir/$domain.crt")"
+debug_log "CERT CA" "$(cat "$ssl_dir/$domain.ca")"
+
+# Certificate is issued: keep the CAA records
+caa_added=''
+
+# Rename certs for mail
+if [ -n "$mail" ]; then
+	mv $ssl_dir/$domain.ca $ssl_dir/$root_domain.ca
+	mv $ssl_dir/$domain.crt $ssl_dir/$root_domain.crt
+	mv $ssl_dir/$domain.csr $ssl_dir/$root_domain.csr
+	mv $ssl_dir/$domain.key $ssl_dir/$root_domain.key
+	mv $ssl_dir/$domain.pem $ssl_dir/$root_domain.pem
+fi
+
+# Forget the renewal information of the certificate being replaced
+if [ -f "$current_crt" ]; then
+	acme_ari_forget "$current_crt"
+fi
+
+# Adding SSL
+if [ -z "$mail" ]; then
+	ssl_home="$(get_object_value 'web' 'DOMAIN' "$domain" '$SSL_HOME')"
+	ssl_enabled="$(get_object_value 'web' 'DOMAIN' "$domain" '$SSL')"
+	if [ "$ssl_enabled" = "yes" ]; then
+		$BIN/v-update-web-domain-ssl "$user" "$domain" "$ssl_dir" "updatessl"
+	else
+		$BIN/v-add-web-domain-ssl "$user" "$domain" "$ssl_dir" "$ssl_home" "updatessl"
+	fi
+else
+	ssl_enabled="$(get_object_value 'mail' 'DOMAIN' "$root_domain" '$SSL')"
+	if [ "$ssl_enabled" = "yes" ]; then
+		$BIN/v-update-mail-domain-ssl "$user" "$root_domain" "$ssl_dir" "updatessl"
+	else
+		$BIN/v-add-mail-domain-ssl "$user" "$root_domain" "$ssl_dir" "updatessl"
+	fi
+fi
+
+if [ "$?" -ne '0' ]; then
+	[ -d "$ssl_dir" ] && rm -rf "$ssl_dir"
+	touch $HESTIA/data/queue/letsencrypt.pipe
+	sed -i "/ ${domain//./[.]} /d" $HESTIA/data/queue/letsencrypt.pipe
+	send_notice 'LETSENCRYPT' "$domain certificate installation failed ($domain)"
+	check_result $? "SSL install" > /dev/null
+fi
+
+# Adding LE autorenew cronjob
+if [ -z "$(grep $BIN/v-update-letsencrypt-ssl "/var/spool/cron/crontabs/hestiaweb")" ]; then
+	min=$(generate_password '012345' '2')
+	hour=$(generate_password '1234567' '1')
+	sed -i -e "\$a*/5 * * * * sudo $BIN/v-update-letsencrypt-ssl" "/var/spool/cron/crontabs/hestiaweb"
+fi
+
+# Remember the CA, so renewals use the CA that issued the certificate even
+# when the server default changes later
+store_ca=$acme_ca
+
+# Updating letsencrypt key
+if [ -z "$mail" ]; then
+	if [ -z "$LETSENCRYPT" ]; then
+		add_object_key "web" 'DOMAIN' "$domain" 'LETSENCRYPT' 'FTP_USER'
+	fi
+	if [ -z "$LETSENCRYPT_FAIL_COUNT" ]; then
+		add_object_key "web" 'DOMAIN' "$domain" 'LETSENCRYPT_FAIL_COUNT' 'LETSENCRYPT'
+	fi
+	if [ -z "$SSL_KEY_ALGO" ]; then
+		add_object_key "web" 'DOMAIN' "$domain" 'SSL_KEY_ALGO' 'LETSENCRYPT'
+	fi
+	if [ -z "$(grep -F "DOMAIN='$domain'" "$USER_DATA/web.conf" | grep " ACME_CA='")" ]; then
+		add_object_key "web" 'DOMAIN' "$domain" 'ACME_CA' 'LETSENCRYPT'
+	fi
+	update_object_value 'web' 'DOMAIN' "$domain" '$LETSENCRYPT' 'yes'
+	update_object_value 'web' 'DOMAIN' "$domain" '$LETSENCRYPT_FAIL_COUNT' "0"
+	update_object_value 'web' 'DOMAIN' "$domain" '$SSL_KEY_ALGO' "$key_algo"
+	update_object_value 'web' 'DOMAIN' "$domain" '$ACME_CA' "$store_ca"
+
+	if [[ "$domain_forcessl" == 'yes' ]]; then
+		$BIN/v-add-web-domain-ssl-force $user $domain
+		deleted_force_ssl=0
+	fi
+	if [[ -n "$domain_redirect" ]]; then
+		$BIN/v-add-web-domain-redirect $user $domain $domain_redirect $domain_redirect_code
+		deleted_redirect=0
+	fi
+
+else
+	if [ -z "$LETSENCRYPT" ]; then
+		add_object_key "mail" 'DOMAIN' "$root_domain" 'LETSENCRYPT'
+	fi
+	if [ -z "$LETSENCRYPT_FAIL_COUNT" ]; then
+		add_object_key "mail" 'DOMAIN' "$root_domain" 'LETSENCRYPT_FAIL_COUNT' 'LETSENCRYPT'
+	fi
+	if [ -z "$SSL_KEY_ALGO" ]; then
+		add_object_key "mail" 'DOMAIN' "$root_domain" 'SSL_KEY_ALGO' 'LETSENCRYPT'
+	fi
+	if [ -z "$(grep -F "DOMAIN='$root_domain'" "$USER_DATA/mail.conf" | grep " ACME_CA='")" ]; then
+		add_object_key "mail" 'DOMAIN' "$root_domain" 'ACME_CA' 'LETSENCRYPT'
+	fi
+	update_object_value 'mail' 'DOMAIN' "$root_domain" '$LETSENCRYPT' 'yes'
+	update_object_value 'mail' 'DOMAIN' "$root_domain" '$LETSENCRYPT_FAIL_COUNT' "0"
+	update_object_value 'mail' 'DOMAIN' "$root_domain" '$SSL_KEY_ALGO' "$key_algo"
+	update_object_value 'mail' 'DOMAIN' "$root_domain" '$ACME_CA' "$store_ca"
+fi
+
+# LE Post-Hook
+if [ -x "/etc/hestiacp/hooks/le_post.sh" ]; then
+	/etc/hestiacp/hooks/le_post.sh "$user" "$domain" "$aliases" "$mail"
+fi
+
+# Remove challenge folder if exist
+if [ -n "$well_known" ]; then
+	rm -fr $well_known
+fi
+
+# Remove temporary SSL folder
+[ -d "$ssl_dir" ] && rm -rf "$ssl_dir"
+
+#----------------------------------------------------------#
+#                        Hestia                            #
+#----------------------------------------------------------#
+
+# Deleting task from queue
+touch $HESTIA/data/queue/letsencrypt.pipe
+sed -i "/ ${domain//./[.]} /d" $HESTIA/data/queue/letsencrypt.pipe
+
+# Notifying user
+send_notice 'LETSENCRYPT' "$domain SSL has been installed successfully"
+
+# Logging
+log_event "$OK" "$ARGUMENTS"
+
+# Cleanup debug since the SSL was issues successfully
+rm -f "$log_file"
+
+exit

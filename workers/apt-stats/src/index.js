@@ -68,8 +68,18 @@ async function updateStats(env) {
 	for (let i = 6; i >= 1; i--) {
 		const from = todayStart - i * DAY_MS;
 		const date = new Date(from).toISOString().slice(0, 10);
-		if (known.has(date) && i > 1) continue; // always recompute yesterday (late logs)
-		const day = await queryDay(env, from, from + DAY_MS);
+		// Recompute every day whose logs are still complete (late logs, earlier failures);
+		// the oldest day may be partially expired, so only fill it in when missing.
+		if (known.has(date) && i === 6) continue;
+		// End 1 ms early: a window of exactly 24 hours makes the Telemetry API switch to
+		// sampled data (abr_level 10), which undercounts unique IPs about 3x.
+		let day;
+		try {
+			day = await queryDay(env, from, from + DAY_MS - 1);
+		} catch (error) {
+			console.error(`${date}: ${error.message}`); // keep the stored value, retry next run
+			continue;
+		}
 		history.days = history.days.filter((d) => d.date !== date);
 		history.days.push({ date, ...day });
 	}
@@ -191,6 +201,14 @@ async function telemetryQuery(env, timeframe, parameters) {
 	if (!response.ok || !body?.success) {
 		throw new Error(
 			`Telemetry query failed (HTTP ${response.status}): ${body ? JSON.stringify(body.errors ?? body) : text.slice(0, 500)}`,
+		);
+	}
+	// Sampled results are not extrapolated for uniq, so the count would be far too low.
+	// Fail instead of storing it; the day is retried on the next run while still in retention.
+	const abrLevel = Number(body.result?.statistics?.abr_level ?? 1);
+	if (abrLevel > 1) {
+		throw new Error(
+			`Telemetry query was sampled (abr_level ${abrLevel}), unique IP counts would be too low`,
 		);
 	}
 	return body.result;

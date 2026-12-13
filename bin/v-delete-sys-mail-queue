@@ -1,16 +1,17 @@
 #!/bin/bash
 # info: delete exim mail queue
-# options: [ID[,ID...]|bounces]
+# options: [ID[,ID...]|bounces|all]
 #
 # example: v-delete-sys-mail-queue 1vRTmd-0000000Fm5V-1Xk3,1vRTme-0000000Fm6A-0bQ9
 # example: v-delete-sys-mail-queue bounces
+# example: v-delete-sys-mail-queue all
 # example: v-delete-sys-mail-queue
 #
 # This function checks for messages stuck in the exim mail queue
 # and prompts the user to clear the queue if desired.
 # With message ids only these messages are deleted, "bounces" deletes all
-# frozen messages with an empty sender (bounces that can't be delivered).
-# Both run without a prompt.
+# frozen messages with an empty sender (bounces that can't be delivered)
+# and "all" deletes the whole queue. These run without a prompt.
 
 #----------------------------------------------------------#
 #                Variables & Functions                     #
@@ -41,12 +42,18 @@ is_exim_message_id_valid() {
 #                    Verifications                         #
 #----------------------------------------------------------#
 
-if [ -n "$messages" ]; then
-	is_system_enabled "$MAIL_SYSTEM" 'MAIL_SYSTEM'
+is_system_enabled "$MAIL_SYSTEM" 'MAIL_SYSTEM'
+
+ids=()
+if [ "$messages" = 'all' ]; then
+	# exiqgrep -i only prints its help without a filter since exim 4.96
+	while read -r id; do
+		ids+=("$id")
+	done < <(exipick -i 2> /dev/null)
+elif [ -n "$messages" ]; then
 	queue=$(exim -bp 2> /dev/null)
 	check_result "$?" "unable to read the mail queue"
 
-	ids=()
 	if [ "$messages" = 'bounces' ]; then
 		# Frozen messages with the null sender <>
 		while read -r id; do
@@ -73,7 +80,7 @@ if [ -z "$messages" ]; then
 		read -p "Are you sure you want to delete $message_count messages from the exim queue? [y/N] " answer
 
 		if [ "$answer" = "y" ] || [ "$answer" = "Y" ]; then
-			exiqgrep -i | xargs exim -Mrm
+			exipick -i | xargs -r exim -Mrm
 		fi
 	fi
 elif [ "${#ids[@]}" -gt 0 ]; then
@@ -87,6 +94,8 @@ fi
 
 if [ -z "$messages" ]; then
 	$BIN/v-log-action "system" "Info" "System" "Mail queue ($message_count) has been deleted"
+elif [ "$messages" = 'all' ]; then
+	$BIN/v-log-action "system" "Info" "System" "Mail queue (${#ids[@]}) has been deleted"
 elif [ "$messages" = 'bounces' ]; then
 	$BIN/v-log-action "system" "Info" "System" "Frozen bounces (${#ids[@]}) deleted from the mail queue"
 else

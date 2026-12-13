@@ -3481,6 +3481,17 @@ function mysql_add_legacy_grant() {
   assert_failure
 }
 
+@test "System: Delete the whole mail queue without prompt" {
+  printf 'Subject: test\n\ntest\n' | exim -odq -f "info@$domain" alice@example.invalid
+  printf 'Subject: test\n\ntest\n' | exim -odq -f "info@$domain" bob@example.net
+  refute [ "$(exim -bpc)" -eq 0 ]
+
+  run v-delete-sys-mail-queue all
+  assert_success
+  refute_output
+  assert_equal "$(exim -bpc)" 0
+}
+
 
 #----------------------------------------------------------#
 #                        Firewall                          #

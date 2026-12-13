@@ -3500,7 +3500,7 @@ This function deletes a DNSBL server from Exim.
 
 delete exim mail queue
 
-**Options**: `[ID[,ID...]|bounces]`
+**Options**: `[ID[,ID...]|bounces|all]`
 
 **Examples**:
 
@@ -3511,8 +3511,8 @@ v-delete-sys-mail-queue 1vRTmd-0000000Fm5V-1Xk3,1vRTme-0000000Fm6A-0bQ9
 This function checks for messages stuck in the exim mail queue
 and prompts the user to clear the queue if desired.
 With message ids only these messages are deleted, "bounces" deletes all
-frozen messages with an empty sender (bounces that can't be delivered).
-Both run without a prompt.
+frozen messages with an empty sender (bounces that can't be delivered)
+and "all" deletes the whole queue. These run without a prompt.
 
 ## v-delete-sys-pma-restrict
 

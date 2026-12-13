@@ -658,6 +658,103 @@ function get_mail_domain_webmail_url($mail_domain) {
 	return $scheme . $mail_domain["WEBMAIL_ALIAS"];
 }
 
+/**
+ * ACME certificate authorities (v-list-sys-acme-ca), keyed by CA id
+ *
+ * @return array
+ */
+function acme_ca_list() {
+	static $list = null;
+	if ($list === null) {
+		exec(HESTIA_CMD . "v-list-sys-acme-ca json", $output, $return_var);
+		$list = $return_var == 0 ? json_decode(implode("", $output), true) : [];
+		if (!is_array($list)) {
+			$list = [];
+		}
+	}
+	return $list;
+}
+
+/**
+ * CAs a user can pick for a domain: enabled and usable ones, plus the CA the
+ * domain uses now. An empty key stands for the server default.
+ *
+ * @param string $current CA stored on the domain (ACME_CA)
+ * @return array id => name
+ */
+function acme_ca_choices($current = "") {
+	$choices = [];
+	$default_name = "";
+	foreach (acme_ca_list() as $id => $ca) {
+		if ($ca["DEFAULT"] == "yes") {
+			$default_name = $ca["NAME"];
+		}
+	}
+	$choices[""] = sprintf(_("Server default (%s)"), $default_name);
+	foreach (acme_ca_list() as $id => $ca) {
+		if (($ca["ENABLED"] == "yes" && $ca["READY"] == "yes") || $id === $current) {
+			$choices[$id] = $ca["NAME"];
+		}
+	}
+	return $choices;
+}
+
+/**
+ * Validated CA from the form: an id from acme_ca_choices() or "" for the default
+ */
+function acme_ca_from_post($current = "") {
+	$ca = trim($_POST["v_acme_ca"] ?? $current);
+	return array_key_exists($ca, acme_ca_choices($current)) ? $ca : $current;
+}
+
+/**
+ * Id of the server default CA
+ */
+function acme_default_ca() {
+	foreach (acme_ca_list() as $id => $ca) {
+		if ($ca["DEFAULT"] == "yes") {
+			return $id;
+		}
+	}
+	return "letsencrypt";
+}
+
+/**
+ * CA a domain uses now: its ACME_CA, or Let's Encrypt for certificates from
+ * Hestia 1.10 and older (LETSENCRYPT=yes without ACME_CA), or "" when the
+ * domain has no ACME certificate
+ */
+function acme_domain_ca($stored, $letsencrypt) {
+	if (!empty($stored)) {
+		return $stored;
+	}
+	if ($letsencrypt == "yes") {
+		return acme_default_ca() == "letsencrypt-staging" ? "letsencrypt-staging" : "letsencrypt";
+	}
+	return "";
+}
+
+/**
+ * Command that requests a certificate with v-add-acme-domain. $ca "" means
+ * the server default. $user must already be shell-quoted, as it is in the
+ * edit pages.
+ */
+function acme_issue_command($user, $domain, $aliases, $mail, $key_algo, $ca) {
+	return HESTIA_CMD .
+		"v-add-acme-domain " .
+		$user .
+		" " .
+		quoteshellarg($domain) .
+		" " .
+		quoteshellarg($aliases) .
+		" " .
+		quoteshellarg($mail) .
+		" " .
+		quoteshellarg($key_algo) .
+		" " .
+		quoteshellarg($ca === "" ? acme_default_ca() : $ca);
+}
+
 function unset_alerts() {
 	if (!empty($_SESSION["unset_alerts"])) {
 		if (!empty($_SESSION["error_msg"])) {

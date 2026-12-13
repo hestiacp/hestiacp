@@ -1,0 +1,112 @@
+#!/bin/bash
+# info: list ACME certificate authorities
+# options: [FORMAT]
+#
+# example: v-list-sys-acme-ca json
+#
+# This function lists the ACME certificate authorities that v-add-acme-domain
+# can use. EAB HMAC keys are never shown, only whether they are set.
+# READY is no when the CA needs EAB credentials that are not set.
+
+#----------------------------------------------------------#
+#                Variables & Functions                     #
+#----------------------------------------------------------#
+
+# Argument definition
+format=${1-shell}
+
+# Includes
+# shellcheck source=/etc/hestiacp/hestia.conf
+source /etc/hestiacp/hestia.conf
+# shellcheck source=/usr/local/hestia/func/main.sh
+source $HESTIA/func/main.sh
+# shellcheck source=/usr/local/hestia/func/acme.sh
+source $HESTIA/func/acme.sh
+# load config file
+source_conf "$HESTIA/conf/hestia.conf"
+
+# Values of one CA, EAB key replaced by yes/no
+load_ca() {
+	acme_ca_load "$1"
+	DEFAULT='no'
+	[ "$1" = "$default_ca" ] && DEFAULT='yes'
+	EAB_CONFIGURED='no'
+	[ -n "$ACME_CA_EAB_KID" ] && [ -n "$ACME_CA_EAB_HMAC_KEY" ] && EAB_CONFIGURED='yes'
+	READY='no'
+	acme_ca_eab_ready && READY='yes'
+}
+
+# JSON list function
+json_list() {
+	local id
+	for id in $(acme_ca_ids); do
+		load_ca "$id"
+		jq -n --arg id "$id" --arg name "$ACME_CA_NAME" --arg dir "$ACME_CA_DIRECTORY" \
+			--arg caa "$ACME_CA_CAA" --arg eab "$ACME_CA_EAB_REQUIRED" --arg kid "$ACME_CA_EAB_KID" \
+			--arg eabc "$EAB_CONFIGURED" --arg bundle "$ACME_CA_CA_BUNDLE" \
+			--arg chain "$ACME_CA_PREFERRED_CHAIN" --arg enabled "$ACME_CA_ENABLED" \
+			--arg default "$DEFAULT" --arg ready "$READY" \
+			'{($id): {NAME: $name, DIRECTORY: $dir, CAA: $caa, EAB_REQUIRED: $eab,
+				EAB_KID: $kid, EAB_CONFIGURED: $eabc, CA_BUNDLE: $bundle,
+				PREFERRED_CHAIN: $chain, ENABLED: $enabled, DEFAULT: $default,
+				READY: $ready}}'
+	done | jq -s 'add // {}'
+}
+
+# SHELL list function
+shell_list() {
+	local id
+	echo "ID   NAME   DEFAULT   ENABLED   EAB   DIRECTORY"
+	echo "--   ----   -------   -------   ---   ---------"
+	for id in $(acme_ca_ids); do
+		load_ca "$id"
+		eab='-'
+		[ "$ACME_CA_EAB_REQUIRED" = 'yes' ] && eab="required/$EAB_CONFIGURED"
+		echo "$id   ${ACME_CA_NAME// /_}   $DEFAULT   $ACME_CA_ENABLED   $eab   $ACME_CA_DIRECTORY"
+	done
+}
+
+# PLAIN list function
+plain_list() {
+	local id
+	for id in $(acme_ca_ids); do
+		load_ca "$id"
+		echo -e "$id\t$ACME_CA_NAME\t$ACME_CA_DIRECTORY\t$ACME_CA_CAA\t$ACME_CA_EAB_REQUIRED\t$EAB_CONFIGURED\t$ACME_CA_CA_BUNDLE\t$ACME_CA_PREFERRED_CHAIN\t$ACME_CA_ENABLED\t$DEFAULT\t$READY"
+	done
+}
+
+# CSV list function
+csv_list() {
+	local id
+	echo "ID,NAME,DIRECTORY,CAA,EAB_REQUIRED,EAB_CONFIGURED,CA_BUNDLE,PREFERRED_CHAIN,ENABLED,DEFAULT,READY"
+	for id in $(acme_ca_ids); do
+		load_ca "$id"
+		echo "$id,\"$ACME_CA_NAME\",$ACME_CA_DIRECTORY,$ACME_CA_CAA,$ACME_CA_EAB_REQUIRED,$EAB_CONFIGURED,$ACME_CA_CA_BUNDLE,\"$ACME_CA_PREFERRED_CHAIN\",$ACME_CA_ENABLED,$DEFAULT,$READY"
+	done
+}
+
+#----------------------------------------------------------#
+#                    Verifications                         #
+#----------------------------------------------------------#
+
+is_format_valid 'format'
+
+#----------------------------------------------------------#
+#                       Action                             #
+#----------------------------------------------------------#
+
+default_ca=$(acme_default_ca)
+
+# Listing data
+case $format in
+	json) json_list ;;
+	plain) plain_list ;;
+	csv) csv_list ;;
+	shell) shell_list | column -t ;;
+esac
+
+#----------------------------------------------------------#
+#                       Hestia                             #
+#----------------------------------------------------------#
+
+exit

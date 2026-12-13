@@ -89,11 +89,17 @@ fi
 #                       Hestia                             #
 #----------------------------------------------------------#
 
-# Updating letsencrypt flag
+# Updating letsencrypt flag, and forget the ACME CA of v-add-acme-domain
 if [ -z "$mail" ]; then
 	update_object_value 'web' 'DOMAIN' "$domain" '$LETSENCRYPT' 'no'
+	if grep "DOMAIN='$domain'" "$USER_DATA/web.conf" | grep -q " ACME_CA='"; then
+		update_object_value 'web' 'DOMAIN' "$domain" '$ACME_CA' ''
+	fi
 else
 	update_object_value 'mail' 'DOMAIN' "$domain" '$LETSENCRYPT' 'no'
+	if grep "DOMAIN='$domain'" "$USER_DATA/mail.conf" | grep -q " ACME_CA='"; then
+		update_object_value 'mail' 'DOMAIN' "$domain" '$ACME_CA' ''
+	fi
 fi
 
 # Restarting web

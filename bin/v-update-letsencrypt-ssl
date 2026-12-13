@@ -5,6 +5,10 @@
 # example: v-update-letsencrypt-ssl
 #
 # This function for renew letsencrypt expired ssl certificate for all users
+# Certificates are renewed when the renewal information (ARI) of the CA
+# that issued them says so, or when less than a third of their lifetime is
+# left. Certificates from Hestia 1.10 and older (no ACME_CA) are renewed at
+# Let's Encrypt.
 
 #----------------------------------------------------------#
 #                Variables & Functions                     #
@@ -17,6 +21,8 @@ source /etc/hestiacp/hestia.conf
 source $HESTIA/func/main.sh
 # shellcheck source=/usr/local/hestia/func/syshealth.sh
 source $HESTIA/func/syshealth.sh
+# shellcheck source=/usr/local/hestia/func/acme.sh
+source $HESTIA/func/acme.sh
 # load config file
 source_conf "$HESTIA/conf/hestia.conf"
 
@@ -42,14 +48,29 @@ $4
 "
 }
 
+# Whether a certificate is due: ARI when the CA offers it,
+# otherwise a third of the lifetime. Prints yes or no.
+acme_should_renew() {
+	local ca=$1 crt=$2 answer
+	if ! acme_ca_load "$ca"; then
+		echo yes
+		return
+	fi
+	# Staging certificates are renewed on every run to make testing easier
+	if [[ "$ca" == *staging* ]]; then
+		echo yes
+		return
+	fi
+	answer=$(acme_ari_should_renew "$crt")
+	if [ "$answer" = 'unknown' ]; then
+		answer=$(acme_lifetime_should_renew "$crt")
+	fi
+	echo "$answer"
+}
+
 # Set LE counter
 lecounter=0
 max_LE_failures=30
-days_valid_setting=31
-if [ "$LE_STAGING" = "yes" ]; then
-	# Overwrite setting to allow testing for renewal to be done easier
-	days_valid_setting=181
-fi
 
 # Checking user certificates
 for user in $("$BIN/v-list-users" list); do
@@ -69,12 +90,9 @@ for user in $("$BIN/v-list-users" list); do
 		fi
 
 		crt_data=$(openssl x509 -text -in $USER_DATA/ssl/$domain.crt)
-		not_after=$(echo "$crt_data" | grep "Not After" | cut -f 2,3,4 -d :)
-		expiration=$(date -d "$not_after" +%s)
-		now=$(date +%s)
-		seconds_valid=$((expiration - now))
-		days_valid=$((seconds_valid / 86400))
-		if [[ "$days_valid" -lt "$days_valid_setting" ]]; then
+		unset ACME_CA
+		domain_ca=$(acme_domain_ca "$(get_object_value 'web' 'DOMAIN' "$domain" '$ACME_CA')" yes)
+		if [ "$(acme_should_renew "$domain_ca" "$USER_DATA/ssl/$domain.crt")" = 'yes' ]; then
 			if [ $lecounter -gt 0 ]; then
 				sleep 10
 			fi
@@ -124,7 +142,7 @@ for user in $("$BIN/v-list-users" list); do
 			# Domains created before SSL_KEY_ALGO existed fall back to
 			# rsa so renewals never silently switch an existing cert
 			# to ecdsa.
-			msg=$($BIN/v-add-letsencrypt-domain "$user" "$domain" "$aliases" "" "${SSL_KEY_ALGO:-rsa}")
+			msg=$($BIN/v-add-acme-domain "$user" "$domain" "$aliases" "" "${SSL_KEY_ALGO:-rsa}" "$domain_ca")
 			if [ $? -ne 0 ]; then
 				echo "$msg"
 				log_event "$E_INVALID" "$domain $msg"
@@ -170,13 +188,9 @@ for user in $("$BIN/v-list-users" list); do
 		# cert actually used by the mail service.
 		mail_crt="$HOMEDIR/$user/conf/mail/$domain/ssl/$domain.crt"
 		[ -f "$mail_crt" ] || mail_crt="$USER_DATA/ssl/mail.$domain.crt"
-		crt_data=$(openssl x509 -text -in "$mail_crt")
-		not_after=$(echo "$crt_data" | grep "Not After" | cut -f 2,3,4 -d :)
-		expiration=$(date -d "$not_after" +%s)
-		now=$(date +%s)
-		seconds_valid=$((expiration - now))
-		days_valid=$((seconds_valid / 86400))
-		if [[ "$days_valid" -lt "$days_valid_setting" ]]; then
+		unset ACME_CA
+		domain_ca=$(acme_domain_ca "$(get_object_value 'mail' 'DOMAIN' "$domain" '$ACME_CA')" yes)
+		if [ "$(acme_should_renew "$domain_ca" "$mail_crt")" = 'yes' ]; then
 			if [ $lecounter -gt 0 ]; then
 				sleep 10
 			fi
@@ -188,7 +202,7 @@ for user in $("$BIN/v-list-users" list); do
 			unset SSL_KEY_ALGO
 			mail_key_algo="$(get_object_value 'mail' 'DOMAIN' "$domain" '$SSL_KEY_ALGO')"
 
-			msg=$($BIN/v-add-letsencrypt-domain "$user" "$domain" "" "yes" "${mail_key_algo:-rsa}")
+			msg=$($BIN/v-add-acme-domain "$user" "$domain" "" "yes" "${mail_key_algo:-rsa}" "$domain_ca")
 			if [ $? -ne 0 ]; then
 				echo "$msg"
 				$BIN/v-log-action "$user" "Error" "Web" "Let's Encrypt SSL certificate update failed (Domain: $domain)."

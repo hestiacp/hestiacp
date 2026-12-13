@@ -11,6 +11,82 @@ v-change-sys-hostname host.domain.tld
 v-add-letsencrypt-host
 ```
 
+## Using another certificate authority (ACME)
+
+Besides Let’s Encrypt, Hestia can get certificates from any certificate authority (CA) that supports the ACME protocol, such as ZeroSSL, Google Trust Services, SSL.com or an internal CA like step-ca. `v-add-letsencrypt-domain` and `v-add-acme-domain` are the same command: they take an optional CA id as the last argument, and use the server default CA (Let’s Encrypt unless you change it) when none is given.
+
+The available CAs are listed with:
+
+```bash
+v-list-sys-acme-ca
+```
+
+Hestia ships with presets for `letsencrypt`, `zerossl` and `google`. In the web interface, they are managed under **Server Settings** → **Configure** → **SSL** → **ACME Certificate Authorities**. When more than one CA is enabled there, users can pick one per web or mail domain.
+
+### External Account Binding (EAB)
+
+ZeroSSL, Google Trust Services and most commercial CAs require External Account Binding: a key id and an HMAC key from your account at the CA. Set them once for the server:
+
+```bash
+v-change-sys-acme-ca google EAB_KID <key id>
+v-change-sys-acme-ca google EAB_HMAC_KEY <hmac key>
+v-change-sys-acme-ca google ENABLED yes
+```
+
+For ZeroSSL, Hestia requests EAB credentials automatically with the email address of the user when none are set. A user can also have their own credentials:
+
+```bash
+v-add-acme-user bob google <key id> <hmac key>
+```
+
+### Requesting a certificate
+
+```bash
+v-add-acme-domain admin example.com www.example.com '' ecdsa-256 zerossl
+v-add-acme-domain admin example.com '' yes ecdsa-256 zerossl # mail domain
+```
+
+The domain remembers its CA (`ACME_CA` in `web.conf` or `mail.conf`), so renewals use the same CA. Certificates issued before Hestia 1.11 have no CA stored and keep being renewed at Let’s Encrypt. To change the CA used when none is given:
+
+```bash
+v-change-sys-acme-default-ca zerossl
+```
+
+Existing certificates keep their CA. Choose another CA in the domain settings, or pass it to `v-add-letsencrypt-domain`, to move a domain.
+
+### Internal CAs
+
+Add your own CA with its ACME directory URL. For a CA that is not publicly trusted, give the path to its root certificate so Hestia can verify the connection:
+
+```bash
+v-add-sys-acme-ca step-ca 'Internal CA' https://ca.example.lan/acme/acme/directory '' no /etc/ssl/internal-root.pem
+```
+
+The fourth argument is the domain the CA uses in DNS CAA records (for example `sectigo.com` for ZeroSSL). When Hestia hosts the DNS zone of a domain, it adds a CAA record for the CA if the zone has CAA records that don’t allow it yet. Existing CAA records are never removed.
+
+### Renewal
+
+Certificates are renewed when the CA’s ACME Renewal Information (ARI, RFC 9773) says so, or otherwise when less than a third of their lifetime is left (30 days for a 90 day certificate). This also works for the shorter certificate lifetimes Let’s Encrypt is moving to.
+
+### Testing with the Let’s Encrypt staging environment
+
+To test without hitting the rate limits of Let’s Encrypt, add its staging environment and make it the default. Staging certificates are not trusted by browsers, so only do this on test servers:
+
+```bash
+v-add-sys-acme-ca letsencrypt-staging 'LE staging' https://acme-staging-v02.api.letsencrypt.org/directory letsencrypt.org no
+v-change-sys-acme-default-ca letsencrypt-staging
+```
+
+Certificates from a CA whose id contains `staging` are renewed on every run of `v-update-letsencrypt-ssl`, to make renewals easy to test. Switch back with `v-change-sys-acme-default-ca letsencrypt`.
+
+### Preferred chain
+
+Some CAs offer more than one certificate chain. To use the chain that ends at a specific root, set its common name:
+
+```bash
+v-change-sys-acme-ca letsencrypt PREFERRED_CHAIN 'ISRG Root X1'
+```
+
 ## Common errors using Let’s Encrypt
 
 ::: info
@@ -21,12 +97,12 @@ Due to changes in the code, the error message has been changed. The following li
 | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `rateLimited` | The rate limit of the maximum requests have been passed. Please check [https://crt.sh](https://crt.sh) or [CertObserver CT search](https://certobserver.com/ct-search) to see how many active certificates you have. |
 
-### Let’s Encrypt validation status 400
+### Let’s Encrypt domain verification failed
 
 When requesting an SSL certificate, you may encounter the following error:
 
 ```bash
-Error: Let’s Encrypt validation status 400. Details: Unable to update challenge :: authorisation must be pending
+Error: Let’s Encrypt domain verification failed (example.com). Details: unauthorized: ...
 ```
 
 This could mean multiple things:
@@ -38,37 +114,19 @@ This could mean multiple things:
 
 In the future we hope to improve debugging, but currently the easiest way to debug this issue is to navigate to `/var/log/hestia/` and inspect the desired log file (`LE-{user}-{domain}.log`), which should appear after requesting a certificate.
 
-Find **Step 5**, where you will see something similar to the following:
+The log has one section per step of the ACME protocol:
 
-```bash
-==[Step 5]==
-- status: 200
-- nonce: 0004EDQMty6_ZOb1BdRQSc-debiHXGXaXbZuyySFU2xoogk
-- validation: pending
-- details:
-- answer: HTTP/2 200
-server: nginx
-date: Wed, 21 Apr 2021 22:32:16 GMT
-content-type: application/json
-content-length: 186
-boulder-requester: 80260362
-cache-control: public, max-age=0, no-cache
-link: <https://acme-v02.api.letsencrypt.org/directory>;rel="index"
-link: <https://acme-v02.api.letsencrypt.org/acme/authz-v3/12520447717>;rel="up"
-location: https://acme-v02.api.letsencrypt.org/acme/chall-v3/12520447717/scDRXA
-replay-nonce: 0004EDQMty6_ZOb1BdRQSc-debiHXGXaXbZuyySFU2xoogk
-x-frame-options: DENY
-strict-transport-security: max-age=604800
+| Step   | What happens                                         |
+| ------ | ---------------------------------------------------- |
+| Step 1 | A new order is placed for the domain and its aliases |
+| Step 2 | The authorization of each domain name is fetched     |
+| Step 3 | The CA is asked to validate the challenge            |
+| Step 4 | Hestia waits for the validation result               |
+| Step 5 | The certificate request (CSR) is sent                |
+| Step 6 | Hestia waits until the certificate is issued         |
+| Step 7 | The certificate is downloaded                        |
 
-{
-  "type": "http-01",
-  "status": "pending",
-  "url": "https://acme-v02.api.letsencrypt.org/acme/chall-v3/12520447717/scDRXA",
-  "token": "9yriok5bpLtV__m-rZ8f2tQmrfeQli0tCxSj4iNkv2Y"
-}
-```
-
-By following the URL in the JSON response, you will get more info about what went wrong.
+When validation fails, the answer in **Step 4** contains a `challenges` list with an `error` that explains what the CA saw, for example a wrong HTTP status or a DNS error. The error is also shown in the message of the failed command.
 
 ### Other tips for debugging Let’s Encrypt
 

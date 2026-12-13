@@ -1,0 +1,122 @@
+#!/bin/bash
+# info: list ACME accounts of a user
+# options: USER [FORMAT] [CA]
+#
+# example: v-list-acme-user admin json
+# example: v-list-acme-user admin shell zerossl
+#
+# This function lists the ACME accounts of a user, one per certificate
+# authority, with the account URL (KID) and key thumbprint. With CA, only
+# the account at that CA is listed.
+
+#----------------------------------------------------------#
+#                Variables & Functions                     #
+#----------------------------------------------------------#
+
+# Argument definition
+user=$1
+format=${2-shell}
+acme_ca=$3
+
+# Includes
+# shellcheck source=/etc/hestiacp/hestia.conf
+source /etc/hestiacp/hestia.conf
+# shellcheck source=/usr/local/hestia/func/main.sh
+source $HESTIA/func/main.sh
+# shellcheck source=/usr/local/hestia/func/acme.sh
+source $HESTIA/func/acme.sh
+# load config file
+source_conf "$HESTIA/conf/hestia.conf"
+
+# Account directories of the user
+account_dirs() {
+	local dir
+	for dir in "$USER_DATA"/ssl/acme/*/; do
+		[ -e "$dir/account.conf" ] || continue
+		[ -z "$acme_ca" ] || [ "$(basename "$dir")" = "$acme_ca" ] || continue
+		basename "$dir"
+	done
+}
+
+load_account() {
+	local conf
+	conf=$(tr '\n' ' ' < "$USER_DATA/ssl/acme/$1/account.conf")
+	EMAIL=$(acme_kv_get "$conf" EMAIL)
+	KID=$(acme_kv_get "$conf" KID)
+	THUMB=$(acme_kv_get "$conf" THUMB)
+	DIRECTORY=$(acme_kv_get "$conf" DIRECTORY)
+	DATE=$(acme_kv_get "$conf" DATE)
+}
+
+# JSON list function
+json_list() {
+	local ca
+	for ca in $(account_dirs); do
+		load_account "$ca"
+		jq -n --arg ca "$ca" --arg email "$EMAIL" --arg kid "$KID" --arg thumb "$THUMB" \
+			--arg dir "$DIRECTORY" --arg date "$DATE" \
+			'{($ca): {EMAIL: $email, KID: $kid, THUMB: $thumb, DIRECTORY: $dir, DATE: $date}}'
+	done | jq -s --arg user "$user" '{($user): (add // {})}'
+}
+
+# SHELL list function
+shell_list() {
+	local ca
+	echo "CA   EMAIL   THUMB   KID"
+	echo "--   -----   -----   ---"
+	for ca in $(account_dirs); do
+		load_account "$ca"
+		echo "$ca   ${EMAIL:--}   $THUMB   $KID"
+	done
+}
+
+# PLAIN list function
+plain_list() {
+	local ca
+	for ca in $(account_dirs); do
+		load_account "$ca"
+		echo -e "$ca\t$EMAIL\t$THUMB\t$KID\t$DIRECTORY\t$DATE"
+	done
+}
+
+# CSV list function
+csv_list() {
+	local ca
+	echo "CA,EMAIL,THUMB,KID,DIRECTORY,DATE"
+	for ca in $(account_dirs); do
+		load_account "$ca"
+		echo "$ca,$EMAIL,$THUMB,$KID,$DIRECTORY,$DATE"
+	done
+}
+
+#----------------------------------------------------------#
+#                    Verifications                         #
+#----------------------------------------------------------#
+
+check_args '1' "$#" 'USER [FORMAT] [CA]'
+is_format_valid 'user' 'format' 'acme_ca'
+is_object_valid 'user' 'USER' "$user"
+if [ -n "$acme_ca" ] && ! acme_ca_exists "$acme_ca"; then
+	check_result "$E_NOTEXIST" "ACME CA $acme_ca doesn't exist"
+fi
+
+# Accounts registered by Hestia 1.10 and older
+acme_account_migrate_legacy "$user"
+
+#----------------------------------------------------------#
+#                       Action                             #
+#----------------------------------------------------------#
+
+# Listing data
+case $format in
+	json) json_list ;;
+	plain) plain_list ;;
+	csv) csv_list ;;
+	shell) shell_list | column -t ;;
+esac
+
+#----------------------------------------------------------#
+#                       Hestia                             #
+#----------------------------------------------------------#
+
+exit

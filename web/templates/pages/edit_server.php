@@ -1094,6 +1094,123 @@
 							<span class="values-list-value"><?= tohtml($v_ssl_issuer) ?></span>
 						</li>
 					</ul>
+					<h3 class="u-mt20 u-mb10"><?= tohtml( _("ACME Certificate Authorities")) ?></h3>
+					<p class="u-mb10">
+						<?= tohtml( _("Certificate authorities that issue automatic SSL certificates for web and mail domains. Enabled authorities can be chosen per domain.")) ?>
+					</p>
+					<div class="u-mb20">
+						<label for="v_acme_default_ca" class="form-label">
+							<?= tohtml( _("Default Certificate Authority")) ?>
+						</label>
+						<select class="form-select" name="v_acme_default_ca" id="v_acme_default_ca">
+							<?php foreach ($v_acme_cas as $ca_id => $ca) { ?>
+								<?php if ($ca["READY"] == "yes" || $ca["DEFAULT"] == "yes") { ?>
+									<option value="<?= tohtml($ca_id) ?>" <?= $ca["DEFAULT"] == "yes" ? "selected" : "" ?>>
+										<?= tohtml($ca["NAME"]) ?>
+									</option>
+								<?php } ?>
+							<?php } ?>
+						</select>
+					</div>
+					<?php foreach ($v_acme_cas as $ca_id => $ca) { ?>
+						<details class="collapse u-mb10">
+							<summary class="collapse-header">
+								<?= tohtml($ca["NAME"]) ?>
+								<?php if ($ca["DEFAULT"] == "yes") { ?>(<?= tohtml( _("default")) ?>)<?php } ?>
+								<?php if ($ca["READY"] != "yes") { ?>
+									– <?= tohtml( _("needs EAB credentials")) ?>
+								<?php } ?>
+							</summary>
+							<div class="collapse-content">
+								<p class="u-mb10 u-console"><?= tohtml($ca["DIRECTORY"]) ?></p>
+								<div class="form-check u-mb10">
+									<input class="form-check-input" type="checkbox" name="v_acme[<?= tohtml($ca_id) ?>][enabled]" id="v_acme_<?= tohtml($ca_id) ?>_enabled" <?= $ca["ENABLED"] == "yes" ? "checked" : "" ?>>
+									<label for="v_acme_<?= tohtml($ca_id) ?>_enabled">
+										<?= tohtml( _("Users can choose this authority")) ?>
+									</label>
+								</div>
+								<div class="u-mb10">
+									<label for="v_acme_<?= tohtml($ca_id) ?>_eab_kid" class="form-label">
+										<?= tohtml( _("EAB Key ID")) ?>
+										<?php if ($ca["EAB_REQUIRED"] != "yes") { ?>
+											<span class="optional">(<?= tohtml( _("Optional")) ?>)</span>
+										<?php } ?>
+									</label>
+									<input type="text" class="form-control" name="v_acme[<?= tohtml($ca_id) ?>][eab_kid]" id="v_acme_<?= tohtml($ca_id) ?>_eab_kid" value="<?= tohtml($ca["EAB_KID"]) ?>">
+								</div>
+								<div class="u-mb10">
+									<label for="v_acme_<?= tohtml($ca_id) ?>_eab_hmac_key" class="form-label">
+										<?= tohtml( _("EAB HMAC Key")) ?>
+										<?php if ($ca["EAB_CONFIGURED"] == "yes") { ?>
+											<span class="optional">(<?= tohtml( _("set, leave empty to keep")) ?>)</span>
+										<?php } ?>
+									</label>
+									<input type="password" class="form-control" name="v_acme[<?= tohtml($ca_id) ?>][eab_hmac_key]" id="v_acme_<?= tohtml($ca_id) ?>_eab_hmac_key" value="" autocomplete="new-password">
+								</div>
+								<div class="u-mb10">
+									<label for="v_acme_<?= tohtml($ca_id) ?>_preferred_chain" class="form-label">
+										<?= tohtml( _("Preferred Chain")) ?>
+										<span class="optional">(<?= tohtml( _("common name of the root")) ?>)</span>
+									</label>
+									<input type="text" class="form-control" name="v_acme[<?= tohtml($ca_id) ?>][preferred_chain]" id="v_acme_<?= tohtml($ca_id) ?>_preferred_chain" value="<?= tohtml($ca["PREFERRED_CHAIN"]) ?>">
+								</div>
+								<div class="u-mb10">
+									<label for="v_acme_<?= tohtml($ca_id) ?>_ca_bundle" class="form-label">
+										<?= tohtml( _("CA Bundle")) ?>
+										<span class="optional">(<?= tohtml( _("path to a PEM file, for internal CAs")) ?>)</span>
+									</label>
+									<input type="text" class="form-control" name="v_acme[<?= tohtml($ca_id) ?>][ca_bundle]" id="v_acme_<?= tohtml($ca_id) ?>_ca_bundle" value="<?= tohtml($ca["CA_BUNDLE"]) ?>">
+								</div>
+								<?php if ($ca_id != "letsencrypt" && $ca["DEFAULT"] != "yes") { ?>
+									<div class="form-check u-mb10">
+										<input class="form-check-input" type="checkbox" name="v_acme[<?= tohtml($ca_id) ?>][delete]" id="v_acme_<?= tohtml($ca_id) ?>_delete">
+										<label for="v_acme_<?= tohtml($ca_id) ?>_delete">
+											<?= tohtml( _("Delete this authority")) ?>
+										</label>
+									</div>
+								<?php } ?>
+							</div>
+						</details>
+					<?php } ?>
+					<details class="collapse u-mb10">
+						<summary class="collapse-header">
+							<?= tohtml( _("Add Certificate Authority")) ?>
+						</summary>
+						<div class="collapse-content">
+							<div class="u-mb10">
+								<label for="v_acme_new_id" class="form-label"><?= tohtml( _("ID")) ?> <span class="optional">(a-z, 0-9, -)</span></label>
+								<input type="text" class="form-control" name="v_acme_new_id" id="v_acme_new_id" value="">
+							</div>
+							<div class="u-mb10">
+								<label for="v_acme_new_name" class="form-label"><?= tohtml( _("Name")) ?></label>
+								<input type="text" class="form-control" name="v_acme_new_name" id="v_acme_new_name" value="">
+							</div>
+							<div class="u-mb10">
+								<label for="v_acme_new_directory" class="form-label"><?= tohtml( _("ACME Directory URL")) ?></label>
+								<input type="url" class="form-control" name="v_acme_new_directory" id="v_acme_new_directory" value="" placeholder="https://">
+							</div>
+							<div class="u-mb10">
+								<label for="v_acme_new_caa" class="form-label">
+									<?= tohtml( _("CAA Domain")) ?>
+									<span class="optional">(<?= tohtml( _("Optional")) ?>)</span>
+								</label>
+								<input type="text" class="form-control" name="v_acme_new_caa" id="v_acme_new_caa" value="">
+							</div>
+							<div class="u-mb10">
+								<label for="v_acme_new_ca_bundle" class="form-label">
+									<?= tohtml( _("CA Bundle")) ?>
+									<span class="optional">(<?= tohtml( _("Optional")) ?>)</span>
+								</label>
+								<input type="text" class="form-control" name="v_acme_new_ca_bundle" id="v_acme_new_ca_bundle" value="">
+							</div>
+							<div class="form-check u-mb10">
+								<input class="form-check-input" type="checkbox" name="v_acme_new_eab_required" id="v_acme_new_eab_required">
+								<label for="v_acme_new_eab_required">
+									<?= tohtml( _("Requires External Account Binding (EAB)")) ?>
+								</label>
+							</div>
+						</div>
+					</details>
 				</div>
 			</details>
 

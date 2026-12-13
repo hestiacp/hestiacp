@@ -1,0 +1,97 @@
+#!/bin/bash
+# info: add ACME certificate authority
+# options: ID NAME DIRECTORY [CAA] [EAB_REQUIRED] [CA_BUNDLE]
+#
+# example: v-add-sys-acme-ca step-ca 'Internal CA' https://ca.example.lan/acme/acme/directory '' no /etc/ssl/internal-root.pem
+# example: v-add-sys-acme-ca sslcom SSL.com https://acme.ssl.com/sslcom-dv-ecc ssl.com yes
+#
+# This function adds an ACME certificate authority for v-add-acme-domain.
+# DIRECTORY is the CA's ACME directory URL (https). CAA is the domain the CA
+# uses in DNS CAA records; when set, Hestia adds a CAA record for zones it
+# hosts. CA_BUNDLE is a PEM file with the root certificate used to verify the
+# CA's server, for internal CAs. Set EAB credentials with
+# v-change-sys-acme-ca ID EAB_KID / EAB_HMAC_KEY.
+
+#----------------------------------------------------------#
+#                Variables & Functions                     #
+#----------------------------------------------------------#
+
+# Argument definition
+acme_ca=$1
+name=$2
+directory=$3
+caa=$4
+eab_required=${5:-no}
+ca_bundle=$6
+
+# Includes
+# shellcheck source=/etc/hestiacp/hestia.conf
+source /etc/hestiacp/hestia.conf
+# shellcheck source=/usr/local/hestia/func/main.sh
+source $HESTIA/func/main.sh
+# shellcheck source=/usr/local/hestia/func/acme.sh
+source $HESTIA/func/acme.sh
+# load config file
+source_conf "$HESTIA/conf/hestia.conf"
+
+#----------------------------------------------------------#
+#                    Verifications                         #
+#----------------------------------------------------------#
+
+check_args '3' "$#" 'ID NAME DIRECTORY [CAA] [EAB_REQUIRED] [CA_BUNDLE]'
+is_format_valid 'acme_ca'
+is_boolean_format_valid "$eab_required" 'eab_required'
+if acme_ca_exists "$acme_ca"; then
+	check_result "$E_EXISTS" "ACME CA $acme_ca already exists"
+fi
+if ! [[ "$name" =~ ^[[:alnum:]][[:alnum:]\ ._()\&+-]{0,63}$ ]]; then
+	check_result "$E_INVALID" "invalid name format :: $name"
+fi
+if ! [[ "$directory" =~ ^https://[[:alnum:].:_/%~+=-]+$ ]]; then
+	check_result "$E_INVALID" "invalid directory URL, it must start with https:// :: $directory"
+fi
+if [ -n "$caa" ]; then
+	is_domain_format_valid "$caa" 'caa'
+fi
+if [ -n "$ca_bundle" ]; then
+	if [ ! -f "$ca_bundle" ] || ! openssl x509 -in "$ca_bundle" -noout 2> /dev/null; then
+		check_result "$E_NOTEXIST" "CA bundle $ca_bundle is not a PEM certificate file"
+	fi
+	acme_is_safe_value "$ca_bundle" || check_result "$E_INVALID" "invalid CA bundle path"
+fi
+
+# Perform verification if read-only mode is enabled
+check_hestia_demo_mode
+
+#----------------------------------------------------------#
+#                       Action                             #
+#----------------------------------------------------------#
+
+ACME_CA_ID=$acme_ca
+ACME_CA_NAME=$name
+ACME_CA_DIRECTORY=$directory
+ACME_CA_CAA=$caa
+ACME_CA_EAB_REQUIRED=$eab_required
+ACME_CA_EAB_KID=''
+ACME_CA_EAB_HMAC_KEY=''
+ACME_CA_CA_BUNDLE=$ca_bundle
+ACME_CA_PREFERRED_CHAIN=''
+ACME_CA_ENABLED='yes'
+
+# Check that the directory answers
+if ! acme_directory_load; then
+	check_result "$E_CONNECT" "$ACME_ERROR"
+fi
+
+acme_ca_save
+check_result $? "Unable to save ACME CA $acme_ca"
+
+#----------------------------------------------------------#
+#                       Hestia                             #
+#----------------------------------------------------------#
+
+# Logging
+$BIN/v-log-action "system" "Info" "System" "ACME CA added (ID: $acme_ca, Directory: $directory)."
+log_event "$OK" "$ARGUMENTS"
+
+exit

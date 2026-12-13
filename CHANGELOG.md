@@ -9,9 +9,16 @@ All notable changes to this project will be documented in this file.
 - Add an HTTP/3 (QUIC) option for web domains with SSL (`v-add-web-domain-ssl-http3`, `v-delete-web-domain-ssl-http3`, and a checkbox in the web domain settings). It works with every nginx web and proxy template, including custom ones, and on the IPv4 and IPv6 address of the domain
 - Add an HTTP/3 (QUIC) option for webmail of mail domains with SSL (`v-add-mail-domain-ssl-http3`, `v-delete-mail-domain-ssl-http3`, and a checkbox in the mail domain settings). It works with every webmail client
 - Show whether HTTP/3 is enabled (`SSL_HTTP3`) in `v-list-web-domain`, `v-list-web-domains`, `v-list-mail-domain` and `v-list-mail-domains`
+- Add support for any ACME certificate authority, such as ZeroSSL, Google Trust Services or an internal CA. `v-add-letsencrypt-domain` (also available as `v-add-acme-domain`) takes an optional CA, reads the endpoints from the CA's directory, supports External Account Binding (EAB), ACME Renewal Information (ARI), preferred chains and a custom CA bundle, keeps one account per CA and adds CAA records without removing existing ones
+- Add `v-list-sys-acme-ca`, `v-add-sys-acme-ca`, `v-change-sys-acme-ca`, `v-delete-sys-acme-ca`, `v-change-sys-acme-default-ca`, `v-add-acme-user` and `v-list-acme-user`, and a certificate authority setting in the server settings and in the web and mail domain settings
 
 ### Changes
 
+- Renew ACME certificates when the CA's renewal information (ARI) says so, or when less than a third of their lifetime is left, instead of 30 days before they expire, so shorter certificate lifetimes keep working
+- ACME accounts are stored per CA in `$USER_DATA/ssl/acme/<ca>/`. Existing accounts in `le.conf` are copied there the first time they are used
+- `v-list-letsencrypt-user` is deprecated and now the same as `v-list-acme-user`, which lists the accounts of a user per CA. EXPONENT and MODULUS are no longer shown
+- Remove `LE_STAGING`. Test servers add the Let's Encrypt staging environment as a CA and make it the default with `v-change-sys-acme-default-ca`; the upgrade does this for servers that had `LE_STAGING` enabled
+- The ACME client no longer disables certificate verification (`curl --insecure`) and no longer removes CAA records created by the user
 - Remove the `wordpress-http3`, `wordpress-disable-xmlrpc-http3` and `wordpress_mu_subdir-http3` templates from new installations. Use the matching template without `-http3` with the HTTP/3 option instead. Existing servers keep their copies, which are no longer updated
 
 ### Bugfixes

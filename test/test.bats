@@ -1280,6 +1280,14 @@ function stats_ordinary_login() {
     validate_web_domain $user $domain 'This site is currently suspended'
 	validate_web_domain $user $domain 'This site is currently suspended' 'php-test.php'
 	rm $HOMEDIR/$user/web/$domain/public_html/php-test.php
+
+    # The suspension page is sent with 503 and Retry-After, so it is not indexed
+    local domain_ip=$(get_real_ip "$(get_object_value 'web' 'DOMAIN' "$domain" '$IP')")
+    run curl --silent --show-error --include --resolve "${domain}:80:${domain_ip}" "http://${domain}/some/page"
+    assert_success
+    assert_output --partial '503 Service'
+    assert_output --partial 'Retry-After: 86400'
+    assert_output --partial 'This site is currently suspended'
 }
 
 @test "WEB: Unsuspend web domain" {

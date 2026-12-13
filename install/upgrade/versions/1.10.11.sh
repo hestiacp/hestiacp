@@ -358,3 +358,18 @@ for restic_conf in "$HESTIA"/data/users/*/restic.conf; do
 	fi
 done
 unset restic_conf
+
+# Compose HTML messages by default in Roundcube, unless an admin already set htmleditor
+if [[ -f /etc/roundcube/config.inc.php ]]; then
+	if ! grep -qE "^[[:space:]]*\\\$config\[[\"']htmleditor[\"']\]" /etc/roundcube/config.inc.php; then
+		echo "[ * ] Setting Roundcube to compose HTML messages by default..."
+		if grep -qE '^[[:space:]]*\?>[[:space:]]*$' /etc/roundcube/config.inc.php; then
+			# Insert before the closing PHP tag
+			sed -i --follow-symlinks '/^[[:space:]]*?>[[:space:]]*$/i \
+// Compose HTML messages by default, except when replying to plain text messages\
+$config["htmleditor"] = 4;' /etc/roundcube/config.inc.php
+		else
+			printf '\n// Compose HTML messages by default, except when replying to plain text messages\n$config["htmleditor"] = 4;\n' >> /etc/roundcube/config.inc.php
+		fi
+	fi
+fi

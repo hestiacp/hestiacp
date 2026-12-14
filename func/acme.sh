@@ -740,9 +740,9 @@ acme_caa_allow() {
 
 # Some CAs validate domains in advance, outside ACME: they check a DNS record
 # with a value that belongs to the CA account (for example
-# "_dnsauth CNAME <hash>.<ca domain>") and then mark the ACME authorizations
-# of the domain as valid. The record is set per CA with DCV_NAME, DCV_TYPE
-# and DCV_VALUE.
+# "_dnsauth CNAME <hash>.<ca domain>", or a TXT record at the zone apex) and
+# then mark the ACME authorizations of the domain as valid. The record is set
+# per CA with DCV_NAME ("@" for the apex), DCV_TYPE and DCV_VALUE.
 
 # Whether the loaded CA uses a pre-validation record
 acme_dcv_enabled() {
@@ -787,18 +787,22 @@ acme_dcv_ensure() {
 		echo 'external'
 		return 0
 	}
-	have=$(printf '%s' "$records" | jq -r --arg name "$ACME_CA_DCV_NAME" --arg zone "$zone" '
+	# Values of the records at the name: a CNAME can't share its name with
+	# any other record, TXT records can (several TXT records at the apex)
+	have=$(printf '%s' "$records" | jq -r --arg name "$ACME_CA_DCV_NAME" --arg zone "$zone" --arg type "$ACME_CA_DCV_TYPE" '
 		[.[] | select((.RECORD | ascii_downcase) as $r
-			| $r == $name or $r == ($name + "." + $zone) or $r == ($name + "." + $zone + "."))
+			| if $name == "@" then $r == "@" or $r == "" or $r == $zone or $r == ($zone + ".")
+			else $r == $name or $r == ($name + "." + $zone) or $r == ($name + "." + $zone + ".") end)
+			| select($type == "CNAME" or (.TYPE | ascii_upcase) == "TXT")
 			| .VALUE | ascii_downcase | rtrimstr(".") | ltrimstr("\"") | rtrimstr("\"")] | .[]')
-	if [ -z "$have" ]; then
+	if printf '%s\n' "$have" | grep -qxF -- "$want"; then
+		echo "exists $zone"
+	elif [ -z "$have" ] || [ "$ACME_CA_DCV_TYPE" = 'TXT' ]; then
 		if "$BIN/v-add-dns-record" "$user" "$zone" "$ACME_CA_DCV_NAME" "$ACME_CA_DCV_TYPE" "$ACME_CA_DCV_VALUE" > /dev/null; then
 			echo "added $zone"
 		else
 			echo "conflict $zone"
 		fi
-	elif printf '%s\n' "$have" | grep -qxF -- "$want"; then
-		echo "exists $zone"
 	else
 		echo "conflict $zone $(printf '%s' "$have" | head -n1)"
 	fi

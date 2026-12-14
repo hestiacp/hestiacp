@@ -1169,7 +1169,7 @@
 										<?= tohtml( _("Validation Record Name")) ?>
 										<span class="optional">(<?= tohtml( _("Optional")) ?>)</span>
 									</label>
-									<input type="text" class="form-control" name="v_acme[<?= tohtml($ca_id) ?>][dcv_name]" id="v_acme_<?= tohtml($ca_id) ?>_dcv_name" value="<?= tohtml($ca["DCV_NAME"] ?? "") ?>" placeholder="_dnsauth">
+									<input type="text" class="form-control" name="v_acme[<?= tohtml($ca_id) ?>][dcv_name]" id="v_acme_<?= tohtml($ca_id) ?>_dcv_name" value="<?= tohtml($ca["DCV_NAME"] ?? "") ?>" placeholder="<?= tohtml( _("e.g. _dnsauth, or @ for the zone apex")) ?>">
 								</div>
 								<div class="u-mb10">
 									<label for="v_acme_<?= tohtml($ca_id) ?>_dcv_type" class="form-label">

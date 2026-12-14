@@ -18,8 +18,9 @@
 # PREFERRED_CHAIN is the common name of the root the chain should end at.
 # DCV_NAME, DCV_TYPE (CNAME or TXT) and DCV_VALUE are the DNS record a CA
 # checks to validate domains in advance, the same for every domain of the CA
-# account (for example _dnsauth CNAME <value>). Hestia adds it to zones it
-# hosts before requesting a certificate. DCV_NAME defaults to _dnsauth.
+# account (for example _dnsauth CNAME <value>). DCV_NAME "@" is the zone
+# apex, for TXT records only. Hestia adds the record to zones it hosts before
+# requesting a certificate. DCV_NAME defaults to _dnsauth.
 
 #----------------------------------------------------------#
 #                Variables & Functions                     #
@@ -94,14 +95,20 @@ case "$key" in
 		;;
 	DCV_NAME)
 		value=${value,,}
-		if [ -n "$value" ] && ! [[ "$value" =~ ^[_a-z0-9]([_a-z0-9.-]{0,61}[a-z0-9])?$ ]]; then
+		if [ -n "$value" ] && [ "$value" != '@' ] && ! [[ "$value" =~ ^[_a-z0-9]([_a-z0-9.-]{0,61}[a-z0-9])?$ ]]; then
 			check_result "$E_INVALID" "invalid DCV record name format :: $value"
+		fi
+		if [ "$value" = '@' ] && [ "${ACME_CA_DCV_TYPE:-CNAME}" = 'CNAME' ]; then
+			check_result "$E_INVALID" "a CNAME record can't be at the zone apex (@), set DCV_TYPE to TXT first"
 		fi
 		;;
 	DCV_TYPE)
 		value=${value^^}
 		if [ -n "$value" ] && [ "$value" != 'CNAME' ] && [ "$value" != 'TXT' ]; then
 			check_result "$E_INVALID" "DCV record type must be CNAME or TXT :: $value"
+		fi
+		if [ "$value" = 'CNAME' ] && [ "$ACME_CA_DCV_NAME" = '@' ]; then
+			check_result "$E_INVALID" "a CNAME record can't be at the zone apex (@)"
 		fi
 		;;
 	DCV_VALUE)

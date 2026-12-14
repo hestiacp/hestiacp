@@ -74,6 +74,16 @@ v-change-sys-acme-ca myca DCV_NAME _dnsauth # default
 v-change-sys-acme-ca myca DCV_TYPE CNAME    # or TXT
 ```
 
+The record name and type differ per CA: check the CA's instructions. For a TXT record at the zone apex, set the type first and use `@` as the name:
+
+```bash
+v-change-sys-acme-ca myca DCV_TYPE TXT
+v-change-sys-acme-ca myca DCV_NAME @
+v-change-sys-acme-ca myca DCV_VALUE example-ca-domain-verification=0123abcd
+```
+
+Existing TXT records at the same name, such as SPF, are kept. CAs that give every domain its own record name or value are not supported: add those records yourself.
+
 When Hestia hosts the DNS zone of a domain, it adds the record before requesting a certificate. The record is never removed, because the CA checks it again later. For zones hosted elsewhere, add the record yourself; the domain settings show it when the CA is selected. The CA can take some time to check a new record, so the first request may fail: try again later.
 
 The record belongs to the server wide account of the CA. Users with their own EAB credentials (`v-add-acme-user`) have their own account at the CA, with a different record.

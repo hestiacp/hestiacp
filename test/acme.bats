@@ -212,6 +212,9 @@ function setup() {
     assert_failure $E_INVALID
     run v-change-sys-acme-ca $ca DCV_VALUE 'not a domain!'
     assert_failure $E_INVALID
+    # CNAME can't be at the apex
+    run v-change-sys-acme-ca $ca DCV_NAME '@'
+    assert_failure $E_INVALID
 }
 
 @test "[ DNS ] Pre-validation record is added once and kept" {
@@ -231,6 +234,34 @@ function setup() {
     assert_output --partial '4b121cd89407a55a7b26e377ca2dd92f.pebble.test.'
 
     run v-change-sys-acme-ca $ca DCV_VALUE ''
+    assert_success
+}
+
+@test "[ DNS ] Pre-validation TXT record at the apex keeps other TXT records" {
+    run v-change-sys-acme-ca $ca DCV_TYPE TXT
+    assert_success
+    run v-change-sys-acme-ca $ca DCV_NAME '@'
+    assert_success
+    run v-change-sys-acme-ca $ca DCV_VALUE 'pebble-domain-verification=0123abcd'
+    assert_success
+    run v-add-dns-record $user $zone '@' TXT 'v=spf1 -all'
+    assert_success
+
+    run v-add-acme-domain $user $zone "*.$zone" '' ecdsa-256 $ca
+    assert_success
+    run v-add-acme-domain $user $zone "*.$zone" '' ecdsa-256 $ca
+    assert_success
+
+    run bash -c "v-list-dns-records $user $zone plain | grep -c 'pebble-domain-verification=0123abcd'"
+    assert_output '1'
+    run v-list-dns-records $user $zone plain
+    assert_output --partial 'v=spf1 -all'
+
+    run v-change-sys-acme-ca $ca DCV_VALUE ''
+    assert_success
+    run v-change-sys-acme-ca $ca DCV_NAME ''
+    assert_success
+    run v-change-sys-acme-ca $ca DCV_TYPE CNAME
     assert_success
 }
 

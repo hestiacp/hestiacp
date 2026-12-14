@@ -56,7 +56,13 @@ v-change-sys-acme-ca google USERS 'bob,alice'
 v-change-sys-acme-ca google USERS '' # every user again
 ```
 
-In the web interface, this is the **Allowed Users** field of the CA. The default CA can't be limited, and a limited CA can't become the default. When the last user of the list is deleted, the CA is disabled and its list set to `-` (no user), so a new user with the same name does not get access. Certificates of a user who is taken off the list are not renewed at that CA: the renewal fails and the admin is notified, until the domain is moved to another CA.
+In the web interface, this is the **Allowed Users** field of the CA. The default CA can't be limited, and a limited CA can't become the default. When the last user of the list is deleted, the CA is disabled and its list set to `-` (no user), so a new user with the same name does not get access. Certificates of a user who is taken off the list are renewed at the server default CA from then on, see below.
+
+### Backups and moving to another server
+
+A user backup holds the user's ACME accounts and their own EAB credentials, but not the CA list of the server (custom CAs, server wide EAB credentials, `USERS`). When a backup is restored, a web or mail domain whose CA does not exist on the new server, or that the user can't use there, is moved to the server default CA; the restore log says which. The restored certificate is kept until it is due for renewal.
+
+The renewal run does the same for any domain whose CA has become unavailable to its user, and emails the admin the list of domains it moved. In both cases the user and the admin get a panel notification naming the missing CA. To move a domain back, add the CA (or allow the user) and pick it again in the domain settings.
 
 ### Requesting a certificate
 

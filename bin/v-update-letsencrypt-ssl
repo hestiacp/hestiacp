@@ -11,6 +11,9 @@
 # that issued them says so, or when less than a third of their lifetime is
 # left. Certificates from Hestia 1.10 and older (no ACME_CA) are renewed at
 # Let's Encrypt.
+# When the CA of a domain doesn't exist on this server (a restored backup),
+# or the user can no longer use it, the certificate is renewed at the server
+# default CA and the admin is told.
 
 #----------------------------------------------------------#
 #                Variables & Functions                     #
@@ -38,8 +41,9 @@ check_hestia_demo_mode
 # Force UTF-8 so idn2 can handle non-ASCII domains
 export LC_ALL=C.UTF-8
 
-# Renewal failures to report to the admin at the end of the run
+# Renewal failures and CA changes to report to the admin at the end of the run
 le_failures=''
+le_switches=''
 
 # Retry policy for failed renewals, based on the time the certificate has
 # left rather than on a number of attempts: renewal starts when a third of
@@ -120,12 +124,49 @@ acme_should_renew() {
 	echo "$answer"
 }
 
+# CA to renew at: the domain's CA, or the server default when that CA is not
+# on this server or the user can't use it. Sets renew_ca and ca_note.
+# Usage: renewal_ca USER CA
+renewal_ca() {
+	renew_ca=$(acme_usable_ca "$1" "$2")
+	ca_note=''
+	if [ "$renew_ca" != "$2" ]; then
+		ca_note="CA $2 is not available for $1 on this server, using the server default $renew_ca"
+	fi
+}
+
+# Whether the certificate is due, at the CA it will be renewed at. A
+# certificate of another CA has no renewal information there: use its
+# lifetime. Usage: renewal_due CRT
+renewal_due() {
+	if [ -n "$ca_note" ]; then
+		acme_lifetime_should_renew "$1"
+	else
+		acme_should_renew "$renew_ca" "$1"
+	fi
+}
+
+# Tell the admin and the user that a domain moved to another CA: logged and
+# emailed now, a panel notification per user once their domains are done
+# Usage: renewal_switched TYPE USER DOMAIN OLD_CA
+renewal_switched() {
+	$BIN/v-log-action "$2" "Warning" "Web" "SSL certificate CA changed to $renew_ca (Domain: $3)."
+	user_moved+="$3 $4
+"
+	le_switches+="Domain: $3 ($1)
+User: $2
+$ca_note
+
+"
+}
+
 # Set LE counter
 lecounter=0
 
 # Checking user certificates
 for user in $("$BIN/v-list-users" list); do
 	USER_DATA=$HESTIA/data/users/$user
+	user_moved=''
 
 	for domain in $(search_objects 'web' 'LETSENCRYPT' 'yes' 'DOMAIN'); do
 		# Clear any keys related to web domains
@@ -144,7 +185,8 @@ for user in $("$BIN/v-list-users" list); do
 		crt_data=$(openssl x509 -text -in $USER_DATA/ssl/$domain.crt)
 		unset ACME_CA
 		domain_ca=$(acme_domain_ca "$(get_object_value 'web' 'DOMAIN' "$domain" '$ACME_CA')" yes)
-		if [ "$(acme_should_renew "$domain_ca" "$USER_DATA/ssl/$domain.crt")" = 'yes' ]; then
+		renewal_ca "$user" "$domain_ca"
+		if [ "$(renewal_due "$USER_DATA/ssl/$domain.crt")" = 'yes' ]; then
 			if [ $lecounter -gt 0 ]; then
 				sleep 10
 			fi
@@ -194,10 +236,12 @@ for user in $("$BIN/v-list-users" list); do
 			# Domains created before SSL_KEY_ALGO existed fall back to
 			# rsa so renewals never silently switch an existing cert
 			# to ecdsa.
-			msg=$($BIN/v-add-acme-domain "$user" "$domain" "$aliases" "" "${SSL_KEY_ALGO:-rsa}" "$domain_ca")
+			msg=$($BIN/v-add-acme-domain "$user" "$domain" "$aliases" "" "${SSL_KEY_ALGO:-rsa}" "$renew_ca")
 			if [ $? -ne 0 ]; then
-				renewal_failed "web" "$user" "$domain" "$msg" "$fail_counter" "$days_left"
+				renewal_failed "web" "$user" "$domain" "${ca_note:+$ca_note
+}$msg" "$fail_counter" "$days_left"
 			else
+				[ -n "$ca_note" ] && renewal_switched "web" "$user" "$domain" "$domain_ca"
 				# Reset fail counter to 0
 				if [[ -n "$fail_counter" ]]; then
 					update_object_value 'web' 'DOMAIN' "$domain" '$LETSENCRYPT_FAIL_COUNT' '0'
@@ -235,7 +279,8 @@ for user in $("$BIN/v-list-users" list); do
 		fi
 		unset ACME_CA
 		domain_ca=$(acme_domain_ca "$(get_object_value 'mail' 'DOMAIN' "$domain" '$ACME_CA')" yes)
-		if [ "$(acme_should_renew "$domain_ca" "$mail_crt")" = 'yes' ]; then
+		renewal_ca "$user" "$domain_ca"
+		if [ "$(renewal_due "$mail_crt")" = 'yes' ]; then
 			if [ $lecounter -gt 0 ]; then
 				sleep 10
 			fi
@@ -247,10 +292,12 @@ for user in $("$BIN/v-list-users" list); do
 			unset SSL_KEY_ALGO
 			mail_key_algo="$(get_object_value 'mail' 'DOMAIN' "$domain" '$SSL_KEY_ALGO')"
 
-			msg=$($BIN/v-add-acme-domain "$user" "$domain" "" "yes" "${mail_key_algo:-rsa}" "$domain_ca")
+			msg=$($BIN/v-add-acme-domain "$user" "$domain" "" "yes" "${mail_key_algo:-rsa}" "$renew_ca")
 			if [ $? -ne 0 ]; then
-				renewal_failed "mail" "$user" "$domain" "$msg" "$fail_counter" "$days_left"
+				renewal_failed "mail" "$user" "$domain" "${ca_note:+$ca_note
+}$msg" "$fail_counter" "$days_left"
 			else
+				[ -n "$ca_note" ] && renewal_switched "mail" "$user" "$domain" "$domain_ca"
 				# Reset fail counter to 0
 				if [[ -n "$fail_counter" ]]; then
 					update_object_value 'mail' 'DOMAIN' "$domain" '$LETSENCRYPT_FAIL_COUNT' '0'
@@ -260,21 +307,38 @@ for user in $("$BIN/v-list-users" list); do
 		fi
 	done
 
+	# Panel notification for the user and the admin about domains that moved CA
+	if [ -n "$user_moved" ]; then
+		acme_notify_ca_moved "$user" "$user_moved"
+	fi
 done
 
-# Send one summary email to the admin if any renewal failed
-if [ -n "$le_failures" ]; then
+# Send one summary email to the admin if any renewal failed or changed CA
+if [ -n "$le_failures" ] || [ -n "$le_switches" ]; then
 	email=$("$BIN/v-list-user" "$ROOT_USER" json | jq -r '.[].CONTACT')
 	if [ -n "$email" ]; then
-		subj="$(hostname): SSL certificate renewal failed"
+		if [ -n "$le_failures" ]; then
+			subj="$(hostname): SSL certificate renewal failed"
+		else
+			subj="$(hostname): SSL certificates renewed at another CA"
+		fi
 		{
-			echo "The following SSL certificates could not be renewed:"
-			echo
 			# The mail is sent as HTML: escape the error messages
-			echo -n "$le_failures" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'
-			echo "Renewal is retried daily while a certificate is valid, and weekly for up to $retry_expired_max days after it expired."
-			echo "You get this email for the first failure, and daily once a certificate has a week or less left."
-			echo
+			if [ -n "$le_failures" ]; then
+				echo "The following SSL certificates could not be renewed:"
+				echo
+				echo -n "$le_failures" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'
+				echo "Renewal is retried daily while a certificate is valid, and weekly for up to $retry_expired_max days after it expired."
+				echo "You get this email for the first failure, and daily once a certificate has a week or less left."
+				echo
+			fi
+			if [ -n "$le_switches" ]; then
+				echo "The following SSL certificates were renewed at the server default CA, because their CA is not available on this server or for their user:"
+				echo
+				echo -n "$le_switches" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'
+				echo "Add the CA with v-add-sys-acme-ca, or allow the user, and pick it again in the domain settings to move them back."
+				echo
+			fi
 			echo "--"
 			echo "Hestia Control Panel"
 			echo "$(hostname)"

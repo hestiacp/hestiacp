@@ -145,6 +145,22 @@ exec(HESTIA_CMD . "v-list-sys-php json", $output, $return_var);
 $php_versions = json_decode(implode("", $output), true);
 unset($output);
 
+// ACME CAs for which the user can enter own EAB credentials
+function acme_user_eab_cas($username) {
+	$cas = [];
+	foreach (acme_ca_list($username) as $ca_id => $ca) {
+		if (
+			($ca["USER_EAB"] ?? "no") == "yes" &&
+			$ca["ENABLED"] == "yes" &&
+			($ca["ALLOWED"] ?? "no") == "yes"
+		) {
+			$cas[$ca_id] = $ca;
+		}
+	}
+	return $cas;
+}
+$v_acme_user_cas = acme_user_eab_cas($v_username);
+
 // Check POST request
 if (!empty($_POST["save"]) && $read_only !== true) {
 	// Check token
@@ -564,6 +580,58 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 				$v_ns7 = str_replace("'", "", $v_ns7);
 				$v_ns8 = str_replace("'", "", $v_ns8);
 			}
+		}
+	}
+
+	// Own EAB credentials for ACME CAs. The HMAC key is never shown: an empty
+	// field keeps the stored credentials. New credentials register a new
+	// account at the CA, so they are checked right away.
+	$acme_eab_changed = false;
+	$acme_eab_post = is_array($_POST["v_acme_eab"] ?? null) ? $_POST["v_acme_eab"] : [];
+	foreach ($v_acme_user_cas as $ca_id => $ca) {
+		if (!empty($_SESSION["error_msg"])) {
+			break;
+		}
+		$ca_post = is_array($acme_eab_post[$ca_id] ?? null) ? $acme_eab_post[$ca_id] : [];
+		$eab_kid = trim((string) ($ca_post["kid"] ?? ""));
+		$eab_hmac = trim((string) ($ca_post["hmac_key"] ?? ""));
+		if ($eab_hmac === "" && $eab_kid === ($ca["USER_EAB_KID"] ?? "")) {
+			continue;
+		}
+		if ($eab_kid === "" || $eab_hmac === "") {
+			$_SESSION["error_msg"] = sprintf(
+				_("Enter both the EAB Key ID and the EAB HMAC Key for %s."),
+				$ca["NAME"],
+			);
+			break;
+		}
+		exec(
+			HESTIA_CMD .
+				"v-add-acme-user " .
+				quoteshellarg($v_username) .
+				" " .
+				quoteshellarg($ca_id) .
+				" " .
+				quoteshellarg($eab_kid) .
+				" " .
+				quoteshellarg($eab_hmac),
+			$output,
+			$return_var,
+		);
+		check_return_code($return_var, $output);
+		unset($output);
+		$acme_eab_changed = true;
+	}
+	if ($acme_eab_changed) {
+		exec(
+			HESTIA_CMD . "v-list-sys-acme-ca json " . quoteshellarg($v_username),
+			$output,
+			$return_var,
+		);
+		$acme_list = json_decode(implode("", $output), true) ?: [];
+		unset($output);
+		foreach ($v_acme_user_cas as $ca_id => $ca) {
+			$v_acme_user_cas[$ca_id] = $acme_list[$ca_id] ?? $ca;
 		}
 	}
 

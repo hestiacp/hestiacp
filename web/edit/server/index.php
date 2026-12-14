@@ -1959,6 +1959,9 @@ if (!empty($_POST["save"])) {
 				"DCV_TYPE" => strtoupper(trim($ca_post["dcv_type"] ?? "CNAME")),
 				"DCV_NAME" => trim($ca_post["dcv_name"] ?? ""),
 				"DCV_VALUE" => trim($ca_post["dcv_value"] ?? ""),
+				"USER_EAB" => !empty($ca_post["user_eab"]) ? "yes" : "no",
+				// Same form as v-change-sys-acme-ca stores: sorted, comma separated
+				"USERS" => acme_normalize_users($ca_post["users"] ?? ""),
 			];
 			// The HMAC key is never shown: an empty field keeps the stored one
 			if (trim($ca_post["eab_hmac_key"] ?? "") !== "") {

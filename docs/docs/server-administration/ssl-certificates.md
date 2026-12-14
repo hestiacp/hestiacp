@@ -39,6 +39,25 @@ For ZeroSSL, Hestia requests EAB credentials automatically with the email addres
 v-add-acme-user bob google <key id> <hmac key>
 ```
 
+To let users enter their own credentials in the web interface, under **Edit User** → **SSL Certificate Authorities**, turn on **Users can enter their own EAB credentials** for the CA, or:
+
+```bash
+v-change-sys-acme-ca google USER_EAB yes
+```
+
+Hestia registers a new account at the CA with the credentials when they are saved, and keeps them only if the CA accepts them. Until a user has entered credentials, the CA is not offered to them unless server wide credentials are set.
+
+### Limiting a CA to some users
+
+A CA, and the server wide EAB credentials set for it, can be limited to some users. Other users can't pick it, and `v-add-acme-domain` and `v-add-acme-user` refuse it for them:
+
+```bash
+v-change-sys-acme-ca google USERS 'bob,alice'
+v-change-sys-acme-ca google USERS '' # every user again
+```
+
+In the web interface, this is the **Allowed Users** field of the CA. The default CA can't be limited, and a limited CA can't become the default. When the last user of the list is deleted, the CA is disabled and its list set to `-` (no user), so a new user with the same name does not get access. Certificates of a user who is taken off the list are not renewed at that CA: the renewal fails and the admin is notified, until the domain is moved to another CA.
+
 ### Requesting a certificate
 
 ```bash

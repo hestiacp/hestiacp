@@ -1104,7 +1104,7 @@
 						</label>
 						<select class="form-select" name="v_acme_default_ca" id="v_acme_default_ca">
 							<?php foreach ($v_acme_cas as $ca_id => $ca) { ?>
-								<?php if ($ca["READY"] == "yes" || $ca["DEFAULT"] == "yes") { ?>
+								<?php if (($ca["READY"] == "yes" && empty($ca["USERS"])) || $ca["DEFAULT"] == "yes") { ?>
 									<option value="<?= tohtml($ca_id) ?>" <?= $ca["DEFAULT"] == "yes" ? "selected" : "" ?>>
 										<?= tohtml($ca["NAME"]) ?>
 									</option>
@@ -1117,8 +1117,13 @@
 							<summary class="collapse-header">
 								<?= tohtml($ca["NAME"]) ?>
 								<?php if ($ca["DEFAULT"] == "yes") { ?>(<?= tohtml( _("default")) ?>)<?php } ?>
-								<?php if ($ca["READY"] != "yes") { ?>
+								<?php if ($ca["READY"] != "yes" && ($ca["USER_EAB"] ?? "no") == "yes") { ?>
+									– <?= tohtml( _("users enter their own EAB credentials")) ?>
+								<?php } elseif ($ca["READY"] != "yes") { ?>
 									– <?= tohtml( _("needs EAB credentials")) ?>
+								<?php } ?>
+								<?php if (!empty($ca["USERS"])) { ?>
+									– <?= tohtml( _("limited to some users")) ?>
 								<?php } ?>
 							</summary>
 							<div class="collapse-content">
@@ -1127,6 +1132,23 @@
 									<input class="form-check-input" type="checkbox" name="v_acme[<?= tohtml($ca_id) ?>][enabled]" id="v_acme_<?= tohtml($ca_id) ?>_enabled" <?= $ca["ENABLED"] == "yes" ? "checked" : "" ?>>
 									<label for="v_acme_<?= tohtml($ca_id) ?>_enabled">
 										<?= tohtml( _("Users can choose this authority")) ?>
+									</label>
+								</div>
+								<?php if ($ca["DEFAULT"] != "yes") { ?>
+									<div class="u-mb10">
+										<label for="v_acme_<?= tohtml($ca_id) ?>_users" class="form-label">
+											<?= tohtml( _("Allowed Users")) ?>
+											<span class="optional">(<?= tohtml( _("comma separated, empty for all users")) ?>)</span>
+										</label>
+										<input type="text" class="form-control" name="v_acme[<?= tohtml($ca_id) ?>][users]" id="v_acme_<?= tohtml($ca_id) ?>_users" value="<?= tohtml($ca["USERS"] ?? "") ?>">
+									</div>
+								<?php } else { ?>
+									<input type="hidden" name="v_acme[<?= tohtml($ca_id) ?>][users]" value="">
+								<?php } ?>
+								<div class="form-check u-mb10">
+									<input class="form-check-input" type="checkbox" name="v_acme[<?= tohtml($ca_id) ?>][user_eab]" id="v_acme_<?= tohtml($ca_id) ?>_user_eab" <?= ($ca["USER_EAB"] ?? "no") == "yes" ? "checked" : "" ?>>
+									<label for="v_acme_<?= tohtml($ca_id) ?>_user_eab">
+										<?= tohtml( _("Users can enter their own EAB credentials")) ?>
 									</label>
 								</div>
 								<div class="u-mb10">

@@ -255,6 +255,30 @@
 					<?php } ?>
 				</div>
 			<?php } ?>
+			<?php if (!empty($v_acme_user_cas)) { ?>
+				<h2 class="u-mt20 u-mb10"><?= tohtml( _("SSL Certificate Authorities")) ?></h2>
+				<p class="u-mb10">
+					<?= tohtml( _("Enter the External Account Binding (EAB) credentials of your own account at these certificate authorities. Certificates for your domains are then issued to your account.")) ?>
+				</p>
+				<?php foreach ($v_acme_user_cas as $ca_id => $ca) { ?>
+					<h3 class="u-mb10"><?= tohtml($ca["NAME"]) ?></h3>
+					<div class="u-mb10">
+						<label for="v_acme_eab_<?= tohtml($ca_id) ?>_kid" class="form-label">
+							<?= tohtml( _("EAB Key ID")) ?>
+						</label>
+						<input type="text" class="form-control" name="v_acme_eab[<?= tohtml($ca_id) ?>][kid]" id="v_acme_eab_<?= tohtml($ca_id) ?>_kid" value="<?= tohtml($ca["USER_EAB_KID"] ?? "") ?>">
+					</div>
+					<div class="u-mb20">
+						<label for="v_acme_eab_<?= tohtml($ca_id) ?>_hmac_key" class="form-label">
+							<?= tohtml( _("EAB HMAC Key")) ?>
+							<?php if (($ca["USER_EAB_CONFIGURED"] ?? "no") == "yes") { ?>
+								<span class="optional">(<?= tohtml( _("set, leave empty to keep")) ?>)</span>
+							<?php } ?>
+						</label>
+						<input type="password" class="form-control" name="v_acme_eab[<?= tohtml($ca_id) ?>][hmac_key]" id="v_acme_eab_<?= tohtml($ca_id) ?>_hmac_key" value="" autocomplete="new-password">
+					</div>
+				<?php } ?>
+			<?php } ?>
 		</div>
 
 	</form>

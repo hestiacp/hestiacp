@@ -35,6 +35,9 @@ is_format_valid 'acme_ca'
 if ! acme_ca_load "$acme_ca"; then
 	check_result "$E_NOTEXIST" "ACME CA $acme_ca doesn't exist"
 fi
+if [ -n "$ACME_CA_USERS" ]; then
+	check_result "$E_INVALID" "$ACME_CA_NAME is limited to some users and can't be the default"
+fi
 if ! acme_ca_eab_ready; then
 	check_result "$E_INVALID" "$ACME_CA_NAME requires External Account Binding: set EAB_KID and EAB_HMAC_KEY with v-change-sys-acme-ca first"
 fi

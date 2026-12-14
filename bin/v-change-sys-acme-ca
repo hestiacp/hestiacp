@@ -7,10 +7,13 @@
 # example: v-change-sys-acme-ca google ENABLED yes
 # example: v-change-sys-acme-ca letsencrypt PREFERRED_CHAIN 'ISRG Root X1'
 # example: v-change-sys-acme-ca myca DCV_VALUE 4b121cd89407a55a7b26e377ca2dd92f.n4all.eu
+# example: v-change-sys-acme-ca google USERS 'bob,alice'
+# example: v-change-sys-acme-ca google USER_EAB yes
 #
 # This function changes a setting of an ACME certificate authority.
 # KEY is one of NAME, DIRECTORY, CAA, EAB_REQUIRED, EAB_KID, EAB_HMAC_KEY,
-# CA_BUNDLE, PREFERRED_CHAIN, ENABLED, DCV_NAME, DCV_TYPE or DCV_VALUE.
+# CA_BUNDLE, PREFERRED_CHAIN, ENABLED, DCV_NAME, DCV_TYPE, DCV_VALUE, USERS or
+# USER_EAB.
 # An empty VALUE clears the setting.
 # EAB_KID and EAB_HMAC_KEY are the server wide External Account Binding
 # credentials; per user credentials are set with v-add-acme-user.
@@ -21,6 +24,11 @@
 # account (for example _dnsauth CNAME <value>). DCV_NAME "@" is the zone
 # apex, for TXT records only. Hestia adds the record to zones it hosts before
 # requesting a certificate. DCV_NAME defaults to _dnsauth.
+# USERS limits the CA, and its server wide EAB credentials, to the users in a
+# comma separated list; empty means every user, "-" no user. The default CA
+# can't be limited.
+# USER_EAB=yes lets users enter their own EAB credentials for the CA in the
+# web interface.
 
 #----------------------------------------------------------#
 #                Variables & Functions                     #
@@ -70,7 +78,7 @@ case "$key" in
 	CAA)
 		[ -n "$value" ] && is_domain_format_valid "$value" 'caa'
 		;;
-	EAB_REQUIRED | ENABLED)
+	EAB_REQUIRED | ENABLED | USER_EAB)
 		is_boolean_format_valid "$value" "${key,,}"
 		;;
 	EAB_KID)
@@ -119,6 +127,23 @@ case "$key" in
 			elif ! [[ "$value" =~ ^[[:alnum:]._:/+=-]{1,255}$ ]]; then
 				check_result "$E_INVALID" "invalid DCV record value format :: $value"
 			fi
+		fi
+		;;
+	USERS)
+		# Comma or space separated, stored as a sorted comma separated list
+		if [ "$value" != '-' ]; then
+			users=''
+			for u in $(echo "$value" | tr ', ' '\n\n' | sed '/^$/d' | LC_ALL=C sort -u); do
+				is_user_format_valid "$u" 'user'
+				if [ ! -d "$HESTIA/data/users/$u" ]; then
+					check_result "$E_NOTEXIST" "user $u doesn't exist"
+				fi
+				users+="$u,"
+			done
+			value=${users%,}
+		fi
+		if [ -n "$value" ] && [ "$acme_ca" = "$(acme_default_ca)" ]; then
+			check_result "$E_INVALID" "the default CA can't be limited to users"
 		fi
 		;;
 	*)

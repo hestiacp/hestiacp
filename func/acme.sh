@@ -13,7 +13,7 @@
 
 ACME_CA_CONF="${ACME_CA_CONF:-$HESTIA/data/ssl/acme-ca.conf}"
 ACME_CACHE_DIR="${ACME_CACHE_DIR:-$HESTIA/data/ssl/acme-cache}"
-ACME_CA_KEYS="ID NAME DIRECTORY CAA EAB_REQUIRED EAB_KID EAB_HMAC_KEY CA_BUNDLE PREFERRED_CHAIN ENABLED DCV_NAME DCV_TYPE DCV_VALUE"
+ACME_CA_KEYS="ID NAME DIRECTORY CAA EAB_REQUIRED EAB_KID EAB_HMAC_KEY CA_BUNDLE PREFERRED_CHAIN ENABLED DCV_NAME DCV_TYPE DCV_VALUE USERS USER_EAB"
 ACME_USER_AGENT="HestiaCP ACME client"
 
 #----------------------------------------------------------#
@@ -108,6 +108,7 @@ acme_ca_load() {
 	ACME_CA_ENABLED="${ACME_CA_ENABLED:-yes}"
 	ACME_CA_EAB_REQUIRED="${ACME_CA_EAB_REQUIRED:-no}"
 	ACME_CA_DCV_TYPE="${ACME_CA_DCV_TYPE:-CNAME}"
+	ACME_CA_USER_EAB="${ACME_CA_USER_EAB:-no}"
 	# Directory data belongs to the CA that was loaded before
 	unset ACME_DIRECTORY_JSON
 	return 0
@@ -197,6 +198,46 @@ acme_ca_eab_ready() {
 	[ -n "$ACME_CA_EAB_KID" ] && [ -n "$ACME_CA_EAB_HMAC_KEY" ] && return 0
 	acme_is_zerossl && return 0
 	return 1
+}
+
+# Whether a user may use the loaded CA: USERS is empty (every user) or a
+# comma separated list that names the user
+acme_ca_allowed() {
+	[ -z "$ACME_CA_USERS" ] || [[ ",$ACME_CA_USERS," == *",$1,"* ]]
+}
+
+# Whether a user stored own EAB credentials for the loaded CA
+acme_user_eab_configured() {
+	[ -s "$(acme_account_dir "$1" "$ACME_CA_ID")/eab.conf" ]
+}
+
+# Whether a user can get certificates from the loaded CA: allowed, and EAB
+# credentials of the server or of the user are available when needed
+acme_ca_ready_for() {
+	acme_ca_allowed "$1" || return 1
+	acme_ca_eab_ready && return 0
+	acme_user_eab_configured "$1"
+}
+
+# Take a deleted user off the USERS list of every CA. A CA whose list would
+# become empty (every user) is disabled and keeps no list instead.
+acme_ca_remove_user() {
+	local id users
+	for id in $(acme_ca_ids); do
+		acme_ca_load "$id" || continue
+		[ -n "$ACME_CA_USERS" ] && acme_ca_allowed "$1" || continue
+		users=",$ACME_CA_USERS,"
+		users=${users//,$1,/,}
+		users=${users#,}
+		users=${users%,}
+		if [ -z "$users" ]; then
+			ACME_CA_ENABLED='no'
+			# Nobody may use it until the admin picks new users
+			users='-'
+		fi
+		ACME_CA_USERS=$users
+		acme_ca_save
+	done
 }
 
 acme_is_zerossl() {

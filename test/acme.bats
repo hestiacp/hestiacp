@@ -265,6 +265,69 @@ function setup() {
     assert_success
 }
 
+@test "[ ACME ] Limit CA to users" {
+    run v-change-sys-acme-ca $ca USERS does-not-exist-x
+    assert_failure $E_NOTEXIST
+    run v-change-sys-acme-ca $ca USERS "$user, $user"
+    assert_success
+    run bash -c "v-list-sys-acme-ca json | jq -r '.\"$ca\".USERS'"
+    assert_output "$user"
+    run bash -c "v-list-sys-acme-ca json $user | jq -r '.\"$ca\".ALLOWED'"
+    assert_output 'yes'
+    run bash -c "v-list-sys-acme-ca json $ROOT_USER | jq -r '.\"$ca\".ALLOWED'"
+    assert_output 'no'
+    run v-add-acme-user $ROOT_USER $ca
+    assert_failure $E_FORBIDEN
+    run v-change-sys-acme-default-ca $ca
+    assert_failure $E_INVALID
+}
+
+@test "[ ACME ] Default CA can't be limited to users" {
+    run v-change-sys-acme-ca letsencrypt USERS $user
+    assert_failure $E_INVALID
+}
+
+@test "[ ACME ] Own EAB credentials of a user" {
+    run v-change-sys-acme-ca $ca EAB_KID ''
+    assert_success
+    run v-change-sys-acme-ca $ca EAB_HMAC_KEY ''
+    assert_success
+    run v-change-sys-acme-ca $ca USER_EAB yes
+    assert_success
+    run bash -c "v-list-sys-acme-ca json $user | jq -r '.\"$ca\".READY'"
+    assert_output 'no'
+
+    # Refused credentials are not stored and the old account stays
+    key=$HESTIA/data/users/$user/ssl/acme/$ca/account.key
+    old_key=$(sha256sum < $key)
+    run v-add-acme-user $user $ca kid-unknown c2VjcmV0
+    assert_failure $E_CONNECT
+    assert_file_not_exist $HESTIA/data/users/$user/ssl/acme/$ca/eab.conf
+    assert_equal "$(sha256sum < $key)" "$old_key"
+
+    run v-add-acme-user $user $ca "$PEBBLE_EAB_KID" "$PEBBLE_EAB_HMAC_KEY"
+    assert_success
+    assert_file_exist $HESTIA/data/users/$user/ssl/acme/$ca/eab.conf
+    run bash -c "v-list-sys-acme-ca json $user | jq -r '.\"$ca\" | .READY + \" \" + .USER_EAB_KID'"
+    assert_output "yes $PEBBLE_EAB_KID"
+    run v-list-sys-acme-ca json $user
+    refute_output --partial "$PEBBLE_EAB_HMAC_KEY"
+
+    run v-add-acme-domain $user $domain "www.$domain" '' ecdsa-256 $ca
+    assert_success
+}
+
+@test "[ ACME ] Open CA to every user again" {
+    run v-change-sys-acme-ca $ca USERS ''
+    assert_success
+    run v-change-sys-acme-ca $ca USER_EAB no
+    assert_success
+    run v-change-sys-acme-ca $ca EAB_KID "$PEBBLE_EAB_KID"
+    assert_success
+    run v-change-sys-acme-ca $ca EAB_HMAC_KEY "$PEBBLE_EAB_HMAC_KEY"
+    assert_success
+}
+
 @test "[ ACME ] CA in use can't be deleted" {
     run v-delete-sys-acme-ca $ca
     assert_failure $E_INUSE
@@ -305,7 +368,14 @@ function setup() {
 }
 
 @test "Delete user" {
+    run v-change-sys-acme-ca google USERS $user
+    assert_success
     run v-delete-user $user
+    assert_success
+    # The CA isn't opened to every user when its last user is deleted
+    run bash -c "v-list-sys-acme-ca json | jq -r '.google | .USERS + \" \" + .ENABLED'"
+    assert_output '- no'
+    run v-change-sys-acme-ca google USERS ''
     assert_success
     rm -f /tmp/hestia-acme-env.sh
 }

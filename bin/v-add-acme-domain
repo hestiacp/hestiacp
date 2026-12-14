@@ -135,6 +135,9 @@ acme_ca=$(acme_resolve_ca "$acme_ca" "$(acme_domain_ca "$stored_ca" "$stored_let
 if ! acme_ca_load "$acme_ca"; then
 	check_result "$E_NOTEXIST" "ACME CA $acme_ca doesn't exist"
 fi
+if ! acme_ca_allowed "$user"; then
+	check_result "$E_FORBIDEN" "user $user may not use ACME CA $acme_ca"
+fi
 
 # Perform verification if read-only mode is enabled
 check_hestia_demo_mode

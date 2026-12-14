@@ -114,7 +114,7 @@ if (!empty($_GET["domain"]) && empty($_GET["account"])) {
 		$data[$v_domain]["ACME_CA"] ?? "",
 		$data[$v_domain]["LETSENCRYPT"] ?? "",
 	);
-	$v_acme_ca_choices = acme_ca_choices($v_acme_ca);
+	$v_acme_ca_choices = acme_ca_choices($v_acme_ca, $user);
 	$v_ssl_key_algo = strtolower($data[$v_domain]["SSL_KEY_ALGO"] ?? "");
 	if (
 		empty($v_ssl_key_algo) ||
@@ -218,7 +218,7 @@ if (
 	// Check token
 	verify_csrf($_POST);
 
-	$v_acme_ca_post = acme_ca_from_post($v_acme_ca);
+	$v_acme_ca_post = acme_ca_from_post($v_acme_ca, $user);
 	// Default for new Let's Encrypt certificates. Domains that already have one
 	// keep their current key algorithm unless the user picks another one
 	$v_ssl_key_algo_post = $v_letsencrypt == "yes" ? $v_ssl_key_algo : "ecdsa-384";

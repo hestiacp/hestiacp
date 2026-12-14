@@ -1,12 +1,16 @@
 #!/bin/bash
 # info: list ACME certificate authorities
-# options: [FORMAT]
+# options: [FORMAT] [USER]
 #
 # example: v-list-sys-acme-ca json
+# example: v-list-sys-acme-ca json bob
 #
 # This function lists the ACME certificate authorities that v-add-acme-domain
 # can use. EAB HMAC keys are never shown, only whether they are set.
 # READY is no when the CA needs EAB credentials that are not set.
+# With USER, ALLOWED says whether the user may use the CA (USERS), and READY
+# also counts the user's own EAB credentials (USER_EAB_CONFIGURED,
+# USER_EAB_KID). Without USER, ALLOWED is yes for CAs open to every user.
 
 #----------------------------------------------------------#
 #                Variables & Functions                     #
@@ -14,6 +18,7 @@
 
 # Argument definition
 format=${1-shell}
+user=$2
 
 # Includes
 # shellcheck source=/etc/hestiacp/hestia.conf
@@ -32,8 +37,21 @@ load_ca() {
 	[ "$1" = "$default_ca" ] && DEFAULT='yes'
 	EAB_CONFIGURED='no'
 	[ -n "$ACME_CA_EAB_KID" ] && [ -n "$ACME_CA_EAB_HMAC_KEY" ] && EAB_CONFIGURED='yes'
+	ALLOWED='no'
+	USER_EAB_CONFIGURED='no'
+	USER_EAB_KID=''
 	READY='no'
-	acme_ca_eab_ready && READY='yes'
+	if [ -n "$user" ]; then
+		acme_ca_allowed "$user" && ALLOWED='yes'
+		if acme_user_eab_configured "$user"; then
+			USER_EAB_CONFIGURED='yes'
+			USER_EAB_KID=$(acme_kv_get "$(tr '\n' ' ' < "$(acme_account_dir "$user" "$1")/eab.conf")" EAB_KID)
+		fi
+		acme_ca_ready_for "$user" && READY='yes'
+	else
+		[ -z "$ACME_CA_USERS" ] && ALLOWED='yes'
+		acme_ca_eab_ready && READY='yes'
+	fi
 }
 
 # JSON list function
@@ -47,23 +65,28 @@ json_list() {
 			--arg chain "$ACME_CA_PREFERRED_CHAIN" --arg enabled "$ACME_CA_ENABLED" \
 			--arg default "$DEFAULT" --arg ready "$READY" \
 			--arg dcvn "$ACME_CA_DCV_NAME" --arg dcvt "$ACME_CA_DCV_TYPE" --arg dcvv "$ACME_CA_DCV_VALUE" \
+			--arg users "$ACME_CA_USERS" --arg ueab "$ACME_CA_USER_EAB" --arg allowed "$ALLOWED" \
+			--arg ueabc "$USER_EAB_CONFIGURED" --arg ukid "$USER_EAB_KID" \
 			'{($id): {NAME: $name, DIRECTORY: $dir, CAA: $caa, EAB_REQUIRED: $eab,
 				EAB_KID: $kid, EAB_CONFIGURED: $eabc, CA_BUNDLE: $bundle,
 				PREFERRED_CHAIN: $chain, ENABLED: $enabled, DEFAULT: $default,
-				READY: $ready, DCV_NAME: $dcvn, DCV_TYPE: $dcvt, DCV_VALUE: $dcvv}}'
+				READY: $ready, DCV_NAME: $dcvn, DCV_TYPE: $dcvt, DCV_VALUE: $dcvv,
+				USERS: $users, USER_EAB: $ueab, ALLOWED: $allowed,
+				USER_EAB_CONFIGURED: $ueabc, USER_EAB_KID: $ukid}}'
 	done | jq -s 'add // {}'
 }
 
 # SHELL list function
 shell_list() {
 	local id
-	echo "ID   NAME   DEFAULT   ENABLED   EAB   DIRECTORY"
-	echo "--   ----   -------   -------   ---   ---------"
+	echo "ID   NAME   DEFAULT   ENABLED   EAB   USERS   DIRECTORY"
+	echo "--   ----   -------   -------   ---   -----   ---------"
 	for id in $(acme_ca_ids); do
 		load_ca "$id"
 		eab='-'
 		[ "$ACME_CA_EAB_REQUIRED" = 'yes' ] && eab="required/$EAB_CONFIGURED"
-		echo "$id   ${ACME_CA_NAME// /_}   $DEFAULT   $ACME_CA_ENABLED   $eab   $ACME_CA_DIRECTORY"
+		[ "$ACME_CA_USER_EAB" = 'yes' ] && eab+="+user"
+		echo "$id   ${ACME_CA_NAME// /_}   $DEFAULT   $ACME_CA_ENABLED   $eab   ${ACME_CA_USERS:-all}   $ACME_CA_DIRECTORY"
 	done
 }
 
@@ -72,17 +95,17 @@ plain_list() {
 	local id
 	for id in $(acme_ca_ids); do
 		load_ca "$id"
-		echo -e "$id\t$ACME_CA_NAME\t$ACME_CA_DIRECTORY\t$ACME_CA_CAA\t$ACME_CA_EAB_REQUIRED\t$EAB_CONFIGURED\t$ACME_CA_CA_BUNDLE\t$ACME_CA_PREFERRED_CHAIN\t$ACME_CA_ENABLED\t$DEFAULT\t$READY\t$ACME_CA_DCV_NAME\t$ACME_CA_DCV_TYPE\t$ACME_CA_DCV_VALUE"
+		echo -e "$id\t$ACME_CA_NAME\t$ACME_CA_DIRECTORY\t$ACME_CA_CAA\t$ACME_CA_EAB_REQUIRED\t$EAB_CONFIGURED\t$ACME_CA_CA_BUNDLE\t$ACME_CA_PREFERRED_CHAIN\t$ACME_CA_ENABLED\t$DEFAULT\t$READY\t$ACME_CA_DCV_NAME\t$ACME_CA_DCV_TYPE\t$ACME_CA_DCV_VALUE\t$ACME_CA_USERS\t$ACME_CA_USER_EAB\t$ALLOWED\t$USER_EAB_CONFIGURED"
 	done
 }
 
 # CSV list function
 csv_list() {
 	local id
-	echo "ID,NAME,DIRECTORY,CAA,EAB_REQUIRED,EAB_CONFIGURED,CA_BUNDLE,PREFERRED_CHAIN,ENABLED,DEFAULT,READY,DCV_NAME,DCV_TYPE,DCV_VALUE"
+	echo "ID,NAME,DIRECTORY,CAA,EAB_REQUIRED,EAB_CONFIGURED,CA_BUNDLE,PREFERRED_CHAIN,ENABLED,DEFAULT,READY,DCV_NAME,DCV_TYPE,DCV_VALUE,USERS,USER_EAB,ALLOWED,USER_EAB_CONFIGURED"
 	for id in $(acme_ca_ids); do
 		load_ca "$id"
-		echo "$id,\"$ACME_CA_NAME\",$ACME_CA_DIRECTORY,$ACME_CA_CAA,$ACME_CA_EAB_REQUIRED,$EAB_CONFIGURED,$ACME_CA_CA_BUNDLE,\"$ACME_CA_PREFERRED_CHAIN\",$ACME_CA_ENABLED,$DEFAULT,$READY,$ACME_CA_DCV_NAME,$ACME_CA_DCV_TYPE,$ACME_CA_DCV_VALUE"
+		echo "$id,\"$ACME_CA_NAME\",$ACME_CA_DIRECTORY,$ACME_CA_CAA,$ACME_CA_EAB_REQUIRED,$EAB_CONFIGURED,$ACME_CA_CA_BUNDLE,\"$ACME_CA_PREFERRED_CHAIN\",$ACME_CA_ENABLED,$DEFAULT,$READY,$ACME_CA_DCV_NAME,$ACME_CA_DCV_TYPE,$ACME_CA_DCV_VALUE,\"$ACME_CA_USERS\",$ACME_CA_USER_EAB,$ALLOWED,$USER_EAB_CONFIGURED"
 	done
 }
 
@@ -91,6 +114,10 @@ csv_list() {
 #----------------------------------------------------------#
 
 is_format_valid 'format'
+if [ -n "$user" ]; then
+	is_format_valid 'user'
+	is_object_valid 'user' 'USER' "$user"
+fi
 
 #----------------------------------------------------------#
 #                       Action                             #

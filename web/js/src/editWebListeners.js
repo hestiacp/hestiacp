@@ -35,7 +35,7 @@ export default function handleEditWebListeners() {
 		});
 	});
 
-	// Listen to "Use Lets Encrypt to obtain SSL certificate" checkbox to
+	// Listen to "Use <CA> to obtain SSL certificate" checkbox to
 	// hide/show SSL textareas
 	const toggleLetsEncryptCheckbox = document.querySelector('.js-toggle-lets-encrypt');
 	const sslDetails = document.querySelector('.js-ssl-details');

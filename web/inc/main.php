@@ -720,6 +720,44 @@ function acme_default_ca() {
 }
 
 /**
+ * Display name of a CA; "" means the server default
+ */
+function acme_ca_name($id = "") {
+	if ($id === "") {
+		$id = acme_default_ca();
+	}
+	$list = acme_ca_list();
+	return !empty($list[$id]["NAME"]) ? $list[$id]["NAME"] : "Let's Encrypt";
+}
+
+/**
+ * Notices for the CAs in $choices that validate domains in advance with a
+ * DNS record (DCV_NAME / DCV_TYPE / DCV_VALUE)
+ *
+ * @param array $choices from acme_ca_choices(); "" is the server default
+ * @return array CA id => notice
+ */
+function acme_dcv_notices($choices) {
+	$list = acme_ca_list();
+	$notices = [];
+	foreach (array_keys($choices) as $id) {
+		$id = $id === "" ? acme_default_ca() : $id;
+		$ca = $list[$id] ?? [];
+		if (empty($ca["DCV_NAME"]) || empty($ca["DCV_VALUE"]) || isset($notices[$id])) {
+			continue;
+		}
+		$notices[$id] = sprintf(
+			_(
+				"%s validates domains in advance. Make sure the DNS record \"%s\" exists. Hestia adds it when the DNS zone is hosted on this server.",
+			),
+			$ca["NAME"],
+			$ca["DCV_NAME"] . " " . ($ca["DCV_TYPE"] ?: "CNAME") . " " . $ca["DCV_VALUE"],
+		);
+	}
+	return $notices;
+}
+
+/**
  * CA a domain uses now: its ACME_CA, or Let's Encrypt for certificates from
  * Hestia 1.10 and older (LETSENCRYPT=yes without ACME_CA), or "" when the
  * domain has no ACME certificate

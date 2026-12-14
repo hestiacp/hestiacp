@@ -35,6 +35,8 @@
 			"nginxCacheEnabled" => $v_nginx_cache == "yes",
 			"proxySupportEnabled" => !empty($v_proxy),
 			"customDocumentRootEnabled" => !empty($v_custom_doc_root),
+			"acmeCa" => $v_acme_ca,
+			"acmeDefaultCa" => acme_default_ca(),
 		];
 	?>
 
@@ -63,7 +65,7 @@
 			<?php if ($v_letsencrypt == "yes" || $v_letsencrypt == "on") { ?>
 				<div class="alert alert-info u-mb10" role="alert">
 					<i class="fas fa-exclamation"></i>
-					<p><?= tohtml( _("If the aliases changes, Let's Encrypt will obtain a new SSL certificate.")) ?></p>
+					<p><?= tohtml(sprintf(_("If the aliases changes, %s will obtain a new SSL certificate."), acme_ca_name($v_acme_ca))) ?></p>
 				</div>
 			<?php } ?>
 			<!-- IPv4 address selector -->
@@ -203,7 +205,7 @@
 						<?php if (count($v_acme_ca_choices) > 2) { ?>
 							<?= tohtml( _("Use ACME to obtain SSL certificate automatically")) ?>
 						<?php } else { ?>
-							<?= tohtml( _("Use Let's Encrypt to obtain SSL certificate")) ?>
+							<?= tohtml(sprintf(_("Use %s to obtain SSL certificate"), acme_ca_name($v_acme_ca))) ?>
 						<?php } ?>
 					</label>
 				</div>
@@ -224,7 +226,7 @@
 				<?php if (count($v_acme_ca_choices) > 2) { ?>
 					<div x-cloak x-show="letsEncryptEnabled" id="v_acme_ca_wrapper" class="u-pl30 u-mb10">
 						<label for="v_acme_ca" class="form-label"><?= tohtml( _("Certificate Authority")) ?></label>
-						<select class="form-select" name="v_acme_ca" id="v_acme_ca">
+						<select x-model="acmeCa" class="form-select" name="v_acme_ca" id="v_acme_ca">
 							<?php foreach ($v_acme_ca_choices as $ca_id => $ca_name) { ?>
 								<option value="<?= tohtml($ca_id) ?>" <?php if ($v_acme_ca === $ca_id) echo 'selected'; ?>>
 									<?= tohtml($ca_name) ?>
@@ -233,6 +235,7 @@
 						</select>
 					</div>
 				<?php } ?>
+				<?php require $_SERVER["HESTIA"] . "/web/templates/includes/acme-dcv-notice.php"; ?>
 				<div class="form-check u-mb10">
 					<input class="form-check-input" type="checkbox" name="v_ssl_forcessl" id="v_ssl_forcessl" <?php if ($v_ssl_forcessl == 'yes') echo 'checked' ?>>
 					<label for="v_ssl_forcessl">

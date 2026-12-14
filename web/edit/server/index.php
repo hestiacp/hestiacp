@@ -1955,6 +1955,10 @@ if (!empty($_POST["save"])) {
 				"EAB_KID" => trim($ca_post["eab_kid"] ?? ""),
 				"PREFERRED_CHAIN" => trim($ca_post["preferred_chain"] ?? ""),
 				"CA_BUNDLE" => trim($ca_post["ca_bundle"] ?? ""),
+				// Type before value: the value is checked against the type
+				"DCV_NAME" => trim($ca_post["dcv_name"] ?? ""),
+				"DCV_TYPE" => strtoupper(trim($ca_post["dcv_type"] ?? "CNAME")),
+				"DCV_VALUE" => trim($ca_post["dcv_value"] ?? ""),
 			];
 			// The HMAC key is never shown: an empty field keeps the stored one
 			if (trim($ca_post["eab_hmac_key"] ?? "") !== "") {

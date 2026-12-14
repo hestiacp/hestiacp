@@ -13,7 +13,7 @@
 
 ACME_CA_CONF="${ACME_CA_CONF:-$HESTIA/data/ssl/acme-ca.conf}"
 ACME_CACHE_DIR="${ACME_CACHE_DIR:-$HESTIA/data/ssl/acme-cache}"
-ACME_CA_KEYS="ID NAME DIRECTORY CAA EAB_REQUIRED EAB_KID EAB_HMAC_KEY CA_BUNDLE PREFERRED_CHAIN ENABLED"
+ACME_CA_KEYS="ID NAME DIRECTORY CAA EAB_REQUIRED EAB_KID EAB_HMAC_KEY CA_BUNDLE PREFERRED_CHAIN ENABLED DCV_NAME DCV_TYPE DCV_VALUE"
 ACME_USER_AGENT="HestiaCP ACME client"
 
 #----------------------------------------------------------#
@@ -107,6 +107,7 @@ acme_ca_load() {
 	done
 	ACME_CA_ENABLED="${ACME_CA_ENABLED:-yes}"
 	ACME_CA_EAB_REQUIRED="${ACME_CA_EAB_REQUIRED:-no}"
+	ACME_CA_DCV_TYPE="${ACME_CA_DCV_TYPE:-CNAME}"
 	# Directory data belongs to the CA that was loaded before
 	unset ACME_DIRECTORY_JSON
 	return 0
@@ -731,4 +732,74 @@ acme_caa_allow() {
 				'[.[] | select(.TYPE == "CAA" and .VALUE == $v) | .ID] | last // empty'
 		fi
 	done
+}
+
+#----------------------------------------------------------#
+#              Domain pre-validation (DCV)                 #
+#----------------------------------------------------------#
+
+# Some CAs validate domains in advance, outside ACME: they check a DNS record
+# with a value that belongs to the CA account (for example
+# "_dnsauth CNAME <hash>.<ca domain>") and then mark the ACME authorizations
+# of the domain as valid. The record is set per CA with DCV_NAME, DCV_TYPE
+# and DCV_VALUE.
+
+# Whether the loaded CA uses a pre-validation record
+acme_dcv_enabled() {
+	[ -n "$ACME_CA_DCV_NAME" ] && [ -n "$ACME_CA_DCV_VALUE" ]
+}
+
+# The pre-validation record as it is added to a zone, for messages
+acme_dcv_record() {
+	echo "$ACME_CA_DCV_NAME $ACME_CA_DCV_TYPE $ACME_CA_DCV_VALUE"
+}
+
+# DNS zone of the user that holds a domain: the domain itself or the
+# closest parent zone hosted on this server
+# Usage: acme_dns_zone USER DOMAIN
+acme_dns_zone() {
+	local zone=$2
+	while [[ "$zone" == *.* ]]; do
+		if [ -e "$HESTIA/data/users/$1/dns/$zone.conf" ]; then
+			echo "$zone"
+			return 0
+		fi
+		zone=${zone#*.}
+	done
+	return 1
+}
+
+# Add the pre-validation record of the loaded CA to the zone of a domain when
+# the zone is hosted on this server. Records are never changed or removed:
+# the CA checks the record again later.
+# Prints: "added ZONE", "exists ZONE", "conflict ZONE VALUE" or "external"
+# Usage: acme_dcv_ensure USER DOMAIN
+acme_dcv_ensure() {
+	local user=$1 zone records want have
+	acme_dcv_enabled || return 0
+	if [ -z "$DNS_SYSTEM" ] || ! zone=$(acme_dns_zone "$user" "$2"); then
+		echo 'external'
+		return 0
+	fi
+	want=$(printf '%s' "$ACME_CA_DCV_VALUE" | tr '[:upper:]' '[:lower:]')
+	want=${want%.}
+	records=$("$BIN/v-list-dns-records" "$user" "$zone" json 2> /dev/null) || {
+		echo 'external'
+		return 0
+	}
+	have=$(printf '%s' "$records" | jq -r --arg name "$ACME_CA_DCV_NAME" --arg zone "$zone" '
+		[.[] | select((.RECORD | ascii_downcase) as $r
+			| $r == $name or $r == ($name + "." + $zone) or $r == ($name + "." + $zone + "."))
+			| .VALUE | ascii_downcase | rtrimstr(".") | ltrimstr("\"") | rtrimstr("\"")] | .[]')
+	if [ -z "$have" ]; then
+		if "$BIN/v-add-dns-record" "$user" "$zone" "$ACME_CA_DCV_NAME" "$ACME_CA_DCV_TYPE" "$ACME_CA_DCV_VALUE" > /dev/null; then
+			echo "added $zone"
+		else
+			echo "conflict $zone"
+		fi
+	elif printf '%s\n' "$have" | grep -qxF -- "$want"; then
+		echo "exists $zone"
+	else
+		echo "conflict $zone $(printf '%s' "$have" | head -n1)"
+	fi
 }

@@ -5,6 +5,8 @@
 # example: v-update-letsencrypt-ssl
 #
 # This function for renew letsencrypt expired ssl certificate for all users
+# A failed renewal is retried on every run while the certificate is valid,
+# and once a week for 90 days after it expired.
 # Certificates are renewed when the renewal information (ARI) of the CA
 # that issued them says so, or when less than a third of their lifetime is
 # left. Certificates from Hestia 1.10 and older (no ACME_CA) are renewed at
@@ -39,13 +41,63 @@ export LC_ALL=C.UTF-8
 # Renewal failures to report to the admin at the end of the run
 le_failures=''
 
-# Record a failed renewal for the admin report: type, user, domain, message
-add_le_failure() {
-	le_failures+="Domain: $3 ($1)
-User: $2
-$4
+# Retry policy for failed renewals, based on the time the certificate has
+# left rather than on a number of attempts: renewal starts when a third of
+# the lifetime is left (about 15 days for a 45 day certificate), so a fixed
+# limit would stop too early or warn too late.
+# - while the certificate is valid: retry on every run
+# - once it has expired: retry once a week, give up after 90 days
+retry_expired_every=7
+retry_expired_max=90
+
+# Whether a failed renewal should be retried on this run
+# Usage: renewal_retry_due DAYS_LEFT (empty = unknown)
+renewal_retry_due() {
+	local expired
+	[ -z "$1" ] && return 0
+	[ "$1" -ge 0 ] && return 0
+	expired=$((-$1))
+	[ "$expired" -le "$retry_expired_max" ] && [ $((expired % retry_expired_every)) -eq 0 ]
+}
+
+# Tell the admin about the first failure, and about every failure once the
+# certificate has a week or less left, instead of on every run
+# Usage: renewal_notify_due FAIL_COUNTER DAYS_LEFT
+renewal_notify_due() {
+	[ "$1" -le 1 ] || [ -z "$2" ] || [ "$2" -le 7 ]
+}
+
+# Human readable expiry: "expires in N days" / "expired N days ago"
+renewal_expiry_text() {
+	if [ -z "$1" ]; then
+		echo "certificate could not be read"
+	elif [ "$1" -ge 0 ]; then
+		echo "certificate expires in $1 days"
+	else
+		echo "certificate expired $((-$1)) days ago"
+	fi
+}
+
+# Record a failed renewal: log it, count it and add it to the admin report
+# Usage: renewal_failed TYPE USER DOMAIN MESSAGE FAIL_COUNTER DAYS_LEFT
+renewal_failed() {
+	local type=$1 user=$2 domain=$3 msg=$4 fail_counter=$5 days_left=$6
+	echo "$msg"
+	log_event "$E_INVALID" "$domain $msg"
+	$BIN/v-log-action "$user" "Error" "Web" "SSL certificate renewal failed (Domain: $domain)."
+	if [ -z "$fail_counter" ]; then
+		add_object_key "$type" 'DOMAIN' "$domain" 'LETSENCRYPT_FAIL_COUNT' 'LETSENCRYPT'
+	fi
+	fail_counter=$((fail_counter + 1))
+	update_object_value "$type" 'DOMAIN' "$domain" '$LETSENCRYPT_FAIL_COUNT' "$fail_counter"
+	if renewal_notify_due "$fail_counter" "$days_left"; then
+		le_failures+="Domain: $domain ($type)
+User: $user
+Failed attempts: $fail_counter, $(renewal_expiry_text "$days_left")
+$msg
 
 "
+	fi
 }
 
 # Whether a certificate is due: ARI when the CA offers it,
@@ -70,7 +122,6 @@ acme_should_renew() {
 
 # Set LE counter
 lecounter=0
-max_LE_failures=30
 
 # Checking user certificates
 for user in $("$BIN/v-list-users" list); do
@@ -85,7 +136,8 @@ for user in $("$BIN/v-list-users" list); do
 		fi
 
 		fail_counter="$(get_object_value 'web' 'DOMAIN' "$domain" '$LETSENCRYPT_FAIL_COUNT')"
-		if [[ "$fail_counter" -gt "$max_LE_failures" ]]; then
+		days_left=$(acme_cert_days_left "$USER_DATA/ssl/$domain.crt")
+		if [[ "$fail_counter" -gt 0 ]] && ! renewal_retry_due "$days_left"; then
 			continue
 		fi
 
@@ -144,21 +196,13 @@ for user in $("$BIN/v-list-users" list); do
 			# to ecdsa.
 			msg=$($BIN/v-add-acme-domain "$user" "$domain" "$aliases" "" "${SSL_KEY_ALGO:-rsa}" "$domain_ca")
 			if [ $? -ne 0 ]; then
-				echo "$msg"
-				log_event "$E_INVALID" "$domain $msg"
-				$BIN/v-log-action "$user" "Error" "Web" "Let's Encrypt SSL certificate update failed (Domain: $domain)."
-				add_le_failure "web" "$user" "$domain" "$msg"
-				if [ -z "$fail_counter" ]; then
-					add_object_key "web" 'DOMAIN' "$domain" 'LETSENCRYPT_FAIL_COUNT' 'LETSENCRYPT'
-				fi
-				((fail_counter++))
-				update_object_value 'web' 'DOMAIN' "$domain" '$LETSENCRYPT_FAIL_COUNT' "$fail_counter"
+				renewal_failed "web" "$user" "$domain" "$msg" "$fail_counter" "$days_left"
 			else
 				# Reset fail counter to 0
 				if [[ -n "$fail_counter" ]]; then
 					update_object_value 'web' 'DOMAIN' "$domain" '$LETSENCRYPT_FAIL_COUNT' '0'
 				fi
-				$BIN/v-log-action "$user" "Info" "Web" "Let's Encrypt SSL certificate renewed (Domain: $domain)."
+				$BIN/v-log-action "$user" "Info" "Web" "SSL certificate renewed (Domain: $domain)."
 			fi
 
 			if [ -n "$UPDATE_HOSTNAME_SSL" ] && [ "$UPDATE_HOSTNAME_SSL" = "yes" ]; then
@@ -178,16 +222,17 @@ for user in $("$BIN/v-list-users" list); do
 			continue
 		fi
 
-		fail_counter="$(get_object_value 'mail' 'DOMAIN' "$domain" '$LETSENCRYPT_FAIL_COUNT')"
-		if [[ "$fail_counter" -gt "$max_LE_failures" ]]; then
-			continue
-		fi
-
 		# A web domain named mail.<domain> shares this data cert and can
 		# update it before the mail service cert is installed. Check the
 		# cert actually used by the mail service.
 		mail_crt="$HOMEDIR/$user/conf/mail/$domain/ssl/$domain.crt"
 		[ -f "$mail_crt" ] || mail_crt="$USER_DATA/ssl/mail.$domain.crt"
+
+		fail_counter="$(get_object_value 'mail' 'DOMAIN' "$domain" '$LETSENCRYPT_FAIL_COUNT')"
+		days_left=$(acme_cert_days_left "$mail_crt")
+		if [[ "$fail_counter" -gt 0 ]] && ! renewal_retry_due "$days_left"; then
+			continue
+		fi
 		unset ACME_CA
 		domain_ca=$(acme_domain_ca "$(get_object_value 'mail' 'DOMAIN' "$domain" '$ACME_CA')" yes)
 		if [ "$(acme_should_renew "$domain_ca" "$mail_crt")" = 'yes' ]; then
@@ -204,21 +249,13 @@ for user in $("$BIN/v-list-users" list); do
 
 			msg=$($BIN/v-add-acme-domain "$user" "$domain" "" "yes" "${mail_key_algo:-rsa}" "$domain_ca")
 			if [ $? -ne 0 ]; then
-				echo "$msg"
-				$BIN/v-log-action "$user" "Error" "Web" "Let's Encrypt SSL certificate update failed (Domain: $domain)."
-				log_event "$E_INVALID" "$domain $msg"
-				add_le_failure "mail" "$user" "$domain" "$msg"
-				if [ -z "$fail_counter" ]; then
-					add_object_key "mail" 'DOMAIN' "$domain" 'LETSENCRYPT_FAIL_COUNT' 'LETSENCRYPT'
-				fi
-				((fail_counter++))
-				update_object_value 'mail' 'DOMAIN' "$domain" '$LETSENCRYPT_FAIL_COUNT' "$fail_counter"
+				renewal_failed "mail" "$user" "$domain" "$msg" "$fail_counter" "$days_left"
 			else
 				# Reset fail counter to 0
 				if [[ -n "$fail_counter" ]]; then
 					update_object_value 'mail' 'DOMAIN' "$domain" '$LETSENCRYPT_FAIL_COUNT' '0'
 				fi
-				$BIN/v-log-action "$user" "Info" "Web" "Let's Encrypt SSL certificate renewed (Domain: $domain)."
+				$BIN/v-log-action "$user" "Info" "Web" "SSL certificate renewed (Domain: $domain)."
 			fi
 		fi
 	done
@@ -229,13 +266,14 @@ done
 if [ -n "$le_failures" ]; then
 	email=$("$BIN/v-list-user" "$ROOT_USER" json | jq -r '.[].CONTACT')
 	if [ -n "$email" ]; then
-		subj="$(hostname): Let's Encrypt SSL certificate renewal failed"
+		subj="$(hostname): SSL certificate renewal failed"
 		{
-			echo "The following Let's Encrypt SSL certificates could not be renewed:"
+			echo "The following SSL certificates could not be renewed:"
 			echo
 			# The mail is sent as HTML: escape the error messages
 			echo -n "$le_failures" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'
-			echo "Renewal will be retried on the next run (up to $max_LE_failures attempts per domain)."
+			echo "Renewal is retried daily while a certificate is valid, and weekly for up to $retry_expired_max days after it expired."
+			echo "You get this email for the first failure, and daily once a certificate has a week or less left."
 			echo
 			echo "--"
 			echo "Hestia Control Panel"

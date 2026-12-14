@@ -92,6 +92,8 @@ The record belongs to the server wide account of the CA. Users with their own EA
 
 Certificates are renewed when the CA’s ACME Renewal Information (ARI, RFC 9773) says so, or otherwise when less than a third of their lifetime is left (30 days for a 90 day certificate). This also works for the shorter certificate lifetimes Let’s Encrypt is moving to.
 
+A failed renewal is retried on every daily run while the certificate is still valid, and once a week for 90 days after it expired. The admin gets an email for the first failure of a certificate, and for every failure once it has a week or less left.
+
 ### Testing with the Let’s Encrypt staging environment
 
 To test without hitting the rate limits of Let’s Encrypt, add its staging environment and make it the default. Staging certificates are not trusted by browsers, so only do this on test servers:

@@ -17,6 +17,8 @@ All notable changes to this project will be documented in this file.
 ### Changes
 
 - Renew ACME certificates when the CA's renewal information (ARI) says so, or when less than a third of their lifetime is left, instead of 30 days before they expire, so shorter certificate lifetimes keep working
+- Retry failed certificate renewals based on the time the certificate has left instead of stopping after 30 attempts: daily while it is valid, then weekly for 90 days after it expired. The admin is emailed for the first failure and daily once a certificate has a week or less left, instead of on every failed run
+- Add a DNS pre-validation record per CA (`DCV_NAME`, `DCV_TYPE`, `DCV_VALUE`, for example `_dnsauth` CNAME or a TXT record at the apex) for CAs that validate domains in advance. Hestia adds it to DNS zones it hosts and shows it in the domain settings
 - ACME accounts are stored per CA in `$USER_DATA/ssl/acme/<ca>/`. Existing accounts in `le.conf` are copied there the first time they are used
 - `v-list-letsencrypt-user` is deprecated and now the same as `v-list-acme-user`, which lists the accounts of a user per CA. EXPONENT and MODULUS are no longer shown
 - Remove `LE_STAGING`. Test servers add the Let's Encrypt staging environment as a CA and make it the default with `v-change-sys-acme-default-ca`; the upgrade does this for servers that had `LE_STAGING` enabled

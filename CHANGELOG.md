@@ -27,6 +27,8 @@ All notable changes to this project will be documented in this file.
 
 ### Bugfixes
 
+- Fix a failed certificate install (for example an invalid chain) being reported as a success: the ACME client went on, marked the domain as having an ACME certificate without SSL and showed an unrelated error such as "SSL is not enabled". It now stops with the error of the install step
+- Add intermediate certificates that a CA leaves out of the chain, fetched from the certificate's "CA Issuers" URL (AIA) and checked against it, so certificates from CAs such as DigiCert/GeoTrust install
 - Open UDP port 443 in the firewall when HTTP/3 is used. Only TCP was open, so QUIC packets were dropped and browsers showed QUIC errors before falling back to HTTP/2. Rebuilding a web or mail domain with HTTP/3 enabled adds the rule again if it was deleted
 - Set the nginx `quic reuseport` option once per IP address instead of in the first HTTP/3 domain, so HTTP/3 connections no longer stall when several domains share an IP or that domain is removed. nginx now listens on UDP 443 on every IP when it supports HTTP/3; browsers only use it on domains with HTTP/3 enabled #6021
 - Fix misaligned columns in the `plain` and `csv` output of `v-list-mail-domains` and the `csv` output of `v-list-mail-domain`

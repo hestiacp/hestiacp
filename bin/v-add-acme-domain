@@ -80,7 +80,10 @@ on_error_exit() {
 	fi
 
 	if [[ -z "$mail" ]]; then
-		if [[ "$domain_forcessl" == 'yes' && "${deleted_force_ssl:-0}" -eq 1 ]]; then
+		# Force SSL only works on a domain with SSL; after a failed first
+		# certificate the domain has none
+		if [[ "$domain_forcessl" == 'yes' && "${deleted_force_ssl:-0}" -eq 1 ]] \
+			&& [ "$(get_object_value 'web' 'DOMAIN' "$domain" '$SSL')" = 'yes' ]; then
 			"$BIN/v-add-web-domain-ssl-force" "$user" "$domain"
 		fi
 		if [[ -n "$domain_redirect" && "${deleted_redirect:-0}" -eq 1 ]]; then
@@ -540,6 +543,13 @@ rm -f "$ssl_dir/$domain.crt" "$ssl_dir/$domain.ca"
 if ! acme_split_chain "$ssl_dir/$domain.pem" "$ssl_dir/$domain.crt" "$ssl_dir/$domain.ca"; then
 	acme_fail "$E_INVALID" "$ACME_CA_NAME returned no certificate ($domain)"
 fi
+# Add intermediates the CA left out of the chain
+ACME_CHAIN_ADDED=''
+acme_complete_chain "$ssl_dir/$domain.crt" "$ssl_dir/$domain.ca"
+if [ -n "$ACME_CHAIN_ADDED" ]; then
+	debug_log "Chain completed" "- added: ${ACME_CHAIN_ADDED}"
+	cat "$ssl_dir/$domain.crt" "$ssl_dir/$domain.ca" > "$ssl_dir/$domain.pem"
+fi
 debug_log "CERT CRT" "$(cat "$ssl_dir/$domain.crt")"
 debug_log "CERT CA" "$(cat "$ssl_dir/$domain.ca")"
 
@@ -565,25 +575,29 @@ if [ -z "$mail" ]; then
 	ssl_home="$(get_object_value 'web' 'DOMAIN' "$domain" '$SSL_HOME')"
 	ssl_enabled="$(get_object_value 'web' 'DOMAIN' "$domain" '$SSL')"
 	if [ "$ssl_enabled" = "yes" ]; then
-		$BIN/v-update-web-domain-ssl "$user" "$domain" "$ssl_dir" "updatessl"
+		install_msg=$($BIN/v-update-web-domain-ssl "$user" "$domain" "$ssl_dir" "updatessl" 2>&1)
 	else
-		$BIN/v-add-web-domain-ssl "$user" "$domain" "$ssl_dir" "$ssl_home" "updatessl"
+		install_msg=$($BIN/v-add-web-domain-ssl "$user" "$domain" "$ssl_dir" "$ssl_home" "updatessl" 2>&1)
 	fi
+	install_rc=$?
 else
 	ssl_enabled="$(get_object_value 'mail' 'DOMAIN' "$root_domain" '$SSL')"
 	if [ "$ssl_enabled" = "yes" ]; then
-		$BIN/v-update-mail-domain-ssl "$user" "$root_domain" "$ssl_dir" "updatessl"
+		install_msg=$($BIN/v-update-mail-domain-ssl "$user" "$root_domain" "$ssl_dir" "updatessl" 2>&1)
 	else
-		$BIN/v-add-mail-domain-ssl "$user" "$root_domain" "$ssl_dir" "updatessl"
+		install_msg=$($BIN/v-add-mail-domain-ssl "$user" "$root_domain" "$ssl_dir" "updatessl" 2>&1)
 	fi
+	install_rc=$?
 fi
 
-if [ "$?" -ne '0' ]; then
+# Stop with the error of the install step: the domain is left as it was
+if [ "$install_rc" -ne 0 ]; then
+	debug_log "Install" "- status: ${install_rc}\n${install_msg}"
 	[ -d "$ssl_dir" ] && rm -rf "$ssl_dir"
 	touch $HESTIA/data/queue/letsencrypt.pipe
 	sed -i "/ $domain /d" $HESTIA/data/queue/letsencrypt.pipe
 	send_notice 'LETSENCRYPT' "$domain certificate installation failed ($domain)"
-	check_result $? "SSL install" > /dev/null
+	check_result "$install_rc" "certificate from $ACME_CA_NAME could not be installed ($domain): ${install_msg#Error: }"
 fi
 
 # Adding LE autorenew cronjob

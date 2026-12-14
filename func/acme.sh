@@ -676,6 +676,72 @@ acme_split_chain() {
 	[ -s "$2" ]
 }
 
+# Subject or issuer of a certificate, in one fixed form for comparing
+# Usage: acme_cert_name subject|issuer FILE
+acme_cert_name() {
+	openssl x509 -in "$2" -noout "-$1" -nameopt RFC2253 2> /dev/null | sed "s/^$1=//"
+}
+
+# Fetch the issuer of a certificate from its "CA Issuers" URL (AIA, RFC 5280
+# 4.2.2.1) as PEM, checked to be the issuer that signed it.
+# Usage: acme_fetch_issuer CRT OUT
+acme_fetch_issuer() {
+	local crt=$1 out=$2 url raw
+	url=$(openssl x509 -in "$crt" -noout -ext authorityInfoAccess 2> /dev/null \
+		| sed -nE 's/^[[:space:]]*CA Issuers - URI:(https?:\/\/[^[:space:]]*).*/\1/p' | head -n1)
+	[ -n "$url" ] || return 1
+	raw=$(mktemp) || return 1
+	if ! curl --silent --fail --location --max-time 30 --max-filesize 65536 \
+		--user-agent "$ACME_USER_AGENT" --output "$raw" "$url"; then
+		rm -f "$raw"
+		return 1
+	fi
+	# DER (usual), PEM, or a PKCS#7 bundle
+	openssl x509 -inform DER -in "$raw" -out "$out" 2> /dev/null \
+		|| openssl x509 -in "$raw" -out "$out" 2> /dev/null \
+		|| { openssl pkcs7 -inform DER -in "$raw" -print_certs 2> /dev/null | openssl x509 -out "$out" 2> /dev/null; }
+	rm -f "$raw"
+	[ -s "$out" ] || return 1
+	# Must be the certificate that signed CRT
+	[ "$(acme_cert_name subject "$out")" = "$(acme_cert_name issuer "$crt")" ] \
+		&& openssl verify -no-CAfile -no-CApath -partial_chain -trusted "$out" "$crt" > /dev/null 2>&1
+}
+
+# Some CAs send a chain that misses an intermediate certificate, for example
+# the leaf and a cross-signed root only. Add missing issuers from the AIA
+# "CA Issuers" URL until the chain links up, at most 3, without roots.
+# Usage: acme_complete_chain CRT CA
+acme_complete_chain() {
+	local crt=$1 ca=$2 cur=$1 next fetched added='' i dir
+	dir=$(mktemp -d) || return 1
+	for i in 1 2 3; do
+		# Done when the first certificate of the chain sent by the CA signs cur
+		next=$(acme_cert_name subject "$ca")
+		if [ -n "$next" ] && [ "$next" = "$(acme_cert_name issuer "$cur")" ]; then
+			break
+		fi
+		# A self-signed certificate (root) has no issuer to add
+		if [ "$(acme_cert_name subject "$cur")" = "$(acme_cert_name issuer "$cur")" ]; then
+			break
+		fi
+		fetched="$dir/issuer-$i.pem"
+		acme_fetch_issuer "$cur" "$fetched" || break
+		# Roots are not sent in a chain
+		if [ "$(acme_cert_name subject "$fetched")" = "$(acme_cert_name issuer "$fetched")" ]; then
+			break
+		fi
+		added+="$fetched "
+		cur=$fetched
+	done
+	if [ -n "$added" ]; then
+		# shellcheck disable=SC2086
+		cat $added "$ca" > "$dir/chain.pem" && cat "$dir/chain.pem" > "$ca"
+		ACME_CHAIN_ADDED=$(for f in $added; do acme_cert_name subject "$f"; done)
+	fi
+	rm -rf "$dir"
+	return 0
+}
+
 # Issuer common name of the last certificate of a PEM chain
 acme_chain_top_issuer() {
 	awk '/-----BEGIN CERTIFICATE-----/ { buf = "" } { buf = buf $0 "\n" } END { printf "%s", buf }' "$1" \

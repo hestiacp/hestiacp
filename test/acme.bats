@@ -205,6 +205,35 @@ function setup() {
     assert_output --partial 'issue "pebble.test"'
 }
 
+@test "[ ACME ] Reject invalid pre-validation record" {
+    run v-change-sys-acme-ca $ca DCV_TYPE A
+    assert_failure $E_INVALID
+    run v-change-sys-acme-ca $ca DCV_NAME 'bad name'
+    assert_failure $E_INVALID
+    run v-change-sys-acme-ca $ca DCV_VALUE 'not a domain!'
+    assert_failure $E_INVALID
+}
+
+@test "[ DNS ] Pre-validation record is added once and kept" {
+    run v-change-sys-acme-ca $ca DCV_VALUE 4b121cd89407a55a7b26e377ca2dd92f.pebble.test
+    assert_success
+    run v-list-sys-acme-ca json
+    assert_output --partial '"DCV_NAME": "_dnsauth"'
+
+    run v-add-acme-domain $user $zone "*.$zone" '' ecdsa-256 $ca
+    assert_success
+    run v-add-acme-domain $user $zone "*.$zone" '' ecdsa-256 $ca
+    assert_success
+
+    run bash -c "v-list-dns-records $user $zone plain | grep -c '_dnsauth'"
+    assert_output '1'
+    run v-list-dns-records $user $zone plain
+    assert_output --partial '4b121cd89407a55a7b26e377ca2dd92f.pebble.test.'
+
+    run v-change-sys-acme-ca $ca DCV_VALUE ''
+    assert_success
+}
+
 @test "[ ACME ] CA in use can't be deleted" {
     run v-delete-sys-acme-ca $ca
     assert_failure $E_INUSE

@@ -646,7 +646,7 @@ if (
 		$v_ssl_issuer = $ssl_str[$v_domain]["ISSUER"];
 	}
 
-	// Delete Lets Encrypt support
+	// Delete ACME certificate support
 	if (
 		$v_letsencrypt == "yes" &&
 		(empty($_POST["v_letsencrypt"]) || empty($_POST["v_ssl"])) &&
@@ -691,7 +691,7 @@ if (
 		$restart_mail = "yes";
 	}
 
-	// Add Lets Encrypt support
+	// Add ACME certificate support
 	if (
 		!empty($_POST["v_ssl"]) &&
 		$v_letsencrypt == "no" &&

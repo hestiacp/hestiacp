@@ -10,7 +10,8 @@
 # uses in DNS CAA records; when set, Hestia adds a CAA record for zones it
 # hosts. CA_BUNDLE is a PEM file with the root certificate used to verify the
 # CA's server, for internal CAs. Set EAB credentials with
-# v-change-sys-acme-ca ID EAB_KID / EAB_HMAC_KEY.
+# v-change-sys-acme-ca ID EAB_KID / EAB_HMAC_KEY, and the DNS record of CAs
+# that validate domains in advance with v-change-sys-acme-ca ID DCV_VALUE.
 
 #----------------------------------------------------------#
 #                Variables & Functions                     #
@@ -77,6 +78,9 @@ ACME_CA_EAB_HMAC_KEY=''
 ACME_CA_CA_BUNDLE=$ca_bundle
 ACME_CA_PREFERRED_CHAIN=''
 ACME_CA_ENABLED='yes'
+ACME_CA_DCV_NAME=''
+ACME_CA_DCV_TYPE='CNAME'
+ACME_CA_DCV_VALUE=''
 
 # Check that the directory answers
 if ! acme_directory_load; then

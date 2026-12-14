@@ -887,7 +887,7 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 		}
 	}
 
-	// Delete Lets Encrypt support
+	// Delete ACME certificate support
 	if (
 		$v_letsencrypt == "yes" &&
 		(empty($_POST["v_letsencrypt"]) || empty($_POST["v_ssl"])) &&
@@ -940,7 +940,7 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 		$restart_proxy = "yes";
 	}
 
-	// Add Lets Encrypt support
+	// Add ACME certificate support
 	if (
 		!empty($_POST["v_ssl"]) &&
 		$v_letsencrypt == "no" &&

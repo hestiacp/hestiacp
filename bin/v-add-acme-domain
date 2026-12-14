@@ -245,6 +245,30 @@ if [ -n "$DNS_SYSTEM" ] && [ -n "$ACME_CA_CAA" ]; then
 	fi
 fi
 
+# CAs that validate domains in advance check a DNS record with the account's
+# value. Add it when the zone is hosted here; it is kept after issuance (and
+# after a failure), because the CA checks it again later.
+dcv_hint=''
+if acme_dcv_enabled; then
+	dcv_state=$(acme_dcv_ensure "$user" "$caa_zone")
+	debug_log "DCV" "- record: $(acme_dcv_record)\n- state: ${dcv_state}"
+	case "$dcv_state" in
+		added*)
+			[ "$DNS_CLUSTER" = "yes" ] && $BIN/v-update-sys-queue dns-cluster
+			dcv_hint=". The DNS record \"$(acme_dcv_record)\" was added to ${dcv_state#added }: $ACME_CA_NAME may need some time to check it, try again later"
+			;;
+		conflict*)
+			dcv_hint=". The DNS zone ${dcv_state#conflict } has a different $ACME_CA_DCV_NAME record, $ACME_CA_NAME expects \"$(acme_dcv_record)\""
+			;;
+		external)
+			dcv_hint=". $ACME_CA_NAME checks domains in advance: make sure the DNS record \"$(acme_dcv_record)\" exists for $caa_zone"
+			;;
+		*)
+			dcv_hint=". $ACME_CA_NAME checks domains in advance with the DNS record \"$(acme_dcv_record)\" and has not validated $caa_zone yet"
+			;;
+	esac
+fi
+
 # Placing new order / STEP 1
 payload='{"identifiers":['
 for identifier in $(echo $domain,$aliases | tr ',' '\n' | sort -u); do
@@ -372,10 +396,10 @@ for auth in $authz; do
 		continue
 	fi
 	if [ "$auth_status" != 'pending' ]; then
-		acme_fail "$E_CONNECT" "$ACME_CA_NAME authorization for $identifier is $auth_status ($domain)"
+		acme_fail "$E_CONNECT" "$ACME_CA_NAME authorization for $identifier is $auth_status ($domain)$dcv_hint"
 	fi
 	if [ -z "$url" ] || [ -z "$token" ]; then
-		acme_fail "$E_CONNECT" "$ACME_CA_NAME offers no $proto challenge for $identifier ($domain)"
+		acme_fail "$E_CONNECT" "$ACME_CA_NAME offers no $proto challenge for $identifier ($domain)$dcv_hint"
 	fi
 	if ! [[ "$token" =~ ^[A-Za-z0-9_-]+$ ]]; then
 		acme_fail "$E_CONNECT" "$ACME_CA_NAME sent an invalid challenge token ($domain)"
@@ -413,7 +437,7 @@ for auth in $authz; do
 	while [ "$validation" = 'pending' ] || [ "$validation" = 'processing' ]; do
 		i=$((i + 1))
 		if [ "$i" -gt 30 ]; then
-			acme_fail "$E_CONNECT" "$ACME_CA_NAME domain validation timeout ($identifier)"
+			acme_fail "$E_CONNECT" "$ACME_CA_NAME domain validation timeout ($identifier)$dcv_hint"
 		fi
 		sleep "$(acme_retry_after "$ACME_HEADERS" 3 30)"
 		acme_request "$auth"
@@ -428,7 +452,7 @@ for auth in $authz; do
 		details=$(printf '%s' "$ACME_BODY" | jq -r --arg t "$proto" '
 			[.challenges[]? | select(.type == $t) | .error | select(.)
 				| ((.type // "") | sub("^urn:ietf:params:acme:error:"; "")) + ": " + (.detail // "")] | first // empty' 2> /dev/null)
-		acme_fail "$E_CONNECT" "$ACME_CA_NAME domain verification failed ($identifier)${details:+. Details: $details}"
+		acme_fail "$E_CONNECT" "$ACME_CA_NAME domain verification failed ($identifier)${details:+. Details: $details}$dcv_hint"
 	fi
 done
 

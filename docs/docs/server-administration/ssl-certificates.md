@@ -64,6 +64,20 @@ v-add-sys-acme-ca step-ca 'Internal CA' https://ca.example.lan/acme/acme/directo
 
 The fourth argument is the domain the CA uses in DNS CAA records (for example `sectigo.com` for ZeroSSL). When Hestia hosts the DNS zone of a domain, it adds a CAA record for the CA if the zone has CAA records that don’t allow it yet. Existing CAA records are never removed.
 
+### Domain validation in advance
+
+Some CAs validate your domains outside ACME: their dashboard shows a DNS record, such as a `_dnsauth` CNAME, that has the same value for every domain of your account. Once the CA has seen the record, it issues certificates without an HTTP or DNS challenge. Set the record for the CA:
+
+```bash
+v-change-sys-acme-ca myca DCV_VALUE 4b121cd89407a55a7b26e377ca2dd92f.example-ca.eu
+v-change-sys-acme-ca myca DCV_NAME _dnsauth # default
+v-change-sys-acme-ca myca DCV_TYPE CNAME    # or TXT
+```
+
+When Hestia hosts the DNS zone of a domain, it adds the record before requesting a certificate. The record is never removed, because the CA checks it again later. For zones hosted elsewhere, add the record yourself; the domain settings show it when the CA is selected. The CA can take some time to check a new record, so the first request may fail: try again later.
+
+The record belongs to the server wide account of the CA. Users with their own EAB credentials (`v-add-acme-user`) have their own account at the CA, with a different record.
+
 ### Renewal
 
 Certificates are renewed when the CA’s ACME Renewal Information (ARI, RFC 9773) says so, or otherwise when less than a third of their lifetime is left (30 days for a 90 day certificate). This also works for the shorter certificate lifetimes Let’s Encrypt is moving to.

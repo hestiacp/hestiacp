@@ -1161,6 +1161,33 @@
 									</label>
 									<input type="text" class="form-control" name="v_acme[<?= tohtml($ca_id) ?>][ca_bundle]" id="v_acme_<?= tohtml($ca_id) ?>_ca_bundle" value="<?= tohtml($ca["CA_BUNDLE"]) ?>">
 								</div>
+								<p class="u-mb10">
+									<?= tohtml( _("Some authorities validate domains in advance with a DNS record that is the same for every domain of your account. Hestia adds it to DNS zones hosted on this server before requesting a certificate.")) ?>
+								</p>
+								<div class="u-mb10">
+									<label for="v_acme_<?= tohtml($ca_id) ?>_dcv_name" class="form-label">
+										<?= tohtml( _("Validation Record Name")) ?>
+										<span class="optional">(<?= tohtml( _("Optional")) ?>)</span>
+									</label>
+									<input type="text" class="form-control" name="v_acme[<?= tohtml($ca_id) ?>][dcv_name]" id="v_acme_<?= tohtml($ca_id) ?>_dcv_name" value="<?= tohtml($ca["DCV_NAME"] ?? "") ?>" placeholder="_dnsauth">
+								</div>
+								<div class="u-mb10">
+									<label for="v_acme_<?= tohtml($ca_id) ?>_dcv_type" class="form-label">
+										<?= tohtml( _("Validation Record Type")) ?>
+									</label>
+									<select class="form-select" name="v_acme[<?= tohtml($ca_id) ?>][dcv_type]" id="v_acme_<?= tohtml($ca_id) ?>_dcv_type">
+										<?php foreach (["CNAME", "TXT"] as $dcv_type) { ?>
+											<option value="<?= $dcv_type ?>" <?= ($ca["DCV_TYPE"] ?? "CNAME") == $dcv_type ? "selected" : "" ?>><?= $dcv_type ?></option>
+										<?php } ?>
+									</select>
+								</div>
+								<div class="u-mb10">
+									<label for="v_acme_<?= tohtml($ca_id) ?>_dcv_value" class="form-label">
+										<?= tohtml( _("Validation Record Value")) ?>
+										<span class="optional">(<?= tohtml( _("Optional")) ?>)</span>
+									</label>
+									<input type="text" class="form-control" name="v_acme[<?= tohtml($ca_id) ?>][dcv_value]" id="v_acme_<?= tohtml($ca_id) ?>_dcv_value" value="<?= tohtml($ca["DCV_VALUE"] ?? "") ?>">
+								</div>
 								<?php if ($ca_id != "letsencrypt" && $ca["DEFAULT"] != "yes") { ?>
 									<div class="form-check u-mb10">
 										<input class="form-check-input" type="checkbox" name="v_acme[<?= tohtml($ca_id) ?>][delete]" id="v_acme_<?= tohtml($ca_id) ?>_delete">

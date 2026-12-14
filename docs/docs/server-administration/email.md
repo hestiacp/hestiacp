@@ -58,6 +58,8 @@ If you are unable to receive emails, make sure you have setup your DNS properly.
 
 When you are done you can check the configuration via [MXToolBox](https://mxtoolbox.com/MXLookup.aspx).
 
+You can also check SPF, DKIM (including Hestia's default "mail" selector), DMARC and MX in one pass with the [OwnersLift Email Deliverability Checker](https://ownerslift.com/tools/email-deliverability-checker).
+
 ## Automatically purge old Trash and Spam messages
 
 Mail clients do not always empty Trash or Spam folders, so these folders can keep growing until they use a lot of disk space. You can either let Dovecot automatically remove old messages from these folders, or run a scheduled cleanup script.

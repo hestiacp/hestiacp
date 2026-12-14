@@ -21,12 +21,21 @@ server {
 	}
 
 	location / {
-		try_files $uri /index.html;
+		# Temporary: 503 so search engines do not index the suspension page
+		error_page 503 /suspended.html;
+		return 503;
 
 		location ~* ^.+\.(jpeg|jpg|png|webp|gif|bmp|ico|svg|css|js)$ {
+			try_files $uri =503;
 			expires max;
 			fastcgi_hide_header "Set-Cookie";
 		}
+	}
+
+	location = /suspended.html {
+		internal;
+		add_header Retry-After 86400 always;
+		try_files /index.html =503;
 	}
 
 	location /error/ {

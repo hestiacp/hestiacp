@@ -690,6 +690,15 @@ acme_lifetime_should_renew() {
 	fi
 }
 
+# Whole days until a certificate expires, negative once it has expired.
+# Prints nothing when the certificate can't be read.
+acme_cert_days_left() {
+	local not_after
+	not_after=$(date -d "$(openssl x509 -in "$1" -noout -enddate 2> /dev/null | cut -d= -f2)" +%s 2> /dev/null) || return 0
+	[ -n "$not_after" ] || return 0
+	echo $(((not_after - $(date +%s)) / 86400))
+}
+
 # Remove cached ARI data of a certificate (after it was replaced)
 acme_ari_forget() {
 	local cert_id

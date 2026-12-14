@@ -176,6 +176,36 @@ function setup() {
     assert_output "$serial"
 }
 
+@test "[ ACME ] A CA missing on this server falls back to the default" {
+    source $HESTIA/func/acme.sh
+    run acme_usable_ca $user does-not-exist
+    assert_output "$(acme_default_ca)"
+    run acme_usable_ca $user $ca
+    assert_output "$ca"
+}
+
+@test "[ Web ] Renewal moves a domain whose CA is gone to the default CA" {
+    run v-change-sys-acme-default-ca $ca
+    assert_success
+    # As after restoring a backup from a server that had another CA
+    sed -i "/^DOMAIN='le.$domain'/s/ACME_CA='[^']*'/ACME_CA='gone-ca'/" $HESTIA/data/users/$user/web.conf
+    # An unreadable certificate is due for renewal
+    echo broken > $HESTIA/data/users/$user/ssl/le.$domain.crt
+    run v-update-letsencrypt-ssl
+    assert_success
+    run grep "DOMAIN='le.$domain'" $HESTIA/data/users/$user/web.conf
+    assert_output --partial "ACME_CA='$ca'"
+    run openssl x509 -in $HESTIA/data/users/$user/ssl/le.$domain.crt -noout -issuer
+    assert_output --partial 'Pebble'
+    # The user and the admin are told in the panel
+    run v-list-user-notifications $user json
+    assert_output --partial 'gone-ca'
+    run v-list-user-notifications $ROOT_USER json
+    assert_output --partial "SSL certificate authority missing ($user)"
+    run v-change-sys-acme-default-ca letsencrypt
+    assert_success
+}
+
 @test "[ Mail ] Request certificate for mail domain" {
     run v-add-mail-domain $user $domain
     assert_success
@@ -278,6 +308,10 @@ function setup() {
     assert_output 'no'
     run v-add-acme-user $ROOT_USER $ca
     assert_failure $E_FORBIDEN
+    # Renewals of users who may not use the CA go to the default CA
+    source $HESTIA/func/acme.sh
+    run acme_usable_ca $ROOT_USER $ca
+    assert_output "$(acme_default_ca)"
     run v-change-sys-acme-default-ca $ca
     assert_failure $E_INVALID
 }

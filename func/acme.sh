@@ -219,6 +219,46 @@ acme_ca_ready_for() {
 	acme_user_eab_configured "$1"
 }
 
+# CA a user's certificates can be issued by: CA when it exists on this server
+# and the user can use it, otherwise the server default. A restored backup can
+# name a CA this server doesn't have, or one the user may not use here.
+# Usage: acme_usable_ca USER CA
+acme_usable_ca() {
+	if (acme_ca_load "$2" && acme_ca_ready_for "$1"); then
+		echo "$2"
+	else
+		acme_default_ca
+	fi
+}
+
+# Tell a user and the admin in the panel that domains of the user moved to
+# the server default CA, because their CA is not set up on this server or not
+# available to the user, and what to do about it.
+# Usage: acme_notify_ca_moved USER LIST (lines of "DOMAIN CA")
+acme_notify_ca_moved() {
+	local user=$1 domain ca items='' default_ca default_name
+	default_ca=$(acme_default_ca)
+	default_name=$(acme_ca_load "$default_ca" && echo "$ACME_CA_NAME")
+	while read -r domain ca; do
+		[ -n "$domain" ] || continue
+		# Values from a backup: only show what looks like a CA id
+		acme_is_ca_id_valid "$ca" || ca='unknown'
+		if acme_ca_exists "$ca"; then
+			items+="<li><code>$domain</code>: <code>$ca</code> is not available to $user (not in its allowed users, or no EAB credentials)</li>"
+		else
+			items+="<li><code>$domain</code>: <code>$ca</code> is not set up on this server</li>"
+		fi
+	done <<< "$2"
+	[ -n "$items" ] || return 0
+
+	if [ "$user" != "$ROOT_USER" ]; then
+		"$BIN/v-add-user-notification" "$user" "SSL certificate authority not available" \
+			"<p>The certificate authority of these domains is not available on this server. Their certificates are now issued by ${default_name:-$default_ca}:</p><ul>$items</ul><p>To keep using the old certificate authority, ask your administrator to add it, then select it again in the domain settings.</p>"
+	fi
+	"$BIN/v-add-user-notification" "$ROOT_USER" "SSL certificate authority missing ($user)" \
+		"<p>Domains of <code>$user</code> moved to the default certificate authority, ${default_name:-$default_ca}:</p><ul>$items</ul><p>To move them back, add the certificate authority under Server Settings, SSL, ACME Certificate Authorities (or with <code>v-add-sys-acme-ca</code>), set its EAB credentials or allow the user, then select it again in the domain settings.</p>"
+}
+
 # Take a deleted user off the USERS list of every CA. A CA whose list would
 # become empty (every user) is disabled and keeps no list instead.
 acme_ca_remove_user() {

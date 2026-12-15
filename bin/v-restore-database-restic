@@ -63,6 +63,7 @@ IFS=',' read -a databases <<< "$DB"
 # backup.conf comes from the user's home, never use its names as paths unchecked
 is_backup_list_valid database "${databases[@]}"
 
+failed_databases=""
 for db in "${databases[@]}"; do
 	if [[ ",$database," == *",$db,"* || "$database" = '*' ]]; then
 		check_config=$(grep "DB='$db'" $USER_DATA/db.conf)
@@ -125,6 +126,10 @@ for db in "${databases[@]}"; do
 				import_pgsql_database $database_dump
 				;;
 		esac
+		if [ "$?" -ne 0 ]; then
+			echo "Error: import of $db failed"
+			failed_databases="$failed_databases $db"
+		fi
 	fi
 done
 
@@ -141,6 +146,11 @@ $BIN/v-update-sys-ip-counters
 sed -i "/v-restore-database-restic '$user' '$snapshot' '$database' /d" $HESTIA/data/queue/backup.pipe
 
 # Logging
+if [ -n "$failed_databases" ]; then
+	$BIN/v-log-action "system" "Error" "Backup" "Database restore failed (User: $user, Snapshot: $snapshot, Databases:$failed_databases)."
+	$BIN/v-log-action "$user" "Error" "Backup" "Database restore failed (User: $user, Snapshot: $snapshot, Databases:$failed_databases)."
+	check_result "$E_DB" "Import failed for databases:$failed_databases"
+fi
 $BIN/v-log-action "system" "Info" "Backup" "Database successfully restored (User: $user, Snapshot: $snapshot, Databse: $database)."
 $BIN/v-log-action "$user" "Info" "Backup" "Database successfully restored (User: $user, Snapshot: $snapshot, Databse: $database)."
 log_event "$OK" "$ARGUMENTS"

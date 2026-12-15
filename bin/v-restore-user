@@ -867,6 +867,7 @@ if [ "$db" != 'no' ] && [ -n "$DB_SYSTEM" ]; then
 	fi
 
 	# Restoring database
+	failed_databases=""
 	for database in $databases; do
 		echo -e "$(date "+%F %T") $database" | tee -a $tmpdir/restore.log
 
@@ -935,6 +936,10 @@ if [ "$db" != 'no' ] && [ -n "$DB_SYSTEM" ]; then
 				import_pgsql_database $database_dump
 				;;
 		esac
+		if [ "$?" -ne 0 ]; then
+			echo -e "$(date "+%F %T") Error: import of $DB failed" | tee -a $tmpdir/restore.log
+			failed_databases="$failed_databases $DB"
+		fi
 	done
 fi
 
@@ -1050,11 +1055,19 @@ user_exec chmod 700 "$HOMEDIR/$user/tmp"
 user_exec rm -f "$HOMEDIR/$user/.ssh/hst-filemanager-key"
 
 # Sending mail notification
-subj="$user → restore has been completed"
+if [ -n "$failed_databases" ]; then
+	subj="$user → restore completed with errors"
+else
+	subj="$user → restore has been completed"
+fi
 cat $tmpdir/restore.log | $SENDMAIL -s "$subj" $email $notify
 
 # Send notification to panel
-$BIN/v-add-user-notification "$user" "Backup restored successfully" "<p><span class='u-text-bold'>Archive:</span> <code>$backup</code></p>"
+if [ -n "$failed_databases" ]; then
+	$BIN/v-add-user-notification "$user" "Backup restored with errors" "<p><span class='u-text-bold'>Archive:</span> <code>$backup</code></p><p><span class='u-text-bold'>Failed databases:</span> <code>${failed_databases# }</code></p>"
+else
+	$BIN/v-add-user-notification "$user" "Backup restored successfully" "<p><span class='u-text-bold'>Archive:</span> <code>$backup</code></p>"
+fi
 
 # Deleting temporary data
 rm -rf "$tmpdir"
@@ -1072,6 +1085,11 @@ $BIN/v-update-user-counters "$ROOT_USER"
 $BIN/v-update-sys-ip-counters
 
 # Logging
+if [ -n "$failed_databases" ]; then
+	$BIN/v-log-action "system" "Error" "Backup" "Restored backup with failed databases (User: $user, Archive: $backup, Databases:$failed_databases)."
+	$BIN/v-log-action "$user" "Error" "Backup" "Restored backup with failed databases (Archive: $backup, Databases:$failed_databases)."
+	check_result "$E_DB" "Import failed for databases:$failed_databases"
+fi
 $BIN/v-log-action "system" "Info" "Backup" "Restored backup contents (User: $user, Archive: $backup)."
 $BIN/v-log-action "$user" "Info" "Backup" "Restored backup contents (Archive: $backup)."
 log_event "$OK" "$ARGUMENTS"

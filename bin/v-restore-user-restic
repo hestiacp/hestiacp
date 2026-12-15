@@ -77,6 +77,7 @@ echo "[ * ] Restore Mail domains"
 $BIN/v-restore-mail-domain-restic "$user" "$snapshot" "$mail"
 echo "[ * ] Restore Databases"
 $BIN/v-restore-database-restic "$user" "$snapshot" "$db"
+db_restore_status=$?
 if [ -n "$cron" ]; then
 	echo "[ * ] Restore Cronjobs"
 	$BIN/v-restore-cron-job-restic "$user" "$snapshot"
@@ -108,6 +109,11 @@ $BIN/v-update-sys-ip-counters
 sed -i "/v-restore-user-restic '$user' '$snapshot' /d" $HESTIA/data/queue/backup.pipe
 
 # Logging
+if [ "$db_restore_status" -ne 0 ]; then
+	$BIN/v-log-action "system" "Error" "Backup" "User restored, but restoring databases failed (User: $user, Snapshot: $snapshot)."
+	$BIN/v-log-action "$user" "Error" "Backup" "User restored, but restoring databases failed (User: $user, Snapshot: $snapshot)."
+	check_result "$db_restore_status" "User restored, but restoring databases failed"
+fi
 $BIN/v-log-action "system" "Info" "Backup" "Mail domain successfully restored (User: $user, Snapshot: $snapshot, Databse: $database)."
 $BIN/v-log-action "$user" "Info" "Backup" "Mail domain successfully restored (User: $user, Snapshot: $snapshot, Databse: $database)."
 log_event "$OK" "$ARGUMENTS"

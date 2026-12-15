@@ -13,7 +13,7 @@
 
 ACME_CA_CONF="${ACME_CA_CONF:-$HESTIA/data/ssl/acme-ca.conf}"
 ACME_CACHE_DIR="${ACME_CACHE_DIR:-$HESTIA/data/ssl/acme-cache}"
-ACME_CA_KEYS="ID NAME DIRECTORY CAA EAB_REQUIRED EAB_KID EAB_HMAC_KEY CA_BUNDLE PREFERRED_CHAIN ENABLED DCV_NAME DCV_TYPE DCV_VALUE USERS USER_EAB"
+ACME_CA_KEYS="ID NAME DIRECTORY CAA EAB_REQUIRED EAB_KID EAB_HMAC_KEY CA_BUNDLE PREFERRED_CHAIN ENABLED DCV_NAME DCV_TYPE DCV_VALUE USERS USER_EAB DNS_PERSIST"
 ACME_USER_AGENT="HestiaCP ACME client"
 
 #----------------------------------------------------------#
@@ -109,6 +109,7 @@ acme_ca_load() {
 	ACME_CA_EAB_REQUIRED="${ACME_CA_EAB_REQUIRED:-no}"
 	ACME_CA_DCV_TYPE="${ACME_CA_DCV_TYPE:-CNAME}"
 	ACME_CA_USER_EAB="${ACME_CA_USER_EAB:-no}"
+	ACME_CA_DNS_PERSIST="${ACME_CA_DNS_PERSIST:-no}"
 	# Directory data belongs to the CA that was loaded before
 	unset ACME_DIRECTORY_JSON
 	return 0
@@ -962,4 +963,108 @@ acme_dcv_ensure() {
 	else
 		echo "conflict $zone $(printf '%s' "$have" | head -n1)"
 	fi
+}
+
+#----------------------------------------------------------#
+#              Persistent validation (dns-persist-01)      #
+#----------------------------------------------------------#
+
+# With dns-persist-01 (draft-ietf-acme-dns-persist) a CA checks a TXT record
+# at _validation-persist.<domain> that names the CA and the ACME account. The
+# record is published once and stays valid for later certificates. Hestia
+# adds it to zones it hosts and never removes it. Set per CA with
+# DNS_PERSIST=yes. The draft changed the record value between versions; the
+# version is recognized from what the CA sends:
+# - draft 04: challenge field issuerDomainNames, "accountdigest=sha-256/..."
+# - drafts 02/03: directory meta.accountHashPrefix, "accounturi=<prefix>sha-256/..."
+# - drafts 00/01: challenge field issuer-domain-names, "accounturi=<account URL>"
+
+ACME_PERSIST_LABEL='_validation-persist'
+
+# Whether the loaded CA uses persistent validation
+acme_persist_enabled() {
+	[ "$ACME_CA_DNS_PERSIST" = 'yes' ]
+}
+
+# Account digest of draft 02 to 04: SHA-256 of one length octet, the domain,
+# the account key thumbprint and the account URL, unpadded base64url
+# Usage: acme_persist_digest DOMAIN
+acme_persist_digest() {
+	{
+		printf "\\$(printf '%03o' "${#1}")"
+		printf '%s%s%s' "$1" "$ACME_THUMB" "$ACME_KID"
+	} | openssl dgst -sha256 -binary | acme_b64url
+}
+
+# Issuer domain name to put in the record: one the challenge offers, the CAA
+# domain of the CA when it is among them, otherwise the first
+# Usage: acme_persist_issuer CHALLENGE_JSON
+acme_persist_issuer() {
+	local names name
+	names=$(printf '%s' "$1" | jq -r '(.issuerDomainNames // .["issuer-domain-names"] // [])[]' 2> /dev/null)
+	if [ -n "$ACME_CA_CAA" ] && printf '%s\n' "$names" | grep -qxF -- "$ACME_CA_CAA"; then
+		name=$ACME_CA_CAA
+	else
+		name=$(printf '%s\n' "$names" | head -n1)
+	fi
+	# A DNS name: it goes into a DNS record
+	[[ "$name" =~ ^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$ ]] || return 1
+	echo "$name"
+}
+
+# TXT value for a domain at the loaded CA, with the loaded account
+# (ACME_KID, ACME_THUMB) and directory
+# Usage: acme_persist_value CHALLENGE_JSON DOMAIN WILDCARD(yes/no)
+acme_persist_value() {
+	local challenge=$1 domain=${2,,} wildcard=$3 issuer prefix value
+	issuer=$(acme_persist_issuer "$challenge") || return 1
+	prefix=$(printf '%s' "$ACME_DIRECTORY_JSON" | jq -r '.meta.accountHashPrefix // empty' 2> /dev/null)
+	if [ -n "$prefix" ]; then
+		value="$issuer; accounturi=${prefix}sha-256/$(acme_persist_digest "$domain")"
+	elif printf '%s' "$challenge" | jq -e 'has("issuerDomainNames")' > /dev/null 2>&1; then
+		value="$issuer; accountdigest=sha-256/$(acme_persist_digest "$domain")"
+	else
+		value="$issuer; accounturi=$ACME_KID"
+	fi
+	[ "$wildcard" = 'yes' ] && value+="; policy=wildcard"
+	echo "$value"
+}
+
+# Values of the TXT records at a name, without quotes
+# Usage: acme_txt_values USER ZONE RECORD
+acme_txt_values() {
+	"$BIN/v-list-dns-records" "$1" "$2" json 2> /dev/null | jq -r --arg name "$3" --arg zone "$2" '
+		[.[] | select((.TYPE | ascii_upcase) == "TXT")
+			| select((.RECORD | ascii_downcase) as $r | $r == $name or $r == ($name + "." + $zone) or $r == ($name + "." + $zone + "."))
+			| .VALUE | gsub("\" *\""; "") | gsub("\""; "")] | .[]' 2> /dev/null
+}
+
+# Add the persistent validation record of a domain to its zone when the zone
+# is hosted on this server. Existing records are never changed or removed.
+# Prints: "added ZONE", "exists ZONE", "failed ZONE" or "external"
+# Usage: acme_persist_ensure USER DOMAIN VALUE
+acme_persist_ensure() {
+	local user=$1 domain=${2,,} value=$3 zone name
+	if [ -z "$DNS_SYSTEM" ] || ! zone=$(acme_dns_zone "$user" "$domain"); then
+		echo 'external'
+		return 0
+	fi
+	name=$ACME_PERSIST_LABEL
+	[ "$domain" != "$zone" ] && name="$ACME_PERSIST_LABEL.${domain%."$zone"}"
+	if acme_txt_values "$user" "$zone" "$name" | grep -qxF -- "$value"; then
+		echo "exists $zone"
+	elif "$BIN/v-add-dns-record" "$user" "$zone" "$name" 'TXT' "$value" > /dev/null; then
+		echo "added $zone"
+	else
+		echo "failed $zone"
+	fi
+}
+
+# Whether the persistent validation record of a domain can be seen in public
+# DNS, for zones not hosted here
+# Usage: acme_persist_published DOMAIN VALUE
+acme_persist_published() {
+	command -v dig > /dev/null || return 1
+	dig +short +time=5 +tries=2 TXT "$ACME_PERSIST_LABEL.${1,,}" 2> /dev/null \
+		| sed -e 's/" *"//g' -e 's/"//g' | grep -qxF -- "$2"
 }

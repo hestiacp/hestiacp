@@ -1952,6 +1952,7 @@ if (!empty($_POST["save"])) {
 			}
 			$settings = [
 				"ENABLED" => !empty($ca_post["enabled"]) ? "yes" : "no",
+				"CAA" => strtolower(trim($ca_post["caa"] ?? "")),
 				"EAB_KID" => trim($ca_post["eab_kid"] ?? ""),
 				"PREFERRED_CHAIN" => trim($ca_post["preferred_chain"] ?? ""),
 				"CA_BUNDLE" => trim($ca_post["ca_bundle"] ?? ""),
@@ -1960,6 +1961,7 @@ if (!empty($_POST["save"])) {
 				"DCV_NAME" => trim($ca_post["dcv_name"] ?? ""),
 				"DCV_VALUE" => trim($ca_post["dcv_value"] ?? ""),
 				"USER_EAB" => !empty($ca_post["user_eab"]) ? "yes" : "no",
+				"DNS_PERSIST" => !empty($ca_post["dns_persist"]) ? "yes" : "no",
 				// Same form as v-change-sys-acme-ca stores: sorted, comma separated
 				"USERS" => acme_normalize_users($ca_post["users"] ?? ""),
 			];

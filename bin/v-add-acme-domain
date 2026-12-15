@@ -388,8 +388,48 @@ for auth in $authz; do
 	auth_body=$ACME_BODY
 	auth_status=$(printf '%s' "$auth_body" | jq -r '.status // empty' 2> /dev/null)
 	identifier=$(printf '%s' "$auth_body" | jq -r '.identifier.value // empty' 2> /dev/null)
-	url=$(printf '%s' "$auth_body" | jq -r --arg t "$proto" '[.challenges[]? | select(.type == $t)][0].url // empty' 2> /dev/null)
-	token=$(printf '%s' "$auth_body" | jq -r --arg t "$proto" '[.challenges[]? | select(.type == $t)][0].token // empty' 2> /dev/null)
+
+	# Persistent validation (dns-persist-01) when the CA uses it and the
+	# record is in place: added here for zones on this server, published by
+	# hand for others. Otherwise the usual challenge, with a hint.
+	challenge_type=$proto
+	persist_note=''
+	if acme_persist_enabled && [ "$auth_status" = 'pending' ]; then
+		persist_challenge=$(printf '%s' "$auth_body" | jq -c '[.challenges[]? | select(.type == "dns-persist-01")][0] // empty' 2> /dev/null)
+		auth_wildcard=$(printf '%s' "$auth_body" | jq -r 'if .wildcard == true then "yes" else "no" end' 2> /dev/null)
+		if [ -n "$persist_challenge" ] && persist_value=$(acme_persist_value "$persist_challenge" "$identifier" "$auth_wildcard"); then
+			persist_record="$ACME_PERSIST_LABEL.$identifier TXT \"$persist_value\""
+			persist_state=$(acme_persist_ensure "$user" "$identifier" "$persist_value")
+			case "$persist_state" in
+				added*)
+					challenge_type='dns-persist-01'
+					[ "$DNS_CLUSTER" = "yes" ] && $BIN/v-update-sys-queue dns-cluster
+					persist_note=". The DNS record $persist_record was added to ${persist_state#added }: $ACME_CA_NAME may need some time to see it, try again later"
+					;;
+				exists*)
+					challenge_type='dns-persist-01'
+					persist_note=". $ACME_CA_NAME checks the DNS record $persist_record"
+					;;
+				external)
+					if acme_persist_published "$identifier" "$persist_value"; then
+						challenge_type='dns-persist-01'
+						persist_note=". $ACME_CA_NAME checks the DNS record $persist_record"
+					else
+						persist_note=". For persistent validation by $ACME_CA_NAME, add the DNS record $persist_record"
+					fi
+					;;
+				*)
+					persist_note=". The DNS record $persist_record could not be added to ${persist_state#failed }"
+					;;
+			esac
+			debug_log "DNS persist" "- identifier: ${identifier}\n- record: ${persist_record}\n- state: ${persist_state}\n- challenge: ${challenge_type}"
+		elif [ -n "$persist_challenge" ]; then
+			persist_note=". $ACME_CA_NAME sent a dns-persist-01 challenge without a valid issuer domain name"
+		fi
+	fi
+
+	url=$(printf '%s' "$auth_body" | jq -r --arg t "$challenge_type" '[.challenges[]? | select(.type == $t)][0].url // empty' 2> /dev/null)
+	token=$(printf '%s' "$auth_body" | jq -r --arg t "$challenge_type" '[.challenges[]? | select(.type == $t)][0].token // empty' 2> /dev/null)
 
 	debug_log "Step 2" "- status: ${ACME_STATUS}\n- authz: ${auth}\n- authz status: ${auth_status}\n- identifier: ${identifier}\n- url: ${url}\n- token: ${token}\n- answer: ${auth_body}"
 
@@ -404,15 +444,18 @@ for auth in $authz; do
 	if [ "$auth_status" != 'pending' ]; then
 		acme_fail "$E_CONNECT" "$ACME_CA_NAME authorization for $identifier is $auth_status ($domain)$dcv_hint"
 	fi
-	if [ -z "$url" ] || [ -z "$token" ]; then
-		acme_fail "$E_CONNECT" "$ACME_CA_NAME offers no $proto challenge for $identifier ($domain)$dcv_hint"
+	# dns-persist-01 has no token: the record names the account
+	if [ -z "$url" ] || { [ "$challenge_type" != 'dns-persist-01' ] && [ -z "$token" ]; }; then
+		acme_fail "$E_CONNECT" "$ACME_CA_NAME offers no $challenge_type challenge for $identifier ($domain)$dcv_hint$persist_note"
 	fi
-	if ! [[ "$token" =~ ^[A-Za-z0-9_-]+$ ]]; then
+	if [ "$challenge_type" != 'dns-persist-01' ] && ! [[ "$token" =~ ^[A-Za-z0-9_-]+$ ]]; then
 		acme_fail "$E_CONNECT" "$ACME_CA_NAME sent an invalid challenge token ($domain)"
 	fi
 
 	# Preparing challenge / STEP 3
-	if [ "$wildcard" = 'yes' ]; then
+	if [ "$challenge_type" = 'dns-persist-01' ]; then
+		: # The record is in place
+	elif [ "$wildcard" = 'yes' ]; then
 		record=$(printf "%s" "$token.$THUMB" \
 			| openssl dgst -sha256 -binary | acme_b64url)
 		old_records=$($BIN/v-list-dns-records "$user" "$domain" plain | grep 'TXT')
@@ -443,7 +486,7 @@ for auth in $authz; do
 	while [ "$validation" = 'pending' ] || [ "$validation" = 'processing' ]; do
 		i=$((i + 1))
 		if [ "$i" -gt 30 ]; then
-			acme_fail "$E_CONNECT" "$ACME_CA_NAME domain validation timeout ($identifier)$dcv_hint"
+			acme_fail "$E_CONNECT" "$ACME_CA_NAME domain validation timeout ($identifier)$dcv_hint$persist_note"
 		fi
 		sleep "$(acme_retry_after "$ACME_HEADERS" 3 30)"
 		acme_request "$auth"
@@ -455,10 +498,10 @@ for auth in $authz; do
 	done
 
 	if [ "$validation" != 'valid' ]; then
-		details=$(printf '%s' "$ACME_BODY" | jq -r --arg t "$proto" '
+		details=$(printf '%s' "$ACME_BODY" | jq -r --arg t "$challenge_type" '
 			[.challenges[]? | select(.type == $t) | .error | select(.)
 				| ((.type // "") | sub("^urn:ietf:params:acme:error:"; "")) + ": " + (.detail // "")] | first // empty' 2> /dev/null)
-		acme_fail "$E_CONNECT" "$ACME_CA_NAME domain verification failed ($identifier)${details:+. Details: $details}$dcv_hint"
+		acme_fail "$E_CONNECT" "$ACME_CA_NAME domain verification failed ($identifier)${details:+. Details: $details}$dcv_hint$persist_note"
 	fi
 done
 

@@ -87,7 +87,11 @@ Add your own CA with its ACME directory URL. For a CA that is not publicly trust
 v-add-sys-acme-ca step-ca 'Internal CA' https://ca.example.lan/acme/acme/directory '' no /etc/ssl/internal-root.pem
 ```
 
-The fourth argument is the domain the CA uses in DNS CAA records (for example `sectigo.com` for ZeroSSL). When Hestia hosts the DNS zone of a domain, it adds a CAA record for the CA if the zone has CAA records that don’t allow it yet. Existing CAA records are never removed.
+The fourth argument is the CAA domain: the domain that identifies the CA in DNS CAA records ([RFC 8659](https://www.rfc-editor.org/rfc/rfc8659)), for example `letsencrypt.org`, `sectigo.com` for ZeroSSL, `pki.goog` for Google Trust Services or `digicert.com` for DigiCert and GeoTrust. CAA records say which CAs may issue certificates for a domain. When Hestia hosts the DNS zone of a domain, it adds `CAA 0 issue "<caa domain>"` before requesting a certificate, unless the zone already allows the CA, and `0 issuewild` for wildcard certificates when the zone limits wildcards. Existing CAA records are never removed. Change it later in the settings of the CA in the web interface, or with `v-change-sys-acme-ca ID CAA <domain>`.
+
+Use the exact value from the CA’s documentation. A wrong value is worse than none: on a zone without CAA records, Hestia would add a record that allows only that value, and the CA itself would then refuse to issue. Leave it empty if unsure; Hestia then doesn’t touch CAA records.
+
+The CAA domain is not a validation record. CAs that check a DNS record before issuing (such as a `_dnsauth` CNAME) are set up with `DCV_NAME`, `DCV_TYPE` and `DCV_VALUE`, see [Domain validation in advance](#domain-validation-in-advance). The proposed ACME `dns-persist-01` challenge, which uses a TXT record at `_validation-persist.<domain>` that names the CA by this same issuer domain, is not supported.
 
 ### Domain validation in advance
 
@@ -112,6 +116,24 @@ Existing TXT records at the same name, such as SPF, are kept. CAs that give ever
 When Hestia hosts the DNS zone of a domain, it adds the record before requesting a certificate. The record is never removed, because the CA checks it again later. For zones hosted elsewhere, add the record yourself; the domain settings show it when the CA is selected. The CA can take some time to check a new record, so the first request may fail: try again later.
 
 The record belongs to the server wide account of the CA. Users with their own EAB credentials (`v-add-acme-user`) have their own account at the CA, with a different record.
+
+### Persistent validation (dns-persist-01)
+
+Some CAs, such as Actalis, can validate a domain with a TXT record that is published once and stays valid for later certificates and renewals: `_validation-persist.<domain>`, naming the CA and your ACME account ([draft-ietf-acme-dns-persist](https://datatracker.ietf.org/doc/draft-ietf-acme-dns-persist/)). Turn it on per CA with **Use persistent DNS validation** in the CA settings, or:
+
+```bash
+v-add-sys-acme-ca actalis Actalis https://acme-api.actalis.com/acme/directory '' yes
+v-change-sys-acme-ca actalis EAB_KID <key id>
+v-change-sys-acme-ca actalis EAB_HMAC_KEY <hmac key>
+v-change-sys-acme-ca actalis DNS_PERSIST yes
+```
+
+For each domain and alias of a certificate:
+
+- When the DNS zone is hosted on this server, Hestia adds the record and keeps it. It is not removed when the certificate is deleted; delete the record to revoke the validation.
+- For a zone hosted elsewhere, Hestia uses the record once it is published. Until then it uses the usual HTTP validation and the error message or the log (`/var/log/hestia/LE-<user>-<domain>.log`) shows the record to add.
+
+The value is tied to the ACME account (and in recent versions of the draft also to the domain and the account key). New EAB credentials or a new account key need new records: Hestia adds them to hosted zones, records elsewhere must be updated by hand. The record format changed between versions of the draft; Hestia recognizes the version the CA uses from its directory and challenge.
 
 ### Renewal
 

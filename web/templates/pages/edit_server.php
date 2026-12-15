@@ -1152,6 +1152,16 @@
 									</label>
 								</div>
 								<div class="u-mb10">
+									<label for="v_acme_<?= tohtml($ca_id) ?>_caa" class="form-label">
+										<?= tohtml( _("CAA Domain")) ?>
+										<span class="optional">(<?= tohtml( _("Optional")) ?>)</span>
+									</label>
+									<input type="text" class="form-control" name="v_acme[<?= tohtml($ca_id) ?>][caa]" id="v_acme_<?= tohtml($ca_id) ?>_caa" value="<?= tohtml($ca["CAA"] ?? "") ?>" placeholder="<?= tohtml( _("e.g. letsencrypt.org, sectigo.com, pki.goog, digicert.com")) ?>">
+									<small class="hint">
+										<?= tohtml( _("The domain that identifies this authority in DNS CAA records. Hestia adds the record \"0 issue\" with this domain to DNS zones it hosts, unless they already allow the authority. Use the exact value from the authority's documentation: a wrong value blocks the authority. Empty: Hestia doesn't add CAA records.")) ?>
+									</small>
+								</div>
+								<div class="u-mb10">
 									<label for="v_acme_<?= tohtml($ca_id) ?>_eab_kid" class="form-label">
 										<?= tohtml( _("EAB Key ID")) ?>
 										<?php if ($ca["EAB_REQUIRED"] != "yes") { ?>
@@ -1182,6 +1192,15 @@
 										<span class="optional">(<?= tohtml( _("path to a PEM file, for internal CAs")) ?>)</span>
 									</label>
 									<input type="text" class="form-control" name="v_acme[<?= tohtml($ca_id) ?>][ca_bundle]" id="v_acme_<?= tohtml($ca_id) ?>_ca_bundle" value="<?= tohtml($ca["CA_BUNDLE"]) ?>">
+								</div>
+								<div class="form-check u-mb10">
+									<input class="form-check-input" type="checkbox" name="v_acme[<?= tohtml($ca_id) ?>][dns_persist]" id="v_acme_<?= tohtml($ca_id) ?>_dns_persist" <?= ($ca["DNS_PERSIST"] ?? "no") == "yes" ? "checked" : "" ?>>
+									<label for="v_acme_<?= tohtml($ca_id) ?>_dns_persist">
+										<?= tohtml( _("Use persistent DNS validation (dns-persist-01)")) ?>
+									</label>
+									<small class="hint u-block">
+										<?= tohtml( _("The authority checks a TXT record at _validation-persist.<domain> that names it and the ACME account, published once and kept for later certificates. Hestia adds the record to DNS zones it hosts. For other zones it must be added by hand: until then the usual HTTP validation is used and the error or log shows the record. Only for authorities that offer dns-persist-01.")) ?>
+									</small>
 								</div>
 								<p class="u-mb10">
 									<?= tohtml( _("Some authorities validate domains in advance with a DNS record that is the same for every domain of your account. Hestia adds it to DNS zones hosted on this server before requesting a certificate.")) ?>
@@ -1243,7 +1262,10 @@
 									<?= tohtml( _("CAA Domain")) ?>
 									<span class="optional">(<?= tohtml( _("Optional")) ?>)</span>
 								</label>
-								<input type="text" class="form-control" name="v_acme_new_caa" id="v_acme_new_caa" value="">
+								<input type="text" class="form-control" name="v_acme_new_caa" id="v_acme_new_caa" value="" placeholder="<?= tohtml( _("e.g. letsencrypt.org, sectigo.com, pki.goog, digicert.com")) ?>">
+								<small class="hint">
+									<?= tohtml( _("The domain that identifies this authority in DNS CAA records, which say which authorities may issue certificates for a domain. Before requesting a certificate, Hestia adds the record \"0 issue\" with this domain to DNS zones it hosts, unless they already allow the authority. Use the exact value from the authority's documentation: a wrong value blocks the authority. Leave it empty if unsure. This is not a validation record: authorities that validate domains in advance with a DNS record are set up in their settings after adding them.")) ?>
+								</small>
 							</div>
 							<div class="u-mb10">
 								<label for="v_acme_new_ca_bundle" class="form-label">

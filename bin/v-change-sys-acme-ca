@@ -9,11 +9,12 @@
 # example: v-change-sys-acme-ca myca DCV_VALUE 4b121cd89407a55a7b26e377ca2dd92f.n4all.eu
 # example: v-change-sys-acme-ca google USERS 'bob,alice'
 # example: v-change-sys-acme-ca google USER_EAB yes
+# example: v-change-sys-acme-ca actalis DNS_PERSIST yes
 #
 # This function changes a setting of an ACME certificate authority.
 # KEY is one of NAME, DIRECTORY, CAA, EAB_REQUIRED, EAB_KID, EAB_HMAC_KEY,
-# CA_BUNDLE, PREFERRED_CHAIN, ENABLED, DCV_NAME, DCV_TYPE, DCV_VALUE, USERS or
-# USER_EAB.
+# CA_BUNDLE, PREFERRED_CHAIN, ENABLED, DCV_NAME, DCV_TYPE, DCV_VALUE, USERS,
+# USER_EAB or DNS_PERSIST.
 # An empty VALUE clears the setting.
 # EAB_KID and EAB_HMAC_KEY are the server wide External Account Binding
 # credentials; per user credentials are set with v-add-acme-user.
@@ -29,6 +30,11 @@
 # can't be limited.
 # USER_EAB=yes lets users enter their own EAB credentials for the CA in the
 # web interface.
+# DNS_PERSIST=yes validates domains with a persistent TXT record at
+# _validation-persist.<domain> (dns-persist-01) when the CA offers it. Hestia
+# adds the record to zones it hosts and keeps it. For other zones the record
+# must be created by hand; until it is published, http-01 is used when the CA
+# offers it.
 
 #----------------------------------------------------------#
 #                Variables & Functions                     #
@@ -78,7 +84,7 @@ case "$key" in
 	CAA)
 		[ -n "$value" ] && is_domain_format_valid "$value" 'caa'
 		;;
-	EAB_REQUIRED | ENABLED | USER_EAB)
+	EAB_REQUIRED | ENABLED | USER_EAB | DNS_PERSIST)
 		is_boolean_format_valid "$value" "${key,,}"
 		;;
 	EAB_KID)

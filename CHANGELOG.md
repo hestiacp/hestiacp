@@ -28,6 +28,7 @@ All notable changes to this project will be documented in this file.
 
 ### Bugfixes
 
+- Show the ACME CA of a web or mail domain in its settings. `v-list-web-domain`, `v-list-web-domains` and `v-list-mail-domain` did not list `ACME_CA`, so the settings showed Let's Encrypt for every certificate, and selecting the CA the domain already used requested a new certificate
 - Fix a failed certificate install (for example an invalid chain) being reported as a success: the ACME client went on, marked the domain as having an ACME certificate without SSL and showed an unrelated error such as "SSL is not enabled". It now stops with the error of the install step
 - Add intermediate certificates that a CA leaves out of the chain, fetched from the certificate's "CA Issuers" URL (AIA) and checked against it, so certificates from CAs such as DigiCert/GeoTrust install
 - Open UDP port 443 in the firewall when HTTP/3 is used. Only TCP was open, so QUIC packets were dropped and browsers showed QUIC errors before falling back to HTTP/2. Rebuilding a web or mail domain with HTTP/3 enabled adds the rule again if it was deleted

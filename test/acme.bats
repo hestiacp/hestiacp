@@ -103,6 +103,9 @@ function setup() {
     assert_output --partial "ACME_CA='$ca'"
     assert_output --partial "LETSENCRYPT='yes'"
     assert_output --partial "SSL='yes'"
+    # The web interface reads the CA from the listing
+    run bash -c "v-list-web-domain $user $domain json | jq -r '.\"$domain\".ACME_CA'"
+    assert_output "$ca"
 
     run openssl x509 -in $HESTIA/data/users/$user/ssl/$domain.crt -noout -issuer
     assert_output --partial 'Pebble'

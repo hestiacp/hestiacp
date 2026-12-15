@@ -979,9 +979,9 @@ import_mysql_database() {
 	# Validates host config and writes credentials to $mycnf
 	mysql_connect "$HOST"
 	if [ -f '/usr/bin/mariadb' ]; then
-		mariadb --defaults-file="$mycnf" "$DB" < "$1" > /dev/null 2>&1
+		mariadb --defaults-file="$mycnf" --binary-mode "$DB" < "$1" > /dev/null 2>&1
 	else
-		mysql --defaults-file="$mycnf" "$DB" < "$1" > /dev/null 2>&1
+		mysql --defaults-file="$mycnf" --binary-mode "$DB" < "$1" > /dev/null 2>&1
 	fi
 
 }

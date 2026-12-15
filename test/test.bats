@@ -1146,6 +1146,41 @@ function check_ip_not_banned(){
     rm $HOMEDIR/$user/web/$domain/public_html/php-test.php
 }
 
+@test "WEB: Apache does not serve dotenv files" {
+    if [ "$WEB_SYSTEM" != "apache2" ]; then
+        skip "Apache is not installed"
+    fi
+
+    USER_DATA=$HESTIA/data/users/$user
+    local domain_ip=$(get_real_ip "$(get_object_value 'web' 'DOMAIN' "$domain" '$IP')")
+    local domain_idn=$(idn2 $domain)
+    local pub="$HOMEDIR/$user/web/$domain/public_html"
+
+    printf 'APP_SECRET=test\n' > "$pub/.env"
+    printf 'APP_SECRET=test\n' > "$pub/.env.production"
+    printf 'ok\n' > "$pub/dotenv-probe.txt"
+
+    run curl --silent --output /dev/null --write-out '%{http_code}' \
+        --resolve "${domain_idn}:${WEB_PORT}:${domain_ip}" \
+        "http://${domain_idn}:${WEB_PORT}/dotenv-probe.txt"
+    assert_success
+    assert_output "200"
+
+    run curl --silent --output /dev/null --write-out '%{http_code}' \
+        --resolve "${domain_idn}:${WEB_PORT}:${domain_ip}" \
+        "http://${domain_idn}:${WEB_PORT}/.env"
+    assert_success
+    assert_output "403"
+
+    run curl --silent --output /dev/null --write-out '%{http_code}' \
+        --resolve "${domain_idn}:${WEB_PORT}:${domain_ip}" \
+        "http://${domain_idn}:${WEB_PORT}/.env.production"
+    assert_success
+    assert_output "403"
+
+    rm "$pub/.env" "$pub/.env.production" "$pub/dotenv-probe.txt"
+}
+
 @test "WEB: phpMyAdmin with Firefox User-Agent" {
     # Regression test for https://github.com/hestiacp/hestiacp/issues/5617
     # The Firefox UA matches the $ar_support_425 regex map. Before the

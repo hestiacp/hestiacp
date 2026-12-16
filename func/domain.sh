@@ -1336,7 +1336,7 @@ process_http2_directive() {
 
 			sed -i -E "/$http2_listen/ s/\shttp2//" "$1"
 		else
-			listen_ssl="$(grep -E "listen.*\s\bssl\b(?:\s)*.*;" "$1")"
+			listen_ssl="$(grep -E "listen.*\s\bssl\b\s*.*;" "$1")"
 			listen_http2="$(grep -E "$http2_listen" "$1")"
 
 			if [ -n "$listen_ssl" ] && [ -z "$listen_http2" ]; then

@@ -70,12 +70,11 @@ else
 	mysql_server="mysql"
 fi
 mysql_out=$(mktemp)
-$mysql -e 'SELECT VERSION()' > $mysql_out
+$mysql_server -e 'SELECT VERSION()' > $mysql_out
 mysql_ver=$(cat $mysql_out | tail -n1 | cut -f 1 -d -)
 mysql_ver_sub=$(echo $mysql_ver | cut -d '.' -f1)
-mysql_ver_sub_sub=$(echo $mysql_ver | cut -d '.' -f2)
 
-if [ "$mysql" = "mysql" ] && [ "$mysql_ver_sub" -ge 8 ]; then
+if [ "$mysql_server" = "mysql" ] && [ "$mysql_ver_sub" -ge 8 ]; then
 	query="CREATE USER '$PMAUSER'@'localhost' IDENTIFIED BY '$PASS';"
 	$mysql_server -uroot -e "$query" > /dev/null
 

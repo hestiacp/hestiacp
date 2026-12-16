@@ -20,6 +20,8 @@ All notable changes to this project will be documented in this file.
 
 ### Bugfixes
 
+- Reject web domain redirects that contain characters with a special meaning in the nginx config, such as `;`, `{`, `}` and `$`. They were written to the config as is and prevented nginx from restarting. Use percent-encoding (for example `%3B`) instead
+- Only accept status codes 301 and 302 in `v-add-web-domain-redirect`, the same as the web interface. Any number was accepted before, including codes that do not redirect or that prevented nginx from restarting
 - Open UDP port 443 in the firewall when HTTP/3 is used. Only TCP was open, so QUIC packets were dropped and browsers showed QUIC errors before falling back to HTTP/2. Rebuilding a web or mail domain with HTTP/3 enabled adds the rule again if it was deleted
 - Set the nginx `quic reuseport` option once per IP address instead of in the first HTTP/3 domain, so HTTP/3 connections no longer stall when several domains share an IP or that domain is removed. nginx now listens on UDP 443 on every IP when it supports HTTP/3; browsers only use it on domains with HTTP/3 enabled #6021
 - Fix misaligned columns in the `plain` and `csv` output of `v-list-mail-domains` and the `csv` output of `v-list-mail-domain`

@@ -22,7 +22,9 @@
 			sslEnabled: <?= tohtml($v_ssl == "yes" ? "true" : "false") ?>,
 			letsEncryptEnabled: <?= tohtml($v_letsencrypt == "yes" ? "true" : "false") ?>,
 			hasSmtpRelay: <?= tohtml($v_smtp_relay == "true" ? "true" : "false") ?>,
-			dkimEnabled: <?= tohtml($v_dkim == "yes" ? "true" : "false") ?>
+			dkimEnabled: <?= tohtml($v_dkim == "yes" ? "true" : "false") ?>,
+			acmeCa: <?= tohtml(json_encode($v_acme_ca)) ?>,
+			acmeDefaultCa: <?= tohtml(json_encode(acme_default_ca())) ?>
 		}"
 		id="main-form"
 		name="v_edit_mail"
@@ -110,7 +112,11 @@
 				<div class="form-check u-mb10">
 					<input x-model="letsEncryptEnabled" class="form-check-input" type="checkbox" name="v_letsencrypt" id="v_letsencrypt">
 					<label for="v_letsencrypt">
-						<?= tohtml( _("Use Let's Encrypt to obtain SSL certificate")) ?>
+						<?php if (count($v_acme_ca_choices) > 2) { ?>
+							<?= tohtml( _("Use ACME to obtain SSL certificate automatically")) ?>
+						<?php } else { ?>
+							<?= tohtml(sprintf(_("Use %s to obtain SSL certificate"), acme_ca_name($v_acme_ca))) ?>
+						<?php } ?>
 					</label>
 				</div>
 				<div x-cloak x-show="letsEncryptEnabled" id="v_ssl_key_algo_wrapper" class="u-pl30 u-mb10">
@@ -127,6 +133,19 @@
 						</option>
 					</select>
 				</div>
+				<?php if (count($v_acme_ca_choices) > 2) { ?>
+					<div x-cloak x-show="letsEncryptEnabled" id="v_acme_ca_wrapper" class="u-pl30 u-mb10">
+						<label for="v_acme_ca" class="form-label"><?= tohtml( _("Certificate Authority")) ?></label>
+						<select x-model="acmeCa" class="form-select" name="v_acme_ca" id="v_acme_ca">
+							<?php foreach ($v_acme_ca_choices as $ca_id => $ca_name) { ?>
+								<option value="<?= tohtml($ca_id) ?>" <?php if ($v_acme_ca === $ca_id) echo 'selected'; ?>>
+									<?= tohtml($ca_name) ?>
+								</option>
+							<?php } ?>
+						</select>
+					</div>
+				<?php } ?>
+				<?php require $_SERVER["HESTIA"] . "/web/templates/includes/acme-dcv-notice.php"; ?>
 				<?php if ($v_http3_available) { ?>
 					<div class="form-check u-mb10">
 						<input class="form-check-input" type="checkbox" name="v_ssl_http3" id="v_ssl_http3" <?php if ($v_ssl_http3 == 'yes') echo 'checked' ?>>
@@ -142,7 +161,7 @@
 					<i class="fas fa-exclamation"></i>
 					<div>
 						<p><?= tohtml($v_webmail_alias) ?></p>
-						<p><?= tohtml(sprintf(_("To enable Let's Encrypt SSL, ensure that DNS records exist for mail.%s and %s!"), $v_domain, $v_webmail_alias)) ?></p>
+						<p><?= tohtml(sprintf(_("To enable %s SSL, ensure that DNS records exist for mail.%s and %s!"), acme_ca_name($v_acme_ca), $v_domain, $v_webmail_alias)) ?></p>
 					</div>
 				</div>
 				<div x-cloak x-show="!letsEncryptEnabled">

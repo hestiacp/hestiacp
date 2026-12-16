@@ -658,6 +658,163 @@ function get_mail_domain_webmail_url($mail_domain) {
 	return $scheme . $mail_domain["WEBMAIL_ALIAS"];
 }
 
+/**
+ * ACME certificate authorities (v-list-sys-acme-ca), keyed by CA id. With
+ * $user, ALLOWED and READY are those of that user.
+ *
+ * @param string $user plain or shell-quoted user name, "" for server values
+ * @return array
+ */
+function acme_ca_list($user = "") {
+	static $lists = [];
+	$user = trim($user, "'");
+	if (!isset($lists[$user])) {
+		$cmd = HESTIA_CMD . "v-list-sys-acme-ca json";
+		if ($user !== "") {
+			$cmd .= " " . quoteshellarg($user);
+		}
+		exec($cmd, $output, $return_var);
+		$list = $return_var == 0 ? json_decode(implode("", $output), true) : [];
+		$lists[$user] = is_array($list) ? $list : [];
+	}
+	return $lists[$user];
+}
+
+/**
+ * CAs a user can pick for a domain: enabled ones the user may use and has
+ * EAB credentials for, plus the CA the domain uses now. An empty key stands
+ * for the server default.
+ *
+ * @param string $current CA stored on the domain (ACME_CA)
+ * @param string $user owner of the domain, plain or shell-quoted
+ * @return array id => name
+ */
+function acme_ca_choices($current = "", $user = "") {
+	$choices = [];
+	$default_name = "";
+	foreach (acme_ca_list() as $id => $ca) {
+		if ($ca["DEFAULT"] == "yes") {
+			$default_name = $ca["NAME"];
+		}
+	}
+	$choices[""] = sprintf(_("Server default (%s)"), $default_name);
+	foreach (acme_ca_list($user) as $id => $ca) {
+		$usable = $ca["ENABLED"] == "yes" && $ca["READY"] == "yes" && $ca["ALLOWED"] == "yes";
+		if ($usable || $id === $current) {
+			$choices[$id] = $ca["NAME"];
+		}
+	}
+	return $choices;
+}
+
+/**
+ * A list of users as v-change-sys-acme-ca stores it: sorted, unique, comma
+ * separated. "-" (no user) is kept.
+ */
+function acme_normalize_users($users) {
+	$users = trim($users);
+	if ($users === "-") {
+		return "-";
+	}
+	$list = array_unique(preg_split("/[\\s,]+/", $users, -1, PREG_SPLIT_NO_EMPTY));
+	sort($list, SORT_STRING);
+	return implode(",", $list);
+}
+
+/**
+ * Validated CA from the form: an id from acme_ca_choices() or "" for the default
+ */
+function acme_ca_from_post($current = "", $user = "") {
+	$ca = trim($_POST["v_acme_ca"] ?? $current);
+	return array_key_exists($ca, acme_ca_choices($current, $user)) ? $ca : $current;
+}
+
+/**
+ * Id of the server default CA
+ */
+function acme_default_ca() {
+	foreach (acme_ca_list() as $id => $ca) {
+		if ($ca["DEFAULT"] == "yes") {
+			return $id;
+		}
+	}
+	return "letsencrypt";
+}
+
+/**
+ * Display name of a CA; "" means the server default
+ */
+function acme_ca_name($id = "") {
+	if ($id === "") {
+		$id = acme_default_ca();
+	}
+	$list = acme_ca_list();
+	return !empty($list[$id]["NAME"]) ? $list[$id]["NAME"] : "Let's Encrypt";
+}
+
+/**
+ * Notices for the CAs in $choices that validate domains in advance with a
+ * DNS record (DCV_NAME / DCV_TYPE / DCV_VALUE)
+ *
+ * @param array $choices from acme_ca_choices(); "" is the server default
+ * @return array CA id => notice
+ */
+function acme_dcv_notices($choices) {
+	$list = acme_ca_list();
+	$notices = [];
+	foreach (array_keys($choices) as $id) {
+		$id = $id === "" ? acme_default_ca() : $id;
+		$ca = $list[$id] ?? [];
+		if (empty($ca["DCV_NAME"]) || empty($ca["DCV_VALUE"]) || isset($notices[$id])) {
+			continue;
+		}
+		$notices[$id] = sprintf(
+			_(
+				"%s validates domains in advance. Make sure the DNS record \"%s\" exists. Hestia adds it when the DNS zone is hosted on this server.",
+			),
+			$ca["NAME"],
+			$ca["DCV_NAME"] . " " . ($ca["DCV_TYPE"] ?: "CNAME") . " " . $ca["DCV_VALUE"],
+		);
+	}
+	return $notices;
+}
+
+/**
+ * CA a domain uses now: its ACME_CA, or Let's Encrypt for certificates from
+ * Hestia 1.10 and older (LETSENCRYPT=yes without ACME_CA), or "" when the
+ * domain has no ACME certificate
+ */
+function acme_domain_ca($stored, $letsencrypt) {
+	if (!empty($stored)) {
+		return $stored;
+	}
+	if ($letsencrypt == "yes") {
+		return acme_default_ca() == "letsencrypt-staging" ? "letsencrypt-staging" : "letsencrypt";
+	}
+	return "";
+}
+
+/**
+ * Command that requests a certificate with v-add-acme-domain. $ca "" means
+ * the server default. $user must already be shell-quoted, as it is in the
+ * edit pages.
+ */
+function acme_issue_command($user, $domain, $aliases, $mail, $key_algo, $ca) {
+	return HESTIA_CMD .
+		"v-add-acme-domain " .
+		$user .
+		" " .
+		quoteshellarg($domain) .
+		" " .
+		quoteshellarg($aliases) .
+		" " .
+		quoteshellarg($mail) .
+		" " .
+		quoteshellarg($key_algo) .
+		" " .
+		quoteshellarg($ca === "" ? acme_default_ca() : $ca);
+}
+
 function unset_alerts() {
 	if (!empty($_SESSION["unset_alerts"])) {
 		if (!empty($_SESSION["error_msg"])) {

@@ -1,0 +1,63 @@
+#!/bin/bash
+# info: change default ACME certificate authority
+# options: ID
+#
+# example: v-change-sys-acme-default-ca zerossl
+#
+# This function sets the CA used for new ACME certificates when no CA is
+# chosen (ACME_DEFAULT_CA in hestia.conf). Existing certificates keep the CA
+# that issued them; certificates from Hestia 1.10 and older stay at Let's
+# Encrypt. Choose another CA per domain to move them.
+
+#----------------------------------------------------------#
+#                Variables & Functions                     #
+#----------------------------------------------------------#
+
+# Argument definition
+acme_ca=$1
+
+# Includes
+# shellcheck source=/etc/hestiacp/hestia.conf
+source /etc/hestiacp/hestia.conf
+# shellcheck source=/usr/local/hestia/func/main.sh
+source $HESTIA/func/main.sh
+# shellcheck source=/usr/local/hestia/func/acme.sh
+source $HESTIA/func/acme.sh
+# load config file
+source_conf "$HESTIA/conf/hestia.conf"
+
+#----------------------------------------------------------#
+#                    Verifications                         #
+#----------------------------------------------------------#
+
+check_args '1' "$#" 'ID'
+is_format_valid 'acme_ca'
+if ! acme_ca_load "$acme_ca"; then
+	check_result "$E_NOTEXIST" "ACME CA $acme_ca doesn't exist"
+fi
+if [ -n "$ACME_CA_USERS" ]; then
+	check_result "$E_INVALID" "$ACME_CA_NAME is limited to some users and can't be the default"
+fi
+if ! acme_ca_eab_ready; then
+	check_result "$E_INVALID" "$ACME_CA_NAME requires External Account Binding: set EAB_KID and EAB_HMAC_KEY with v-change-sys-acme-ca first"
+fi
+
+# Perform verification if read-only mode is enabled
+check_hestia_demo_mode
+
+#----------------------------------------------------------#
+#                       Action                             #
+#----------------------------------------------------------#
+
+$BIN/v-change-sys-config-value 'ACME_DEFAULT_CA' "$acme_ca"
+check_result $? "Unable to change ACME_DEFAULT_CA"
+
+#----------------------------------------------------------#
+#                       Hestia                             #
+#----------------------------------------------------------#
+
+# Logging
+$BIN/v-log-action "system" "Info" "System" "Default ACME CA changed (ID: $acme_ca)."
+log_event "$OK" "$ARGUMENTS"
+
+exit

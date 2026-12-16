@@ -1,0 +1,418 @@
+#!/usr/bin/env bats
+
+# Tests for v-add-acme-domain and the ACME CA registry against Pebble, the
+# ACME test server of Let's Encrypt. Pebble must answer at
+# $PEBBLE_DIRECTORY (default https://pebble:14000/dir) with challenge
+# validation switched off (PEBBLE_VA_ALWAYS_VALID=1), External Account Binding
+# required for kid-1 and its root certificate in $PEBBLE_CA_BUNDLE.
+# See .github/workflows/pr-docker-bats.yml for how CI starts it.
+
+if [ "${PATH#*/usr/local/hestia/bin*}" = "$PATH" ]; then
+    . /etc/profile.d/hestia.sh
+fi
+
+load 'test_helper/bats-support/load'
+load 'test_helper/bats-assert/load'
+load 'test_helper/bats-file/load'
+
+function setup() {
+    if [ ! -f /tmp/hestia-acme-env.sh ]; then
+        echo "user=acme-$(head /dev/urandom | tr -dc 0-9 | head -c4)" > /tmp/hestia-acme-env.sh
+        echo 'domain=acme-test.127.0.0.1.nip.io' >> /tmp/hestia-acme-env.sh
+        echo 'zone=acme-zone.test' >> /tmp/hestia-acme-env.sh
+        echo "ca=pebble" >> /tmp/hestia-acme-env.sh
+    fi
+    source /tmp/hestia-acme-env.sh
+    source $HESTIA/func/main.sh
+    source $HESTIA/conf/hestia.conf
+    source $HESTIA/func/ip.sh
+    PEBBLE_DIRECTORY=${PEBBLE_DIRECTORY:-https://pebble:14000/dir}
+    PEBBLE_CA_BUNDLE=${PEBBLE_CA_BUNDLE:-/etc/ssl/pebble.minica.pem}
+    PEBBLE_EAB_KID=${PEBBLE_EAB_KID:-kid-1}
+    PEBBLE_EAB_HMAC_KEY=${PEBBLE_EAB_HMAC_KEY:-zWNDZM6eQGHWpSRTPal5eIUYFTu7EajVIoguysqZ9wG44nMEtx3MUAsUDkMTQ12W}
+    ip=$(ls $HESTIA/data/ips | grep -v : | head -n1)
+}
+
+@test "[ ACME ] Presets are listed" {
+    run v-list-sys-acme-ca json
+    assert_success
+    assert_output --partial '"letsencrypt"'
+    assert_output --partial '"zerossl"'
+    assert_output --partial '"google"'
+    refute_output --partial 'EAB_HMAC_KEY'
+}
+
+@test "[ ACME ] Reject CA with http directory" {
+    run v-add-sys-acme-ca bad Bad http://example.com/dir
+    assert_failure $E_INVALID
+}
+
+@test "[ ACME ] Add Pebble CA" {
+    run v-add-sys-acme-ca $ca 'Pebble' "$PEBBLE_DIRECTORY" '' yes "$PEBBLE_CA_BUNDLE"
+    assert_success
+    refute_output
+
+    run v-add-sys-acme-ca $ca 'Pebble' "$PEBBLE_DIRECTORY" '' yes "$PEBBLE_CA_BUNDLE"
+    assert_failure $E_EXISTS
+}
+
+@test "[ ACME ] Default CA can't need missing EAB credentials" {
+    run v-change-sys-acme-default-ca $ca
+    assert_failure $E_INVALID
+}
+
+@test "[ User ] Create user" {
+    run v-add-user $user $user $user@hestiacp.com default "ACME Test"
+    assert_success
+    refute_output
+}
+
+@test "[ Web ] Create web domain" {
+    run v-add-web-domain $user $domain $ip yes "www.$domain"
+    assert_success
+    refute_output
+}
+
+@test "[ ACME ] Certificate fails without EAB credentials" {
+    run v-add-acme-domain $user $domain "www.$domain" '' ecdsa-256 $ca
+    assert_failure $E_CONNECT
+    assert_output --partial 'External Account Binding'
+}
+
+@test "[ ACME ] Set EAB credentials" {
+    run v-change-sys-acme-ca $ca EAB_KID "$PEBBLE_EAB_KID"
+    assert_success
+    run v-change-sys-acme-ca $ca EAB_HMAC_KEY "$PEBBLE_EAB_HMAC_KEY"
+    assert_success
+    run v-list-sys-acme-ca json
+    assert_output --partial '"EAB_CONFIGURED": "yes"'
+    refute_output --partial "$PEBBLE_EAB_HMAC_KEY"
+}
+
+@test "[ ACME ] Unknown CA is refused" {
+    run v-add-acme-domain $user $domain '' '' ecdsa-256 does-not-exist
+    assert_failure $E_NOTEXIST
+}
+
+@test "[ Web ] Request certificate from Pebble" {
+    run v-add-acme-domain $user $domain "www.$domain" '' ecdsa-256 $ca
+    assert_success
+    refute_output
+
+    run grep "DOMAIN='$domain'" $HESTIA/data/users/$user/web.conf
+    assert_output --partial "ACME_CA='$ca'"
+    assert_output --partial "LETSENCRYPT='yes'"
+    assert_output --partial "SSL='yes'"
+    # The web interface reads the CA from the listing
+    run bash -c "v-list-web-domain $user $domain json | jq -r '.\"$domain\".ACME_CA'"
+    assert_output "$ca"
+
+    run openssl x509 -in $HESTIA/data/users/$user/ssl/$domain.crt -noout -issuer
+    assert_output --partial 'Pebble'
+    run openssl x509 -in $HESTIA/data/users/$user/ssl/$domain.crt -noout -ext subjectAltName
+    assert_output --partial "www.$domain"
+    assert_file_not_exist /var/log/hestia/LE-$user-$domain.log
+}
+
+@test "[ ACME ] Account is stored per CA" {
+    run v-list-acme-user $user json
+    assert_success
+    assert_output --partial "\"$ca\""
+    assert_file_exist $HESTIA/data/users/$user/ssl/acme/$ca/account.key
+    assert_file_not_exist $HESTIA/data/users/$user/ssl/le.conf
+}
+
+@test "[ ACME ] Pebble as server default" {
+    run v-change-sys-acme-default-ca $ca
+    assert_success
+    run v-list-sys-acme-ca json
+    assert_output --partial '"DEFAULT": "yes"'
+}
+
+@test "[ Web ] v-add-letsencrypt-domain uses the default CA" {
+    run v-add-web-domain $user "le.$domain" $ip yes
+    assert_success
+    run v-add-letsencrypt-domain $user "le.$domain"
+    assert_success
+    refute_output
+    run grep "DOMAIN='le.$domain'" $HESTIA/data/users/$user/web.conf
+    assert_output --partial "ACME_CA='$ca'"
+    run openssl x509 -in $HESTIA/data/users/$user/ssl/le.$domain.crt -noout -issuer
+    assert_output --partial 'Pebble'
+}
+
+@test "[ ACME ] v-list-acme-user filters by CA" {
+    run v-list-acme-user $user json $ca
+    assert_success
+    assert_output --partial "\"$ca\""
+    assert_output --partial '"THUMB": "'
+    refute_output --partial '"KID": ""'
+    run v-list-acme-user $user json does-not-exist
+    assert_failure $E_NOTEXIST
+}
+
+@test "[ ACME ] v-list-letsencrypt-user (deprecated) lists the accounts" {
+    run v-list-letsencrypt-user $user json $ca
+    assert_success
+    assert_output --partial "\"$ca\""
+}
+
+@test "[ ACME ] Let's Encrypt as server default again" {
+    run v-change-sys-acme-default-ca letsencrypt
+    assert_success
+}
+
+@test "[ Web ] Renew certificate (ARI replaces)" {
+    serial=$(openssl x509 -in $HESTIA/data/users/$user/ssl/$domain.crt -noout -serial)
+    run v-add-acme-domain $user $domain "www.$domain"
+    assert_success
+    refute_output
+    run openssl x509 -in $HESTIA/data/users/$user/ssl/$domain.crt -noout -serial
+    refute_output "$serial"
+}
+
+@test "[ Web ] Renewal run keeps a fresh certificate" {
+    serial=$(openssl x509 -in $HESTIA/data/users/$user/ssl/$domain.crt -noout -serial)
+    run v-update-letsencrypt-ssl
+    assert_success
+    run openssl x509 -in $HESTIA/data/users/$user/ssl/$domain.crt -noout -serial
+    assert_output "$serial"
+}
+
+@test "[ ACME ] A CA missing on this server falls back to the default" {
+    source $HESTIA/func/acme.sh
+    run acme_usable_ca $user does-not-exist
+    assert_output "$(acme_default_ca)"
+    run acme_usable_ca $user $ca
+    assert_output "$ca"
+}
+
+@test "[ Web ] Renewal moves a domain whose CA is gone to the default CA" {
+    run v-change-sys-acme-default-ca $ca
+    assert_success
+    # As after restoring a backup from a server that had another CA
+    sed -i "/^DOMAIN='le.$domain'/s/ACME_CA='[^']*'/ACME_CA='gone-ca'/" $HESTIA/data/users/$user/web.conf
+    # An unreadable certificate is due for renewal
+    echo broken > $HESTIA/data/users/$user/ssl/le.$domain.crt
+    run v-update-letsencrypt-ssl
+    assert_success
+    run grep "DOMAIN='le.$domain'" $HESTIA/data/users/$user/web.conf
+    assert_output --partial "ACME_CA='$ca'"
+    run openssl x509 -in $HESTIA/data/users/$user/ssl/le.$domain.crt -noout -issuer
+    assert_output --partial 'Pebble'
+    # The user and the admin are told in the panel
+    run v-list-user-notifications $user json
+    assert_output --partial 'gone-ca'
+    run v-list-user-notifications $ROOT_USER json
+    assert_output --partial "SSL certificate authority missing ($user)"
+    run v-change-sys-acme-default-ca letsencrypt
+    assert_success
+}
+
+@test "[ Mail ] Request certificate for mail domain" {
+    run v-add-mail-domain $user $domain
+    assert_success
+    run v-add-acme-domain $user $domain '' yes ecdsa-256 $ca
+    assert_success
+    refute_output
+    run grep "DOMAIN='$domain'" $HESTIA/data/users/$user/mail.conf
+    assert_output --partial "ACME_CA='$ca'"
+}
+
+@test "[ DNS ] Wildcard certificate with DNS-01 adds CAA record" {
+    run v-change-sys-acme-ca $ca CAA 'pebble.test'
+    assert_success
+    run v-add-dns-domain $user $zone $ip
+    assert_success
+    run v-add-dns-record $user $zone '@' CAA '0 issue "letsencrypt.org"'
+    assert_success
+    run v-add-web-domain $user $zone $ip yes "*.$zone"
+    assert_success
+
+    run v-add-acme-domain $user $zone "*.$zone" '' ecdsa-256 $ca
+    assert_success
+
+    run v-list-dns-records $user $zone plain
+    # The existing record stays, one for the CA is added
+    assert_output --partial 'issue "letsencrypt.org"'
+    assert_output --partial 'issue "pebble.test"'
+}
+
+@test "[ ACME ] Reject invalid pre-validation record" {
+    run v-change-sys-acme-ca $ca DCV_TYPE A
+    assert_failure $E_INVALID
+    run v-change-sys-acme-ca $ca DCV_NAME 'bad name'
+    assert_failure $E_INVALID
+    run v-change-sys-acme-ca $ca DCV_VALUE 'not a domain!'
+    assert_failure $E_INVALID
+    # CNAME can't be at the apex
+    run v-change-sys-acme-ca $ca DCV_NAME '@'
+    assert_failure $E_INVALID
+}
+
+@test "[ DNS ] Pre-validation record is added once and kept" {
+    run v-change-sys-acme-ca $ca DCV_VALUE 4b121cd89407a55a7b26e377ca2dd92f.pebble.test
+    assert_success
+    run v-list-sys-acme-ca json
+    assert_output --partial '"DCV_NAME": "_dnsauth"'
+
+    run v-add-acme-domain $user $zone "*.$zone" '' ecdsa-256 $ca
+    assert_success
+    run v-add-acme-domain $user $zone "*.$zone" '' ecdsa-256 $ca
+    assert_success
+
+    run bash -c "v-list-dns-records $user $zone plain | grep -c '_dnsauth'"
+    assert_output '1'
+    run v-list-dns-records $user $zone plain
+    assert_output --partial '4b121cd89407a55a7b26e377ca2dd92f.pebble.test.'
+
+    run v-change-sys-acme-ca $ca DCV_VALUE ''
+    assert_success
+}
+
+@test "[ DNS ] Pre-validation TXT record at the apex keeps other TXT records" {
+    run v-change-sys-acme-ca $ca DCV_TYPE TXT
+    assert_success
+    run v-change-sys-acme-ca $ca DCV_NAME '@'
+    assert_success
+    run v-change-sys-acme-ca $ca DCV_VALUE 'pebble-domain-verification=0123abcd'
+    assert_success
+    run v-add-dns-record $user $zone '@' TXT 'v=spf1 -all'
+    assert_success
+
+    run v-add-acme-domain $user $zone "*.$zone" '' ecdsa-256 $ca
+    assert_success
+    run v-add-acme-domain $user $zone "*.$zone" '' ecdsa-256 $ca
+    assert_success
+
+    run bash -c "v-list-dns-records $user $zone plain | grep -c 'pebble-domain-verification=0123abcd'"
+    assert_output '1'
+    run v-list-dns-records $user $zone plain
+    assert_output --partial 'v=spf1 -all'
+
+    run v-change-sys-acme-ca $ca DCV_VALUE ''
+    assert_success
+    run v-change-sys-acme-ca $ca DCV_NAME ''
+    assert_success
+    run v-change-sys-acme-ca $ca DCV_TYPE CNAME
+    assert_success
+}
+
+@test "[ ACME ] Limit CA to users" {
+    run v-change-sys-acme-ca $ca USERS does-not-exist-x
+    assert_failure $E_NOTEXIST
+    run v-change-sys-acme-ca $ca USERS "$user, $user"
+    assert_success
+    run bash -c "v-list-sys-acme-ca json | jq -r '.\"$ca\".USERS'"
+    assert_output "$user"
+    run bash -c "v-list-sys-acme-ca json $user | jq -r '.\"$ca\".ALLOWED'"
+    assert_output 'yes'
+    run bash -c "v-list-sys-acme-ca json $ROOT_USER | jq -r '.\"$ca\".ALLOWED'"
+    assert_output 'no'
+    run v-add-acme-user $ROOT_USER $ca
+    assert_failure $E_FORBIDEN
+    # Renewals of users who may not use the CA go to the default CA
+    source $HESTIA/func/acme.sh
+    run acme_usable_ca $ROOT_USER $ca
+    assert_output "$(acme_default_ca)"
+    run v-change-sys-acme-default-ca $ca
+    assert_failure $E_INVALID
+}
+
+@test "[ ACME ] Default CA can't be limited to users" {
+    run v-change-sys-acme-ca letsencrypt USERS $user
+    assert_failure $E_INVALID
+}
+
+@test "[ ACME ] Own EAB credentials of a user" {
+    run v-change-sys-acme-ca $ca EAB_KID ''
+    assert_success
+    run v-change-sys-acme-ca $ca EAB_HMAC_KEY ''
+    assert_success
+    run v-change-sys-acme-ca $ca USER_EAB yes
+    assert_success
+    run bash -c "v-list-sys-acme-ca json $user | jq -r '.\"$ca\".READY'"
+    assert_output 'no'
+
+    # Refused credentials are not stored and the old account stays
+    key=$HESTIA/data/users/$user/ssl/acme/$ca/account.key
+    old_key=$(sha256sum < $key)
+    run v-add-acme-user $user $ca kid-unknown c2VjcmV0
+    assert_failure $E_CONNECT
+    assert_file_not_exist $HESTIA/data/users/$user/ssl/acme/$ca/eab.conf
+    assert_equal "$(sha256sum < $key)" "$old_key"
+
+    run v-add-acme-user $user $ca "$PEBBLE_EAB_KID" "$PEBBLE_EAB_HMAC_KEY"
+    assert_success
+    assert_file_exist $HESTIA/data/users/$user/ssl/acme/$ca/eab.conf
+    run bash -c "v-list-sys-acme-ca json $user | jq -r '.\"$ca\" | .READY + \" \" + .USER_EAB_KID'"
+    assert_output "yes $PEBBLE_EAB_KID"
+    run v-list-sys-acme-ca json $user
+    refute_output --partial "$PEBBLE_EAB_HMAC_KEY"
+
+    run v-add-acme-domain $user $domain "www.$domain" '' ecdsa-256 $ca
+    assert_success
+}
+
+@test "[ ACME ] Open CA to every user again" {
+    run v-change-sys-acme-ca $ca USERS ''
+    assert_success
+    run v-change-sys-acme-ca $ca USER_EAB no
+    assert_success
+    run v-change-sys-acme-ca $ca EAB_KID "$PEBBLE_EAB_KID"
+    assert_success
+    run v-change-sys-acme-ca $ca EAB_HMAC_KEY "$PEBBLE_EAB_HMAC_KEY"
+    assert_success
+}
+
+@test "[ ACME ] CA in use can't be deleted" {
+    run v-delete-sys-acme-ca $ca
+    assert_failure $E_INUSE
+}
+
+@test "[ Web ] Delete certificates" {
+    run v-delete-letsencrypt-domain $user $domain yes
+    assert_success
+    run grep "DOMAIN='$domain'" $HESTIA/data/users/$user/web.conf
+    assert_output --partial "ACME_CA=''"
+    run v-delete-letsencrypt-domain $user $domain yes yes
+    assert_success
+    run v-delete-letsencrypt-domain $user $zone yes
+    assert_success
+    run v-delete-letsencrypt-domain $user "le.$domain" yes
+    assert_success
+}
+
+@test "[ ACME ] Account of Hestia 1.10 is reused" {
+    ssl=$HESTIA/data/users/$user/ssl
+    rm -rf $ssl/acme/letsencrypt
+    openssl genrsa -out $ssl/user.key 2048 2> /dev/null
+    printf "EMAIL='$user@hestiacp.com'\nKID='https://acme-v02.api.letsencrypt.org/acme/acct/1234'\n" > $ssl/le.conf
+    run v-list-acme-user $user json letsencrypt
+    assert_success
+    assert_output --partial 'acct/1234'
+    assert_file_exist $ssl/acme/letsencrypt/account.key
+    # The old files stay for a downgrade
+    assert_file_exist $ssl/le.conf
+}
+
+@test "[ ACME ] Delete Pebble CA" {
+    run v-delete-sys-acme-ca $ca
+    assert_success
+    assert_dir_not_exist $HESTIA/data/users/$user/ssl/acme/$ca
+    run v-delete-sys-acme-ca letsencrypt
+    assert_failure $E_FORBIDEN
+}
+
+@test "Delete user" {
+    run v-change-sys-acme-ca google USERS $user
+    assert_success
+    run v-delete-user $user
+    assert_success
+    # The CA isn't opened to every user when its last user is deleted
+    run bash -c "v-list-sys-acme-ca json | jq -r '.google | .USERS + \" \" + .ENABLED'"
+    assert_output '- no'
+    run v-change-sys-acme-ca google USERS ''
+    assert_success
+    rm -f /tmp/hestia-acme-env.sh
+}

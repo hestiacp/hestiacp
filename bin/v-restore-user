@@ -42,6 +42,8 @@ source $HESTIA/func/ip.sh
 source $HESTIA/func/db.sh
 # shellcheck source=/usr/local/hestia/func/rebuild.sh
 source $HESTIA/func/rebuild.sh
+# shellcheck source=/usr/local/hestia/func/acme.sh
+source $HESTIA/func/acme.sh
 # shellcheck source=/usr/local/hestia/func/syshealth.sh
 source $HESTIA/func/syshealth.sh
 # load config file
@@ -66,6 +68,22 @@ restore_user_tarball() {
 		| user_exec tar "${decompress[@]}" -xf - -C "$dir" "$@"
 	local -a status=("${PIPESTATUS[@]}")
 	[ "${status[0]}" -eq 0 ] && [ "${status[1]}" -eq 0 ]
+}
+
+# ACME CA a restored domain keeps: its CA when this server has it and the
+# user can use it, otherwise the server default (logged). Empty stays empty:
+# certificates of Hestia 1.10 and older are renewed at Let's Encrypt.
+# Usage: restore_acme_ca DOMAIN CA
+restore_acme_ca() {
+	local ca
+	[ -z "$2" ] && return
+	ca=$(acme_usable_ca "$user" "$2")
+	if [ "$ca" != "$2" ]; then
+		echo -e "$(date "+%F %T") $1: ACME CA $2 is not available on this server, using the server default $ca" >> "$tmpdir/restore.log"
+		# Collected for one panel notification at the end
+		echo "$1 $2" >> "$tmpdir/acme-ca-moved"
+	fi
+	echo "$ca"
 }
 
 #----------------------------------------------------------#
@@ -258,7 +276,7 @@ if [ "$web" != 'no' ] && [ -n "$WEB_SYSTEM" ]; then
 		echo -e "$(date "+%F %T") $domain" | tee -a "$tmpdir/restore.log"
 
 		# Cleanup previous domain keys
-		unset -v DOMAIN IP IP6 ALIAS TPL SSL SSL_HOME SSL_KEY_ALGO SSL_HTTP3 LETSENCRYPT FTP_USER FTP_MD5 BACKEND PROXY PROXY_EXT STATS STATS_USER STATS_CRYPT U_DISK CUSTOM_DOCROOT CUSTOM_PHPROOT
+		unset -v DOMAIN IP IP6 ALIAS TPL SSL SSL_HOME SSL_KEY_ALGO SSL_HTTP3 LETSENCRYPT ACME_CA FTP_USER FTP_MD5 BACKEND PROXY PROXY_EXT STATS STATS_USER STATS_CRYPT U_DISK CUSTOM_DOCROOT CUSTOM_PHPROOT
 
 		# Checking domain existence
 		check_config=$(grep "DOMAIN='$domain'" $USER_DATA/web.conf)
@@ -298,6 +316,7 @@ if [ "$web" != 'no' ] && [ -n "$WEB_SYSTEM" ]; then
 				IP \
 				IP6 \
 				LETSENCRYPT \
+				ACME_CA \
 				PROXY \
 				PROXY_EXT \
 				REDIRECT \
@@ -396,13 +415,16 @@ if [ "$web" != 'no' ] && [ -n "$WEB_SYSTEM" ]; then
 				fi
 			fi
 
+			# ACME CA that this server doesn't have, or the user can't use here
+			ACME_CA=$(restore_acme_ca "$domain" "$ACME_CA")
+
 			# Merging web.conf keys
 			str="DOMAIN='$domain' IP='$IP' IP6='$IP6' ALIAS='$ALIAS'"
 			str="$str CUSTOM_DOCROOT='$CUSTOM_DOCROOT' CUSTOM_PHPROOT='$CUSTOM_PHPROOT'"
 			str="$str REDIRECT='$REDIRECT' REDIRECT_CODE='$REDIRECT_CODE'"
 			str="$str FASTCGI_CACHE='$FASTCGI_CACHE' FASTCGI_DURATION='$FASTCGI_DURATION'"
 			str="$str TPL='$TPL' SSL='$SSL' SSL_HOME='$SSL_HOME' SSL_HSTS='$SSL_HSTS' SSL_HTTP3='$SSL_HTTP3'"
-			str="$str SSL_FORCE='$SSL_FORCE' LETSENCRYPT='$LETSENCRYPT' SSL_KEY_ALGO='$SSL_KEY_ALGO'"
+			str="$str SSL_FORCE='$SSL_FORCE' LETSENCRYPT='$LETSENCRYPT' ACME_CA='$ACME_CA' SSL_KEY_ALGO='$SSL_KEY_ALGO'"
 			str="$str FTP_USER='$FTP_USER' FTP_MD5='$FTP_MD5' FTP_PATH='$FTP_PATH'"
 			str="$str BACKEND='$BACKEND' PROXY='$PROXY'"
 			str="$str PROXY_EXT='$PROXY_EXT' STATS='$STATS'"
@@ -691,6 +713,12 @@ if [ "$mail" != 'no' ] && [ -n "$MAIL_SYSTEM" ]; then
 		# Restoring mail.conf
 		if [ -z "$check_config" ]; then
 			cat $tmpdir/mail/$domain/$backup_system/mail.conf >> $USER_DATA/mail.conf
+			# ACME CA that this server doesn't have, or the user can't use here
+			mail_acme_ca=$(get_object_value 'mail' 'DOMAIN' "$domain" '$ACME_CA')
+			if [ -n "$mail_acme_ca" ]; then
+				update_object_value 'mail' 'DOMAIN' "$domain" '$ACME_CA' \
+					"$(restore_acme_ca "$domain" "$mail_acme_ca")"
+			fi
 		fi
 
 		# Restoring DKIM
@@ -1055,6 +1083,11 @@ cat $tmpdir/restore.log | $SENDMAIL -s "$subj" $email $notify
 
 # Send notification to panel
 $BIN/v-add-user-notification "$user" "Backup restored successfully" "<p><span class='u-text-bold'>Archive:</span> <code>$backup</code></p>"
+
+# Domains whose ACME CA isn't available here: tell the user and the admin
+if [ -s "$tmpdir/acme-ca-moved" ]; then
+	acme_notify_ca_moved "$user" "$(sort -u "$tmpdir/acme-ca-moved")"
+fi
 
 # Deleting temporary data
 rm -rf "$tmpdir"

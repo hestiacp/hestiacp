@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Security
+
+- Deny direct Apache access to files and URL paths beginning with `.env`; nginx already blocks them on the public ports, but the Apache backend could expose them when reached directly
+
 ### Features
 
 - Add an HTTP/3 (QUIC) option for web domains with SSL (`v-add-web-domain-ssl-http3`, `v-delete-web-domain-ssl-http3`, and a checkbox in the web domain settings). It works with every nginx web and proxy template, including custom ones, and on the IPv4 and IPv6 address of the domain

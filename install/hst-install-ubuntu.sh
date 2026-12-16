@@ -1741,6 +1741,7 @@ if [ "$apache" = 'yes' ]; then
 
 	# Copy configuration files
 	cp -f $HESTIA_INSTALL_DIR/apache2/apache2.conf /etc/apache2/
+	cp -f $HESTIA_INSTALL_DIR/apache2/hestia-dotenv.conf /etc/apache2/conf.d/
 	cp -f $HESTIA_INSTALL_DIR/apache2/status.conf /etc/apache2/mods-available/hestia-status.conf
 	cp -f /etc/apache2/mods-available/status.load /etc/apache2/mods-available/hestia-status.load
 	cp -f $HESTIA_INSTALL_DIR/logrotate/apache2 /etc/logrotate.d/

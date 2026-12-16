@@ -39,7 +39,31 @@ function setup() {
     source $HESTIA/func/ip.sh
 }
 
+# Create the same relative path $fs_sub in /tmp and in the home folder of $user,
+# to detect v-*-fs-* commands that resolve a relative path against the wrong
+# folder (#6058). teardown removes both.
+function fs_relative_setup() {
+    fs_tmp=$(mktemp -d /tmp/hestia-fs-XXXXXX)
+    fs_sub=$(basename "$fs_tmp")
+    fs_home="$HOMEDIR/$user/$fs_sub"
+
+    mkdir "$fs_tmp/dir" "$fs_home" "$fs_home/dir"
+    echo 'from tmp' | tee "$fs_tmp/x" > "$fs_tmp/dir/f"
+    echo 'from home' | tee "$fs_home/x" > "$fs_home/dir/f"
+    chmod 644 "$fs_tmp/x" "$fs_home/x"
+    chown -R "$user:$user" "$fs_tmp" "$fs_home"
+
+    cd /tmp
+}
+
+function fs_relative_cleanup() {
+    [ -n "$fs_sub" ] || return 0
+    cd /
+    rm -rf "/tmp/$fs_sub" "$HOMEDIR/$user/$fs_sub" "$HOMEDIR/$user/$fs_sub.txt"
+}
+
 function teardown() {
+    fs_relative_cleanup
     rm -rf "${HESTIA:-/usr/local/hestia}/data/keys/apitestkey"*
     stats_symlink_cleanup
 }
@@ -528,6 +552,189 @@ function check_ip_not_banned(){
     assert_output --partial "$user"
 		mount_file=$(systemd-escape -p --suffix=mount "/srv/jail/$user/home")
 		assert_file_not_exist /etc/systemd/system/$mount_file
+}
+
+# v-*-fs-* commands must resolve relative paths against the caller's working
+# directory, not against the directory user_exec runs from (#6058)
+@test "FS: Relative path v-add-fs-file" {
+    fs_relative_setup
+    run v-add-fs-file $user "$fs_sub/new"
+    assert_success
+    refute_output
+    assert_file_exist "$fs_tmp/new"
+    assert_file_not_exist "$fs_home/new"
+}
+
+@test "FS: Relative path v-add-fs-directory" {
+    fs_relative_setup
+    run v-add-fs-directory $user "$fs_sub/new"
+    assert_success
+    refute_output
+    assert_dir_exist "$fs_tmp/new"
+    assert_dir_not_exist "$fs_home/new"
+}
+
+@test "FS: Relative path v-delete-fs-file" {
+    fs_relative_setup
+    run v-delete-fs-file $user "$fs_sub/x"
+    assert_success
+    refute_output
+    assert_file_not_exist "$fs_tmp/x"
+    assert_file_exist "$fs_home/x"
+}
+
+@test "FS: Relative path v-delete-fs-directory" {
+    fs_relative_setup
+    run v-delete-fs-directory $user "$fs_sub/dir"
+    assert_success
+    refute_output
+    assert_dir_not_exist "$fs_tmp/dir"
+    assert_dir_exist "$fs_home/dir"
+}
+
+@test "FS: Relative path v-copy-fs-file" {
+    fs_relative_setup
+    run v-copy-fs-file $user "$fs_sub/x" "$fs_sub/new"
+    assert_success
+    refute_output
+    assert_file_exist "$fs_tmp/x"
+    assert_file_not_exist "$fs_home/new"
+    run cat "$fs_tmp/new"
+    assert_output 'from tmp'
+}
+
+@test "FS: Relative path v-copy-fs-directory" {
+    fs_relative_setup
+    run v-copy-fs-directory $user "$fs_sub/dir" "$fs_sub/new"
+    assert_success
+    refute_output
+    assert_dir_exist "$fs_tmp/dir"
+    assert_dir_not_exist "$fs_home/new"
+    run cat "$fs_tmp/new/f"
+    assert_output 'from tmp'
+}
+
+@test "FS: Relative path v-move-fs-file" {
+    fs_relative_setup
+    run v-move-fs-file $user "$fs_sub/x" "$fs_sub/new"
+    assert_success
+    refute_output
+    assert_file_not_exist "$fs_tmp/x"
+    assert_file_exist "$fs_home/x"
+    run cat "$fs_tmp/new"
+    assert_output 'from tmp'
+}
+
+@test "FS: Relative path v-move-fs-directory" {
+    fs_relative_setup
+    run v-move-fs-directory $user "$fs_sub/dir" "$fs_sub/new"
+    assert_success
+    refute_output
+    assert_dir_not_exist "$fs_tmp/dir"
+    assert_dir_exist "$fs_home/dir"
+    run cat "$fs_tmp/new/f"
+    assert_output 'from tmp'
+}
+
+@test "FS: Relative path v-change-fs-file-permission" {
+    fs_relative_setup
+    run v-change-fs-file-permission $user "$fs_sub/x" 0600
+    assert_success
+    run stat -c '%a' "$fs_tmp/x"
+    assert_output '600'
+    run stat -c '%a' "$fs_home/x"
+    assert_output '644'
+}
+
+@test "FS: Relative path v-check-fs-permission" {
+    fs_relative_setup
+    # Only readable when the path is resolved against /tmp
+    rm "$fs_home/x"
+    run v-check-fs-permission $user "$fs_sub/x"
+    assert_success
+    refute_output
+}
+
+@test "FS: Relative path v-open-fs-file" {
+    fs_relative_setup
+    run v-open-fs-file $user "$fs_sub/x"
+    assert_success
+    assert_output 'from tmp'
+}
+
+# These commands only accept paths in the home folder, so run them from a
+# subfolder of it
+@test "FS: Relative path v-get-fs-file-type" {
+    command -v file > /dev/null || skip 'file is not installed'
+    fs_relative_setup
+    cd "$fs_home"
+    run v-get-fs-file-type $user "dir/f"
+    assert_success
+    assert_output --partial 'text/plain'
+}
+
+@test "FS: Relative path v-list-fs-directory" {
+    fs_relative_setup
+    cd "$fs_home"
+    run v-list-fs-directory $user "dir"
+    assert_success
+    assert_line --regexp '^f\|.*\|f$'
+}
+
+@test "FS: Relative path v-search-fs-object" {
+    fs_relative_setup
+    cd "$fs_home"
+    run v-search-fs-object $user "f" "dir"
+    assert_success
+    assert_line --regexp '^f\|.*\|f$'
+}
+
+@test "FS: Relative path v-add-fs-archive" {
+    fs_relative_setup
+    run v-add-fs-archive $user "$fs_sub/new.tar.gz" "$fs_sub/x"
+    assert_success
+    refute_output
+    assert_file_not_exist "$fs_home/new.tar.gz"
+    run tar -xzOf "$fs_tmp/new.tar.gz"
+    assert_success
+    assert_output 'from tmp'
+}
+
+@test "FS: Relative path v-extract-fs-archive tar.gz" {
+    fs_relative_setup
+    tar -czf "$fs_tmp/new.tar.gz" -C "$fs_tmp" x
+    run v-extract-fs-archive $user "$fs_sub/new.tar.gz" "$fs_sub/out"
+    assert_success
+    refute_output
+    assert_dir_not_exist "$fs_home/out"
+    run cat "$fs_tmp/out/x"
+    assert_output 'from tmp'
+}
+
+@test "FS: v-extract-fs-archive 7z extracts into the destination folder" {
+    if ! command -v p7zip > /dev/null || ! command -v 7zr > /dev/null; then
+        skip 'p7zip is not installed'
+    fi
+    fs_relative_setup
+
+    # p7zip extracts into its working directory, also with absolute paths
+    echo 'from 7z' > "$fs_tmp/$fs_sub.txt"
+    (cd "$fs_tmp" && 7zr a abs.7z "$fs_sub.txt" && cp abs.7z rel.7z) > /dev/null
+    chown "$user:$user" "$fs_tmp/abs.7z" "$fs_tmp/rel.7z"
+
+    run v-extract-fs-archive $user "$fs_tmp/abs.7z" "$fs_tmp/abs"
+    assert_success
+    refute_output
+    assert_file_not_exist "$HOMEDIR/$user/$fs_sub.txt"
+    run cat "$fs_tmp/abs/$fs_sub.txt"
+    assert_output 'from 7z'
+
+    run v-extract-fs-archive $user "$fs_sub/rel.7z" "$fs_sub/rel"
+    assert_success
+    refute_output
+    assert_file_not_exist "$HOMEDIR/$user/$fs_sub.txt"
+    run cat "$fs_tmp/rel/$fs_sub.txt"
+    assert_output 'from 7z'
 }
 
 @test "User: Change user default ns" {

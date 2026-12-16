@@ -76,11 +76,19 @@ fi
 
 # Delete SSL
 if [ -z "$mail" ]; then
+	object_type='web'
 	$BIN/v-delete-web-domain-ssl "$user" "$domain" "$restart" > /dev/null 2>&1
-	check_result $? "Web SSL delete failed" > /dev/null
 else
+	object_type='mail'
 	$BIN/v-delete-mail-domain-ssl "$user" "$domain" "$restart" > /dev/null 2>&1
-	check_result $? "Mail SSL delete failed" > /dev/null
+fi
+result=$?
+
+if [ "$result" -eq "$E_NOTEXIST" ]; then
+	# SSL is already disabled, only the Let's Encrypt flag is left to reset
+	update_object_value "$object_type" 'DOMAIN' "$domain" '$LETSENCRYPT' 'no'
+else
+	check_result "$result" "SSL delete failed" > /dev/null
 fi
 
 #----------------------------------------------------------#

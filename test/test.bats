@@ -1245,6 +1245,32 @@ function stats_ordinary_login() {
     refute_output
 }
 
+@test "WEB: Add redirect with nginx special characters (invalid)" {
+    local char
+    for char in ';' '{' '}' '$' '"' "'" '\'; do
+        run v-add-web-domain-redirect $user $domain "https://www.$domain/a${char}b" 301
+        assert_failure $E_INVALID
+        assert_output --partial "Invalid redirect"
+
+        run v-add-web-domain-redirect $user $domain "www.$domain/a${char}b" 301
+        assert_failure $E_INVALID
+        assert_output --partial "Invalid redirect"
+    done
+
+    assert_file_not_exist "$HOMEDIR/$user/conf/web/$domain/nginx.conf_redirect"
+}
+
+@test "WEB: Add redirect with unsupported status code (invalid)" {
+    local code
+    for code in 200 404 1000 3011 abc; do
+        run v-add-web-domain-redirect $user $domain www.$domain "$code"
+        assert_failure $E_INVALID
+        assert_output --partial "Invalid redirect code"
+    done
+
+    assert_file_not_exist "$HOMEDIR/$user/conf/web/$domain/nginx.conf_redirect"
+}
+
 @test "WEB: Enable Fast CGI Cache" {
     if [ "$WEB_SYSTEM" != "nginx" ]; then
       skip "FastCGI cache is not supported"

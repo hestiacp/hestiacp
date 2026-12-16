@@ -23,14 +23,6 @@ upgrade_config_set_value 'UPGRADE_UPDATE_MAIL_TEMPLATES' 'false'
 upgrade_config_set_value 'UPGRADE_REBUILD_USERS' 'false'
 upgrade_config_set_value 'UPGRADE_UPDATE_FILEMANAGER_CONFIG' 'false'
 
-# Apache normally sits behind nginx, which already blocks hidden files. Keep the
-# same protection if the Apache backend is reached directly on ports 8080/8443.
-if [ "$WEB_SYSTEM" = "apache2" ]; then
-	echo "[ * ] Blocking direct access to dotenv files in Apache"
-	mkdir -p /etc/apache2/conf.d
-	cp -f $HESTIA_INSTALL_DIR/apache2/hestia-dotenv.conf /etc/apache2/conf.d/
-fi
-
 # HTTP/3 (QUIC): set "reuseport" once per IP in /etc/nginx/conf.d/<ip>.conf instead of in
 # the first domain config on that IP. Before, the option disappeared whenever that domain
 # was deleted, suspended or moved to another template, and nginx workers then dropped

@@ -405,3 +405,11 @@ check_dns_cluster_legacy_api() {
 
 check_dns_cluster_legacy_api
 unset -f check_dns_cluster_legacy_api 2> /dev/null || true
+
+# Apache normally sits behind nginx, which already blocks hidden files. Keep the
+# same protection if the Apache backend is reached directly on ports 8080/8443.
+if [ "$WEB_SYSTEM" = "apache2" ]; then
+	echo "[ * ] Blocking direct access to dotenv files in Apache"
+	mkdir -p /etc/apache2/conf.d
+	cp -f $HESTIA_INSTALL_DIR/apache2/hestia-dotenv.conf /etc/apache2/conf.d/
+fi

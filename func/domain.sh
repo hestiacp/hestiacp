@@ -243,6 +243,36 @@ prepare_web_domain_values() {
 	fi
 }
 
+# Prepare the addresses used for template substitution
+#   $local_ip  - IPv4 address of the domain (may be empty for IPv6-only domains)
+#   $1         - IPv6 address of the domain (may be empty)
+# Sets:
+#   tpl_ip     - value of %ip% (IPv4 address, or [IPv6] for IPv6-only domains)
+#   tpl_ipv6   - additional IPv6 address for dual-stack listen directives
+prepare_web_ip_values() {
+	tpl_ip="$local_ip"
+	tpl_ipv6="$1"
+	# Never render an IPv6 address that is not available on this server,
+	# otherwise the web server would fail to bind on startup
+	if [ -n "$tpl_ipv6" ] && [ ! -f "$HESTIA/data/ips/$tpl_ipv6" ]; then
+		tpl_ipv6=''
+	fi
+	if [ -z "$tpl_ip" ] && [ -n "$tpl_ipv6" ]; then
+		tpl_ip="[$tpl_ipv6]"
+		tpl_ipv6=''
+	fi
+}
+
+# Duplicate the IPv4 listen directives of a nginx config for the IPv6 address
+# (dual-stack). All listen parameters (ssl, quic, reuseport, ...) are kept.
+add_web_config_ipv6_listen() {
+	local conf="$1" ipv4="${2//./[.]}" ipv6="$3"
+	if [ -z "$ipv6" ] || [ -z "$2" ] || [[ "$2" == \[* ]]; then
+		return 0
+	fi
+	sed -i -E "s/^([[:space:]]*listen[[:space:]]+)${ipv4}:([0-9]+)(.*)$/&\n\1[${ipv6}]:\2\3/" "$conf"
+}
+
 # Add web config
 add_web_config() {
 	# Check if folder already exists
@@ -273,8 +303,10 @@ add_web_config() {
 	docroot_escaped="$(sed_escape_replacement "$docroot")"
 	sdocroot_escaped="$(sed_escape_replacement "$sdocroot")"
 
+	prepare_web_ip_values "${local_ipv6:-$IP6}"
+
 	cat "${WEBTPL_LOCATION}/$2" \
-		| sed -e "s|%ip%|$local_ip|g" \
+		| sed -e "s|%ip%|$tpl_ip|g" \
 			-e "s|%domain%|$domain|g" \
 			-e "s|%domain_idn%|$domain_idn|g" \
 			-e "s|%alias%|${aliases//,/ }|g" \
@@ -303,10 +335,21 @@ add_web_config() {
 			-e "s|%ssl_ca%|$ssl_ca|g" \
 			> $conf
 
+	add_web_config_ipv6_listen "$conf" "$tpl_ip" "$tpl_ipv6"
 	process_http2_directive "$conf"
+	if [ "$1" = "nginx" ]; then
+		process_quic_reuseport_domain "$conf" "$local_ip" "$tpl_ipv6" "$tpl_ip"
+	fi
 
 	chown root:$user $conf
 	chmod 640 $conf
+
+	# HTTP/3 listener of the domain (SSL_HTTP3), kept in sync with the IP and
+	# the template every time the nginx SSL config is written
+	if [ "$1" = 'nginx' ] && [[ "$2" =~ stpl$ ]]; then
+		write_web_http3_config "$user" "$domain" "$conf"
+		open_http3_firewall_port web "$user" "$domain" "$conf"
+	fi
 
 	if [[ "$2" =~ stpl$ ]]; then
 		rm -f /etc/$1/conf.d/domains/$domain.ssl.conf
@@ -349,8 +392,8 @@ add_web_config() {
 	trigger="${2/.*pl/.sh}"
 	if [ -x "${WEBTPL_LOCATION}/$trigger" ]; then
 		$WEBTPL_LOCATION/$trigger \
-			$user $domain $local_ip $HOMEDIR \
-			$HOMEDIR/$user/web/$domain/public_html
+			"$user" "$domain" "$tpl_ip" "$HOMEDIR" \
+			"$HOMEDIR/$user/web/$domain/public_html"
 	fi
 }
 
@@ -686,6 +729,68 @@ get_next_dnsrecord() {
 	fi
 }
 
+# Add AAAA records to the DNS template ($template_data) for every A record
+# that points to the server. Mail exchangers keep their A record only, because
+# Exim does not listen on IPv6. CNAME records (www, ftp, ...) follow their
+# target automatically. Zones without IPv4 address lose their A records.
+# Usage: add_dns_template_ipv6_records IP IPV6
+add_dns_template_ipv6_records() {
+	local ip="$1" ipv6="$2"
+	local mx_hosts record_id aaaa_records='' record_line record_name
+	if [ -z "$ipv6" ]; then
+		return 0
+	fi
+
+	mx_hosts=$(echo "$template_data" | grep "TYPE='MX'" | sed -n "s/.*VALUE='\([^.']*\)\.%domain%\.'.*/\1/p")
+	record_id=$(echo "$template_data" | sed -n "s/^ID='\([0-9]*\)'.*/\1/p" | sort -n | tail -n1)
+	while IFS= read -r record_line; do
+		if [[ "$record_line" != *"TYPE='A' "* ]] || [[ "$record_line" != *"VALUE='%ip%'"* ]]; then
+			continue
+		fi
+		record_name=$(echo "$record_line" | sed -n "s/.*RECORD='\([^']*\)'.*/\1/p")
+		if [ -n "$ip" ] && echo "$mx_hosts" | grep -qxF "$record_name"; then
+			continue
+		fi
+		record_id=$((record_id + 1))
+		aaaa_records="$aaaa_records"$'\n'"$(echo "$record_line" \
+			| sed -e "s/^ID='[0-9]*'/ID='$record_id'/" \
+				-e "s/TYPE='A' /TYPE='AAAA' /" \
+				-e "s/VALUE='%ip%'/VALUE='$ipv6'/")"
+	done <<< "$template_data"
+
+	# IPv6-only zone: drop the A records and the IPv4 SPF mechanism
+	if [ -z "$ip" ]; then
+		template_data=$(echo "$template_data" | grep -v "TYPE='A' .*VALUE='%ip%'" | sed "s/ ip4:%ip%//")
+	fi
+	template_data="$template_data$aaaa_records"
+}
+
+# Print "IP6=<address>" of the web domain of the user that serves NAME (as
+# domain or alias), nothing if NAME is not a web domain of the user
+# Usage: get_web_domain_ipv6 NAME
+get_web_domain_ipv6() {
+	[ -f "$USER_DATA/web.conf" ] || return 0
+	awk -v q="'" -v name="$1" '
+		function value(key, s) {
+			if (!match($0, "(^| )" key "=" q "[^" q "]*" q)) {
+				return ""
+			}
+			s = substr($0, RSTART, RLENGTH)
+			sub("^ ?" key "=" q, "", s)
+			sub(q "$", "", s)
+			return s
+		}
+		{
+			n = split(value("DOMAIN") "," value("ALIAS"), names, ",")
+			for (i = 1; i <= n; i++) {
+				if (names[i] == name) {
+					print "IP6=" value("IP6")
+					exit
+				}
+			}
+		}' "$USER_DATA/web.conf"
+}
+
 # Sort DNS records
 sort_dns_records() {
 	conf="$USER_DATA/dns/$domain.conf"
@@ -958,8 +1063,20 @@ add_webmail_config() {
 	#   -If possible custom templates should be automatically upgraded to use the new format
 	#   -Alternatively a depreciation period with proper notifications should be considered
 
+	# Webmail inherits the IPv6 address of the web domain, mail-only domains use
+	# the first IPv6 address available to the user
+	webmail_ipv6="$local_ipv6"
+	if [ -z "$webmail_ipv6" ]; then
+		if [ -n "$(grep "DOMAIN='$domain'" "$USER_DATA/web.conf" 2> /dev/null)" ]; then
+			webmail_ipv6=$(get_object_value 'web' 'DOMAIN' "$domain" '$IP6')
+		elif declare -F get_user_ip6s > /dev/null; then
+			webmail_ipv6=$(get_user_ip6s | head -n1)
+		fi
+	fi
+	prepare_web_ip_values "$webmail_ipv6"
+
 	cat $MAILTPL/$1/$2 \
-		| sed -e "s|%ip%|$local_ip|g" \
+		| sed -e "s|%ip%|$tpl_ip|g" \
 			-e "s|%domain%|$WEBMAIL_ALIAS.$domain|g" \
 			-e "s|%domain_idn%|$WEBMAIL_ALIAS.$domain_idn|g" \
 			-e "s|%root_domain%|$domain|g" \
@@ -988,10 +1105,18 @@ add_webmail_config() {
 			-e "s|%ssl_ca%|$ssl_ca|g" \
 			> $conf
 
+	add_web_config_ipv6_listen "$conf" "$tpl_ip" "$tpl_ipv6"
 	process_http2_directive "$conf"
 
 	chown root:$user $conf
 	chmod 640 $conf
+
+	# HTTP/3 listener of the webmail (SSL_HTTP3), kept in sync with the IP and
+	# the template every time the nginx SSL webmail config is written
+	if [ "$1" = 'nginx' ] && [[ "$2" =~ stpl$ ]]; then
+		write_mail_http3_config "$user" "$domain" "$conf"
+		open_http3_firewall_port mail "$user" "$domain" "$conf"
+	fi
 
 	if [[ "$2" =~ stpl$ ]]; then
 		if [ -n "$WEB_SYSTEM" ]; then
@@ -1200,29 +1325,246 @@ is_base_domain_owner() {
 #----------------------------------------------------------#
 
 process_http2_directive() {
+	# Edit the matching lines in place, they can't be used as sed patterns
+	# since IPv6 addresses are written in brackets
+	local http2_listen='listen.*(\bssl\b(\s|.+){1,}\bhttp2\b|\bhttp2\b(\s|.+){1,}\bssl\b).*;'
 	if [ -e /etc/nginx/conf.d/http2-directive.conf ]; then
-		while IFS= read -r old_param; do
-			new_param="$(echo "$old_param" | sed 's/\shttp2//')"
-			sed -i "s/$old_param/$new_param/" "$1"
-		done < <(grep -E "listen.*(\bssl\b(\s|.+){1,}\bhttp2\b|\bhttp2\b(\s|.+){1,}\bssl\b).*;" "$1")
+		sed -i -E "/$http2_listen/ s/\shttp2//" "$1"
 	else
 		if version_ge "$(nginx -v 2>&1 | cut -d'/' -f2)" "1.25.1"; then
 			echo "http2 on;" > /etc/nginx/conf.d/http2-directive.conf
 
-			while IFS= read -r old_param; do
-				new_param="$(echo "$old_param" | sed 's/\shttp2//')"
-				sed -i "s/$old_param/$new_param/" "$1"
-			done < <(grep -E "listen.*(\bssl\b(\s|.+){1,}\bhttp2\b|\bhttp2\b(\s|.+){1,}\bssl\b).*;" "$1")
+			sed -i -E "/$http2_listen/ s/\shttp2//" "$1"
 		else
 			listen_ssl="$(grep -E "listen.*\s\bssl\b(?:\s)*.*;" "$1")"
-			listen_http2="$(grep -E "listen.*(\bssl\b(\s|.+){1,}\bhttp2\b|\bhttp2\b(\s|.+){1,}\bssl\b).*;" "$1")"
+			listen_http2="$(grep -E "$http2_listen" "$1")"
 
 			if [ -n "$listen_ssl" ] && [ -z "$listen_http2" ]; then
-				while IFS= read -r old_param; do
-					new_param="$(echo "$old_param" | sed 's/\sssl/ ssl http2/')"
-					sed -i "s/$old_param/$new_param/" "$1"
-				done < <(grep -E "listen.*\s\bssl\b(?:\s)*.*;" "$1")
+				sed -i -E '/listen.*\s\bssl\b\s*.*;/ s/\sssl/ ssl http2/' "$1"
 			fi
 		fi
 	fi
+}
+
+#----------------------------------------------------------#
+#                  HTTP/3 (QUIC) for NGINX                 #
+#----------------------------------------------------------#
+
+# HTTP/3 runs over UDP. Without "reuseport", all nginx workers share one UDP
+# socket, so packets of a QUIC connection can be read by a worker that does not
+# own that connection and are dropped. Clients then see page loads that stall
+# for seconds. With "reuseport", every worker gets its own socket and the kernel
+# keeps each connection on one worker.
+#
+# nginx allows "reuseport" only once per address:port, while Hestia renders one
+# config per domain from shared templates. So the option is set once, in the
+# per-IP config (/etc/nginx/conf.d/<ip>.conf), and removed from domain configs.
+
+# HTTP/3 needs nginx built with the http_v3_module (nginx.org packages are)
+is_nginx_http3_supported() {
+	nginx -V 2>&1 | grep -q 'http_v3_module'
+}
+
+# Check that no other service (a VPN for example) uses a UDP port. nginx would
+# fail to start with a QUIC listener there, and "nginx -t" does not notice.
+is_quic_port_free() {
+	local ip="$1" port="$2"
+	! ss -Hulnp "sport = :$port" 2> /dev/null | grep -v '("nginx"' \
+		| awk '{print $4}' | sed -E 's/(%[^:]*)?:[0-9]+$//' \
+		| grep -qxF -e "$ip" -e '0.0.0.0' -e '*' -e '[::]'
+}
+
+# Add "listen <ip>:<port> quic reuseport;" to a per-IP config, next to its
+# default SSL listener. Does nothing if nginx has no HTTP/3 module, the file
+# already has a QUIC listener or another service uses the UDP port.
+process_quic_reuseport_ip() {
+	local conf="$1" backup listen
+	[ -f "$conf" ] || return 0
+	is_nginx_http3_supported || return 0
+	grep -qE '^\s*listen\s+\S+\s+quic\b' "$conf" && return 0
+	listen=$(grep -E '^\s*listen\s.*\bdefault_server\b' "$conf" | grep -m1 -E '\bssl\b' | awk '{print $2}')
+	# Only "address:port" listeners: a bare port can't be split into both
+	[[ "$listen" == *:* ]] || return 0
+	is_quic_port_free "${listen%:*}" "${listen##*:}" || return 0
+
+	backup=$(mktemp)
+	cat "$conf" > "$backup"
+	sed -i -E '/^\s*listen\s+\S+\s.*\bdefault_server\b.*\bssl\b|^\s*listen\s+\S+\s.*\bssl\b.*\bdefault_server\b/{h;s/^(\s*listen\s+)(\S+).*/\1\2 quic reuseport;/;G}' "$conf"
+
+	# Keep the change only if nginx still accepts the configuration. The admin
+	# may already set "reuseport" for this address in a custom config, and a
+	# second one is a "duplicate listen options" error that keeps nginx from
+	# starting; any other failure must not be left behind either.
+	if ! nginx -t > /dev/null 2>&1; then
+		cat "$backup" > "$conf"
+	fi
+	rm -f "$backup"
+}
+
+# Per-IP nginx config of a listen address ("192.0.2.1" or "[2001:db8::1]")
+get_nginx_ip_conf() {
+	local ip="${1#[}"
+	echo "/etc/nginx/conf.d/${ip%]}.conf"
+}
+
+# A listen address ("192.0.2.1" or "[2001:db8::1]") as an extended regex
+get_listen_address_regex() {
+	sed 's/[].[]/\\&/g' <<< "$1"
+}
+
+# Remove "reuseport" from the QUIC listeners of a domain config when the per-IP
+# config already sets it, so custom templates that still carry it can't produce
+# a duplicate listen option and break nginx.
+# $1 = config, $2... = IPv4 and IPv6 addresses of the domain (empty ones are skipped)
+process_quic_reuseport_domain() {
+	local conf="$1" ip address ip_conf
+	shift
+	[ -f "$conf" ] || return 0
+	for ip in "$@"; do
+		ip="${ip#[}"
+		ip="${ip%]}"
+		[ -n "$ip" ] || continue
+		ip_conf="/etc/nginx/conf.d/$ip.conf"
+		[ -f "$ip_conf" ] || continue
+		grep -qE '^\s*listen\s+\S+\s+quic\s+reuseport\b' "$ip_conf" || continue
+		address="$ip"
+		[[ "$ip" == *:* ]] && address="[$ip]"
+		sed -i -E "s/^(\s*listen\s+$(get_listen_address_regex "$address"):[0-9]+\s+quic)\s+reuseport\b/\1/" "$conf"
+	done
+}
+
+# Remove a generated nginx.ssl.conf_http3, unless the admin wrote it by hand
+delete_http3_config() {
+	if grep -qsF '# Generated by Hestia Control Panel (SSL_HTTP3)' "$1"; then
+		rm -f "$1"
+	fi
+}
+
+# Remove nginx.ssl.conf_http3 of a web domain
+delete_web_http3_config() {
+	delete_http3_config "$HOMEDIR/$1/conf/web/$2/nginx.ssl.conf_http3"
+}
+
+# Remove nginx.ssl.conf_http3 of the webmail of a mail domain
+delete_mail_http3_config() {
+	delete_http3_config "$HOMEDIR/$1/conf/mail/$2/nginx.ssl.conf_http3"
+}
+
+# Print "address port" of the first SSL listener of a rendered nginx config.
+# Fails when there is none, or it has no address ("listen 443 ssl;").
+get_nginx_ssl_listen() {
+	local listen address port
+	listen=$(grep -m1 -oE '^\s*listen\s+[^ ;]+\s[^;]*\bssl\b' "$1" 2> /dev/null | awk '{print $2}')
+	[[ "$listen" == *:* ]] || return 1
+	address="${listen%:*}"
+	port="${listen##*:}"
+	if [ -z "$address" ] || ! [[ "$port" =~ ^[0-9]+$ ]]; then
+		return 1
+	fi
+	echo "$address $port"
+}
+
+# Print "address port" of every SSL listener with an address of a rendered
+# nginx config, once each: the IPv4 one and, on dual-stack, the [IPv6] one.
+get_nginx_ssl_listens() {
+	local listen address port
+	grep -oE '^\s*listen\s+[^ ;]+\s[^;]*\bssl\b' "$1" 2> /dev/null | awk '{print $2}' | awk '!seen[$0]++' \
+		| while read -r listen; do
+			[[ "$listen" == *:* ]] || continue
+			address="${listen%:*}"
+			port="${listen##*:}"
+			if [ -n "$address" ] && [[ "$port" =~ ^[0-9]+$ ]]; then
+				echo "$address $port"
+			fi
+		done
+}
+
+# Write an nginx.ssl.conf_http3: a QUIC listener next to each SSL listener of
+# the template (IPv4 and IPv6), and the Alt-Svc header that tells browsers
+# about it. All SSL templates (except "suspended") include nginx.ssl.conf_*.
+# $1 = SSL_HTTP3 value, $2 = user, $3 = rendered nginx SSL config, $4 = file to write
+write_http3_config() {
+	local http3="$1" user="$2" sconf="$3" http3conf="$4" address port listens='' alt_port=''
+
+	delete_http3_config "$http3conf"
+	if [ "$http3" != 'yes' ] || [ ! -f "$sconf" ] || ! is_nginx_http3_supported; then
+		return 0
+	fi
+	# A file with this name that Hestia did not write belongs to the admin
+	[ -e "$http3conf" ] && return 0
+
+	while read -r address port; do
+		is_quic_port_free "$address" "$port" || continue
+
+		# Keep each QUIC connection on one nginx worker
+		process_quic_reuseport_ip "$(get_nginx_ip_conf "$address")"
+
+		# Templates with their own QUIC listener (custom ones, or the wordpress-http3
+		# templates of older installs) and custom nginx.ssl.conf_* files already
+		# serve HTTP/3; a second "listen ... quic" in the same server is an error
+		if grep -qsE "^\s*listen\s+$(get_listen_address_regex "$address"):${port}\s+quic\b" "$sconf" "$sconf"_*; then
+			continue
+		fi
+		listens="${listens}listen $address:$port quic;"$'\n'
+		alt_port="${alt_port:-$port}"
+	done < <(get_nginx_ssl_listens "$sconf")
+	[ -n "$listens" ] || return 0
+
+	{
+		echo "# Generated by Hestia Control Panel (SSL_HTTP3), do not edit"
+		printf '%s' "$listens"
+		echo "add_header Alt-Svc 'h3=\":$alt_port\"; ma=86400' always;"
+	} > "$http3conf"
+	chown root:"$user" "$http3conf"
+	chmod 640 "$http3conf"
+}
+
+# Value of SSL_HTTP3 of a domain in web.conf or mail.conf
+get_http3_value() {
+	grep "^DOMAIN='$3' " "$HESTIA/data/users/$2/$1.conf" 2> /dev/null \
+		| grep -o "SSL_HTTP3='[a-z]*'" | cut -d \' -f 2
+}
+
+# Write nginx.ssl.conf_http3 of a web domain with SSL_HTTP3='yes'.
+# $3 is the rendered nginx SSL config of the domain.
+write_web_http3_config() {
+	write_http3_config "$(get_http3_value web "$1" "$2")" "$1" "$3" \
+		"$HOMEDIR/$1/conf/web/$2/nginx.ssl.conf_http3"
+}
+
+# Write nginx.ssl.conf_http3 of the webmail of a mail domain with
+# SSL_HTTP3='yes'. $3 is the rendered nginx SSL webmail config.
+write_mail_http3_config() {
+	write_http3_config "$(get_http3_value mail "$1" "$2")" "$1" "$3" \
+		"$HOMEDIR/$1/conf/mail/$2/nginx.ssl.conf_http3"
+}
+
+# Is there an ACCEPT rule for UDP on a port in a firewall rules file?
+is_udp_port_accepted() {
+	grep "ACTION='ACCEPT'" "$1" | grep "PROTOCOL='UDP'" \
+		| grep -qE "PORT='([^']*,)?$2(,[^']*)?'"
+}
+
+# Make sure the firewall lets HTTP/3 (UDP) through on the HTTPS port, in the
+# IPv6 firewall too when it is enabled (rules6.conf)
+add_http3_firewall_rule() {
+	local port="${1:-443}" rules="$HESTIA/data/firewall/rules.conf" rules6="$HESTIA/data/firewall/rules6.conf"
+	[ -n "$FIREWALL_SYSTEM" ] || return 0
+	if [ -f "$rules" ] && ! is_udp_port_accepted "$rules" "$port"; then
+		$BIN/v-add-firewall-rule 'ACCEPT' '0.0.0.0/0' "$port" 'UDP' 'HTTP3' > /dev/null
+	fi
+	if [ -f "$rules6" ] && ! is_udp_port_accepted "$rules6" "$port"; then
+		$BIN/v-add-firewall-rule-ipv6 'ACCEPT' '::/0' "$port" 'UDP' 'HTTP3' > /dev/null
+	fi
+}
+
+# Open UDP on the HTTPS port of a web domain or webmail with SSL_HTTP3='yes',
+# so a rebuild brings the firewall rule back if it was deleted.
+# $1 = web|mail, $2 = user, $3 = domain, $4 = rendered nginx SSL config
+open_http3_firewall_port() {
+	local address port
+	[ "$(get_http3_value "$1" "$2" "$3")" = 'yes' ] || return 0
+	is_nginx_http3_supported || return 0
+	read -r address port < <(get_nginx_ssl_listen "$4") || return 0
+	add_http3_firewall_rule "$port"
 }

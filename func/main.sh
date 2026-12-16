@@ -1400,11 +1400,119 @@ is_ipv4_cidr_format_valid() {
 
 is_ipv6_cidr_format_valid() {
 	object_name=${2-ipv6}
-	valid=$($HESTIA_PHP -r '$cidr=$argv[1]; list($ip, $netmask) = [...explode("/", $cidr), 128]; echo ((filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) && $netmask <= 128) ? 0 : 1);' "$1")
+	valid=$($HESTIA_PHP -r '$parts = explode("/", $argv[1]); [$ip, $net] = [...$parts, "128"]; echo (count($parts) <= 2 && filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) && preg_match("/^\d{1,3}\z/", $net) && $net <= 128) ? 0 : 1;' "$1")
 	if [ "$valid" -ne 0 ]; then
 		check_result "$E_INVALID" "invalid $object_name :: $1"
 	fi
 }
+
+# ---------------------------------------------------------------------------
+# hst_detect_ip_version() — pure-bash IP version detector
+#
+# Purpose:
+#   Determines whether an address string is IPv4 or IPv6 without spawning a
+#   PHP subprocess. Used by bin/ scripts that need to branch behavior based
+#   on IP version (e.g. choosing iptables vs ip6tables, routing to the right
+#   firewall chain, deciding whether to bracket an address in nginx configs).
+#
+# Input:  $1 — bare IP or CIDR notation (10.0.0.1, 10.0.0.1/24,
+#               2001:db8::1, 2001:db8::1/64)
+# Output: echoes "4" (IPv4), "6" (IPv6), or "" (invalid/unrecognized)
+#
+# Exit status bit-flags (for callers that need fine-grained error info):
+#   bit 0 (1) — address part is not a valid IPv4 quad
+#   bit 1 (2) — IPv4 prefix length out of range (>32)
+#   bit 2 (4) — address part is not a valid IPv6 string
+#   bit 3 (8) — IPv6 prefix length out of range (>128)
+#
+# Compatibility:
+#   Works on bash 4.x (Debian 10+). Does NOT require Python, PHP, or ipcalc.
+#   The existing PHP-based validators (is_ip_format_valid, is_ipv6_format_valid)
+#   remain the authoritative format validators; this function is for branching
+#   logic, not for validation that exits on failure.
+#
+# get_ip_format() is a short alias of hst_detect_ip_version used by the
+# v-*-sys-ip scripts.
+# ---------------------------------------------------------------------------
+hst_detect_ip_version() {
+	local input_addr="${1}"
+	local status_bits=0
+	local detected_version=""
+
+	# Strip prefix/CIDR to get bare IP
+	local ip_without_prefix="${input_addr%/*}"
+
+	# ── IPv4 detection ─────────────────────────────────────────────────
+	local ipv4_octet='([1-9]?[0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])'
+	if [[ $ip_without_prefix =~ ^$ipv4_octet\.$ipv4_octet\.$ipv4_octet\.$ipv4_octet$ ]]; then
+		detected_version="4"
+	else
+		status_bits=1 # BIT 0: not a valid IPv4 address
+	fi
+
+	# If a prefix/CIDR was supplied, validate it AND re-check IPv4 address validity
+	if [ "$input_addr" != "$ip_without_prefix" ]; then
+		local prefix_len="${input_addr#${ip_without_prefix}/}"
+		detected_version="" # reset until both address and prefix validate
+		# Re-validate the bare IPv4 address before accepting the CIDR form
+		if [[ $ip_without_prefix =~ ^$ipv4_octet\.$ipv4_octet\.$ipv4_octet\.$ipv4_octet$ ]]; then
+			if [[ "$prefix_len" =~ ^[0-9]+$ ]] && [ "$prefix_len" -le 32 ]; then
+				detected_version="4"
+			else
+				status_bits=$((status_bits | 2)) # BIT 1: bad prefix length
+			fi
+		else
+			status_bits=$((status_bits | 1)) # BIT 0: invalid IPv4 address
+		fi
+	fi
+
+	# Return early if already identified as IPv4
+	if [ -n "$detected_version" ]; then
+		echo "$detected_version"
+		return $status_bits
+	fi
+
+	# ── IPv6 detection ─────────────────────────────────────────────────
+	local ipv6_addr="${input_addr%%/*}"
+	local ipv6_prefix_len="${input_addr#*/}"
+	[ "$ipv6_prefix_len" = "$input_addr" ] && ipv6_prefix_len=""
+
+	# Build a single regex covering all valid IPv6 compressed/expanded forms
+	local hex_grp='[0-9A-Fa-f]\{1,4\}'
+	local ipv6_regex
+	ipv6_regex="^${hex_grp}\(:${hex_grp}\)\{7\}$"
+	ipv6_regex="${ipv6_regex}\|^\(${hex_grp}:\)\{1,1\}\(:${hex_grp}\)\{1,6\}$"
+	ipv6_regex="${ipv6_regex}\|^\(${hex_grp}:\)\{1,2\}\(:${hex_grp}\)\{1,5\}$"
+	ipv6_regex="${ipv6_regex}\|^\(${hex_grp}:\)\{1,3\}\(:${hex_grp}\)\{1,4\}$"
+	ipv6_regex="${ipv6_regex}\|^\(${hex_grp}:\)\{1,4\}\(:${hex_grp}\)\{1,3\}$"
+	ipv6_regex="${ipv6_regex}\|^\(${hex_grp}:\)\{1,5\}\(:${hex_grp}\)\{1,2\}$"
+	ipv6_regex="${ipv6_regex}\|^\(${hex_grp}:\)\{1,6\}\(:${hex_grp}\)\{1,1\}$"
+	ipv6_regex="${ipv6_regex}\|^\(\(${hex_grp}:\)\{1,7\}\|:\):$"
+	ipv6_regex="${ipv6_regex}\|^:\(:${hex_grp}\)\{1,7\}$"
+
+	if ! echo "$ipv6_addr" | grep --silent "$ipv6_regex"; then
+		status_bits=$((status_bits | 4)) # BIT 2: not a valid IPv6 address
+		echo ""
+		return $status_bits
+	fi
+
+	# Validate prefix length is within IPv6 range (0-128)
+	if [ -n "$ipv6_prefix_len" ]; then
+		if ! [[ "$ipv6_prefix_len" =~ ^[0-9]+$ ]] \
+			|| [ "$ipv6_prefix_len" -lt 0 ] || [ "$ipv6_prefix_len" -gt 128 ]; then
+			status_bits=$((status_bits | 8)) # BIT 3: prefix out of range
+			echo ""
+			return $status_bits
+		fi
+	fi
+
+	detected_version="6"
+	echo "$detected_version"
+	return 0
+}
+
+# Short alias
+get_ip_format() { hst_detect_ip_version "$@"; }
 
 is_netmask_format_valid() {
 	object_name=${2-netmask}
@@ -2391,13 +2499,41 @@ user_exec() {
 	local user_groups=$(id -G "$user")
 	user_groups=${user_groups//\ /,}
 
-	# Always run from the user's home (or / as fallback) instead of the
+	# Always run / as the working directory instead of the
 	# caller's working directory, which the user may not be able to access
 	# (e.g. /root) and breaks tools like find. Pass absolute paths.
 	(
-		cd "$HOMEDIR/$user" 2> /dev/null || cd /
+		cd /
 		setpriv --groups "$user_groups" --reuid "$user" --regid "$user" -- "${@}"
 	)
+}
+
+# Usage: absolute_path VAR PATH
+# Store PATH in VAR, made absolute against the caller's working directory.
+# user_exec runs from /, so a relative path that was validated here would
+# otherwise point somewhere else. Symlinks are not resolved, so commands that
+# act on a link (rm, mv) still act on the link itself. Empty stays empty.
+# The result is assigned instead of printed: capturing it with $(...) would
+# strip trailing newlines and change which file the command acts on.
+absolute_path() {
+	local __abs_var="$1" __abs_path="$2" __abs_cwd
+	if [[ ! "$__abs_var" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || [[ "$__abs_var" == __abs_* ]]; then
+		echo "absolute_path: invalid variable name '$__abs_var'" >&2
+		return 1
+	fi
+	if [ -n "$__abs_path" ] && [[ "$__abs_path" != /* ]]; then
+		# Keep trailing newlines of the directory name: add a marker after
+		# pwd's own newline, then remove the marker and that one newline.
+		__abs_cwd=$(
+			pwd -P || exit
+			printf x
+		) || return 1
+		__abs_cwd=${__abs_cwd%x}
+		__abs_cwd=${__abs_cwd%$'\n'}
+		# Strip the trailing slash so running from / doesn't give //path
+		__abs_path="${__abs_cwd%/}/$__abs_path"
+	fi
+	printf -v "$__abs_var" '%s' "$__abs_path"
 }
 
 # Run a command as $user while the user owned directory DIR is temporarily
@@ -2624,4 +2760,20 @@ delete_chroot_jail() {
 	systemctl daemon-reload > /dev/null 2>&1
 	rm -r /srv/jail/$user/ > /dev/null 2>&1
 	rmdir /srv/jail/$user > /dev/null 2>&1
+}
+
+# Refresh cached Restic snapshot count in user.conf (best-effort; never fail backups/deletes)
+update_user_restic_snapshot_count() {
+	local target_user="$1"
+	local snapshots_json u_snapshots
+	if snapshots_json=$(restic --no-lock --repo "${REPO%/}/$target_user" --password-file "$USER_DATA/restic.conf" --json snapshots 2> /dev/null) \
+		&& u_snapshots=$(printf '%s' "$snapshots_json" | jq -er 'if type == "array" and all(.[]; type == "object" and (.id | type == "string")) then length else error("Invalid Restic snapshot list") end'); then
+		if grep -q "^U_BACKUPS_INCREMENTAL=" "$USER_DATA/user.conf"; then
+			update_user_value "$target_user" '$U_BACKUPS_INCREMENTAL' "$u_snapshots"
+		elif grep -q "^U_BACKUPS=" "$USER_DATA/user.conf"; then
+			sed -i "s/^U_BACKUPS=/U_BACKUPS_INCREMENTAL='$u_snapshots'\nU_BACKUPS=/" "$USER_DATA/user.conf"
+		else
+			echo "U_BACKUPS_INCREMENTAL='$u_snapshots'" >> "$USER_DATA/user.conf"
+		fi
+	fi
 }

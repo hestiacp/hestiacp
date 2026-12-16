@@ -52,6 +52,9 @@ del_mail_ssl_config
 del_mail_ssl_certificates
 del_webmail_ssl_config
 
+# Deleting HTTP/3, it only works with SSL
+$BIN/v-delete-mail-domain-ssl-http3 "$user" "$domain" 'no' 'yes'
+
 #----------------------------------------------------------#
 #                       Hestia                             #
 #----------------------------------------------------------#

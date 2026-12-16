@@ -39,7 +39,31 @@ function setup() {
     source $HESTIA/func/ip.sh
 }
 
+# Create the same relative path $fs_sub in /tmp and in the home folder of $user,
+# to detect v-*-fs-* commands that resolve a relative path against the wrong
+# folder (#6058). teardown removes both.
+function fs_relative_setup() {
+    fs_tmp=$(mktemp -d /tmp/hestia-fs-XXXXXX)
+    fs_sub=$(basename "$fs_tmp")
+    fs_home="$HOMEDIR/$user/$fs_sub"
+
+    mkdir "$fs_tmp/dir" "$fs_home" "$fs_home/dir"
+    echo 'from tmp' | tee "$fs_tmp/x" > "$fs_tmp/dir/f"
+    echo 'from home' | tee "$fs_home/x" > "$fs_home/dir/f"
+    chmod 644 "$fs_tmp/x" "$fs_home/x"
+    chown -R "$user:$user" "$fs_tmp" "$fs_home"
+
+    cd /tmp
+}
+
+function fs_relative_cleanup() {
+    [ -n "$fs_sub" ] || return 0
+    cd /
+    rm -rf "/tmp/$fs_sub" "$HOMEDIR/$user/$fs_sub" "$HOMEDIR/$user/$fs_sub.txt"
+}
+
 function teardown() {
+    fs_relative_cleanup
     rm -rf "${HESTIA:-/usr/local/hestia}/data/keys/apitestkey"*
     stats_symlink_cleanup
 }
@@ -77,6 +101,31 @@ function validate_web_domain() {
     # Curl hates UTF domains so convert them to ascci.
     domain_idn=$(idn2 $domain)
     run curl --location --silent --show-error --insecure --resolve "${domain_idn}:80:${domain_ip}" "http://${domain_idn}/${webpath}"
+    if [ "$status" -ne 0 ] || [[ "$output" != *"$webproof"* ]]; then
+        echo "# ==== validate_web_domain diagnostics: $domain ($domain_ip) ===="
+        echo "# apachectl configtest:"
+        apachectl configtest
+        echo "# nginx -t:"
+        nginx -t
+        echo "# apache2 error log (last 40 lines):"
+        tail -n 40 "/var/log/apache2/domains/${domain}.error.log" 2>&1
+        echo "# generated apache vhost:"
+        cat "$HOMEDIR/$user/conf/web/$domain/apache2.conf" 2>&1
+        echo "# generated nginx vhost:"
+        cat "$HOMEDIR/$user/conf/web/$domain/nginx.conf" 2>&1
+        echo "# listening sockets:"
+        ss -tlnp
+        php_ver=$(v-list-sys-php plain 2>/dev/null | head -n1)
+        echo "# php${php_ver}-fpm systemd status:"
+        systemctl status "php${php_ver}-fpm" --no-pager -l
+        echo "# php${php_ver}-fpm journal (last 60 lines):"
+        journalctl -u "php${php_ver}-fpm" --no-pager -n 60
+        echo "# php-fpm socket directory (/run/php):"
+        ls -la /run/php/
+        echo "# pool config for this domain:"
+        cat "/etc/php/${php_ver}/fpm/pool.d/${domain}.conf" 2>&1
+        echo "# ==== end diagnostics ===="
+    fi
     assert_success
     assert_output --partial "$webproof"
 
@@ -139,6 +188,39 @@ function validate_mail_domain() {
     assert_file_exist $HOMEDIR/$user/conf/mail/$domain/fwd_only
     assert_file_exist $HOMEDIR/$user/conf/mail/$domain/ip
     assert_file_exist $HOMEDIR/$user/conf/mail/$domain/passwd
+}
+
+function validate_mail_account_path() {
+    local user=$1
+    local domain=$2
+    local domain_idn=$3
+    local account=$4
+
+    local passwd="$HOMEDIR/$user/conf/mail/$domain/passwd"
+    local accounts="$HOMEDIR/$user/conf/mail/$domain/accounts"
+    local mailbox="$HOMEDIR/$user/mail/$domain_idn/$account"
+
+    assert_dir_exist "$mailbox"
+
+    local dovecot_version="$(dovecot --version | cut -f -2 -d .)"
+    if [[ "$dovecot_version" = "2.4" ]]; then
+        run grep "^$account:" "$passwd"
+        assert_success
+        assert_output --partial ":$mailbox:"
+        run grep "^$account:" "$accounts"
+        assert_success
+        assert_output --partial ":$mailbox"
+    else
+        run grep "^$account:" "$passwd"
+        assert_success
+        assert_output --partial ":$HOMEDIR/$user:"
+    fi
+
+    # The UTF-8 domain must never end up in the mailbox path
+    if [ "$domain" != "$domain_idn" ]; then
+        run grep -F "$HOMEDIR/$user/mail/$domain/" "$passwd" "$accounts"
+        assert_failure
+    fi
 }
 
 function validate_webmail_domain() {
@@ -313,6 +395,53 @@ function check_ip_not_banned(){
     assert_success
     assert_output "$rdns"
 
+}
+
+@test "IPv6: hst_detect_ip_version detects IPv6" {
+    run hst_detect_ip_version "2001:db8::1"
+    assert_success
+    assert_output "6"
+}
+
+@test "IPv6: hst_detect_ip_version detects IPv6 CIDR" {
+    run hst_detect_ip_version "2001:db8::/32"
+    assert_success
+    assert_output "6"
+}
+
+@test "IPv6: hst_detect_ip_version detects IPv4" {
+    run hst_detect_ip_version "192.168.1.1"
+    assert_success
+    assert_output "4"
+}
+
+@test "IPv6: hst_detect_ip_version rejects invalid address" {
+    run hst_detect_ip_version "not:an:ip:address"
+    assert_failure
+    refute_output
+}
+
+@test "IPv6: hst_detect_ip_version rejects prefix out of range" {
+    run hst_detect_ip_version "2001:db8::1/129"
+    assert_failure
+    refute_output
+}
+
+@test "IPv6: is_ipv6_format_valid accepts valid address" {
+    run is_ipv6_format_valid "2001:db8::1"
+    assert_success
+    refute_output
+}
+
+@test "IPv6: is_ipv6_format_valid rejects invalid address" {
+    run is_ipv6_format_valid "2001:db8::zzzz"
+    assert_failure $E_INVALID
+    assert_output --partial 'invalid ipv6'
+}
+
+@test "IPv6: is_ipv6_format_valid rejects IPv4 address" {
+    run is_ipv6_format_valid "192.168.1.1"
+    assert_failure $E_INVALID
 }
 
 #----------------------------------------------------------#
@@ -495,6 +624,189 @@ function check_ip_not_banned(){
     assert_output --partial "$user"
 		mount_file=$(systemd-escape -p --suffix=mount "/srv/jail/$user/home")
 		assert_file_not_exist /etc/systemd/system/$mount_file
+}
+
+# v-*-fs-* commands must resolve relative paths against the caller's working
+# directory, not against the directory user_exec runs from (#6058)
+@test "FS: Relative path v-add-fs-file" {
+    fs_relative_setup
+    run v-add-fs-file $user "$fs_sub/new"
+    assert_success
+    refute_output
+    assert_file_exist "$fs_tmp/new"
+    assert_file_not_exist "$fs_home/new"
+}
+
+@test "FS: Relative path v-add-fs-directory" {
+    fs_relative_setup
+    run v-add-fs-directory $user "$fs_sub/new"
+    assert_success
+    refute_output
+    assert_dir_exist "$fs_tmp/new"
+    assert_dir_not_exist "$fs_home/new"
+}
+
+@test "FS: Relative path v-delete-fs-file" {
+    fs_relative_setup
+    run v-delete-fs-file $user "$fs_sub/x"
+    assert_success
+    refute_output
+    assert_file_not_exist "$fs_tmp/x"
+    assert_file_exist "$fs_home/x"
+}
+
+@test "FS: Relative path v-delete-fs-directory" {
+    fs_relative_setup
+    run v-delete-fs-directory $user "$fs_sub/dir"
+    assert_success
+    refute_output
+    assert_dir_not_exist "$fs_tmp/dir"
+    assert_dir_exist "$fs_home/dir"
+}
+
+@test "FS: Relative path v-copy-fs-file" {
+    fs_relative_setup
+    run v-copy-fs-file $user "$fs_sub/x" "$fs_sub/new"
+    assert_success
+    refute_output
+    assert_file_exist "$fs_tmp/x"
+    assert_file_not_exist "$fs_home/new"
+    run cat "$fs_tmp/new"
+    assert_output 'from tmp'
+}
+
+@test "FS: Relative path v-copy-fs-directory" {
+    fs_relative_setup
+    run v-copy-fs-directory $user "$fs_sub/dir" "$fs_sub/new"
+    assert_success
+    refute_output
+    assert_dir_exist "$fs_tmp/dir"
+    assert_dir_not_exist "$fs_home/new"
+    run cat "$fs_tmp/new/f"
+    assert_output 'from tmp'
+}
+
+@test "FS: Relative path v-move-fs-file" {
+    fs_relative_setup
+    run v-move-fs-file $user "$fs_sub/x" "$fs_sub/new"
+    assert_success
+    refute_output
+    assert_file_not_exist "$fs_tmp/x"
+    assert_file_exist "$fs_home/x"
+    run cat "$fs_tmp/new"
+    assert_output 'from tmp'
+}
+
+@test "FS: Relative path v-move-fs-directory" {
+    fs_relative_setup
+    run v-move-fs-directory $user "$fs_sub/dir" "$fs_sub/new"
+    assert_success
+    refute_output
+    assert_dir_not_exist "$fs_tmp/dir"
+    assert_dir_exist "$fs_home/dir"
+    run cat "$fs_tmp/new/f"
+    assert_output 'from tmp'
+}
+
+@test "FS: Relative path v-change-fs-file-permission" {
+    fs_relative_setup
+    run v-change-fs-file-permission $user "$fs_sub/x" 0600
+    assert_success
+    run stat -c '%a' "$fs_tmp/x"
+    assert_output '600'
+    run stat -c '%a' "$fs_home/x"
+    assert_output '644'
+}
+
+@test "FS: Relative path v-check-fs-permission" {
+    fs_relative_setup
+    # Only readable when the path is resolved against /tmp
+    rm "$fs_home/x"
+    run v-check-fs-permission $user "$fs_sub/x"
+    assert_success
+    refute_output
+}
+
+@test "FS: Relative path v-open-fs-file" {
+    fs_relative_setup
+    run v-open-fs-file $user "$fs_sub/x"
+    assert_success
+    assert_output 'from tmp'
+}
+
+# These commands only accept paths in the home folder, so run them from a
+# subfolder of it
+@test "FS: Relative path v-get-fs-file-type" {
+    command -v file > /dev/null || skip 'file is not installed'
+    fs_relative_setup
+    cd "$fs_home"
+    run v-get-fs-file-type $user "dir/f"
+    assert_success
+    assert_output --partial 'text/plain'
+}
+
+@test "FS: Relative path v-list-fs-directory" {
+    fs_relative_setup
+    cd "$fs_home"
+    run v-list-fs-directory $user "dir"
+    assert_success
+    assert_line --regexp '^f\|.*\|f$'
+}
+
+@test "FS: Relative path v-search-fs-object" {
+    fs_relative_setup
+    cd "$fs_home"
+    run v-search-fs-object $user "f" "dir"
+    assert_success
+    assert_line --regexp '^f\|.*\|f$'
+}
+
+@test "FS: Relative path v-add-fs-archive" {
+    fs_relative_setup
+    run v-add-fs-archive $user "$fs_sub/new.tar.gz" "$fs_sub/x"
+    assert_success
+    refute_output
+    assert_file_not_exist "$fs_home/new.tar.gz"
+    run tar -xzOf "$fs_tmp/new.tar.gz"
+    assert_success
+    assert_output 'from tmp'
+}
+
+@test "FS: Relative path v-extract-fs-archive tar.gz" {
+    fs_relative_setup
+    tar -czf "$fs_tmp/new.tar.gz" -C "$fs_tmp" x
+    run v-extract-fs-archive $user "$fs_sub/new.tar.gz" "$fs_sub/out"
+    assert_success
+    refute_output
+    assert_dir_not_exist "$fs_home/out"
+    run cat "$fs_tmp/out/x"
+    assert_output 'from tmp'
+}
+
+@test "FS: v-extract-fs-archive 7z extracts into the destination folder" {
+    if ! command -v p7zip > /dev/null || ! command -v 7zr > /dev/null; then
+        skip 'p7zip is not installed'
+    fi
+    fs_relative_setup
+
+    # p7zip extracts into its working directory, also with absolute paths
+    echo 'from 7z' > "$fs_tmp/$fs_sub.txt"
+    (cd "$fs_tmp" && 7zr a abs.7z "$fs_sub.txt" && cp abs.7z rel.7z) > /dev/null
+    chown "$user:$user" "$fs_tmp/abs.7z" "$fs_tmp/rel.7z"
+
+    run v-extract-fs-archive $user "$fs_tmp/abs.7z" "$fs_tmp/abs"
+    assert_success
+    refute_output
+    assert_file_not_exist "$HOMEDIR/$user/$fs_sub.txt"
+    run cat "$fs_tmp/abs/$fs_sub.txt"
+    assert_output 'from 7z'
+
+    run v-extract-fs-archive $user "$fs_sub/rel.7z" "$fs_sub/rel"
+    assert_success
+    refute_output
+    assert_file_not_exist "$HOMEDIR/$user/$fs_sub.txt"
+    run cat "$fs_tmp/rel/$fs_sub.txt"
+    assert_output 'from 7z'
 }
 
 @test "User: Change user default ns" {
@@ -1026,6 +1338,22 @@ function passkey_login_response() {
     fi
 }
 
+@test "Ip: HTTP/3 reuseport listener is set once per IP" {
+    if ! nginx -V 2>&1 | grep -q http_v3_module; then
+        skip "nginx without http_v3_module"
+    fi
+    local conf="/etc/nginx/conf.d/198.18.0.121.conf"
+    assert_file_contains "$conf" "listen\s\+198.18.0.121:443 quic reuseport;"
+
+    # Not added a second time
+    source $HESTIA/func/domain.sh
+    process_quic_reuseport_ip "$conf"
+    run grep -c "quic reuseport;" "$conf"
+    assert_output "1"
+    run nginx -t
+    assert_success
+}
+
 @test "Ip: Delete ip 198.18.0.12" {
     local ip="198.18.0.12"
     run v-delete-sys-ip $ip
@@ -1094,6 +1422,55 @@ function passkey_login_response() {
     fi
 }
 
+@test "Ip: Add new ipv6" {
+    local ip="2001:db8:1::10"
+    run v-add-sys-ip $ip /64 $interface $user
+    assert_success
+    refute_output
+
+    assert_file_exist $HESTIA/data/ips/$ip
+    assert_file_contains $HESTIA/data/ips/$ip "OWNER='$user'"
+    assert_file_contains $HESTIA/data/ips/$ip "INTERFACE='$interface'"
+    assert_file_contains $HESTIA/data/ips/$ip "VERSION='6'"
+
+    if [ -n "$WEB_SYSTEM" ]; then
+        assert_file_exist /etc/$WEB_SYSTEM/conf.d/$ip.conf
+    fi
+    if [ -n "$PROXY_SYSTEM" ]; then
+        assert_file_exist /etc/$PROXY_SYSTEM/conf.d/$ip.conf
+    fi
+}
+
+@test "Ip: Add ipv6 (duplicate)" {
+    run v-add-sys-ip "2001:db8:1::10" /64 $interface $user
+    assert_failure $E_EXISTS
+}
+
+@test "Ip: Add ipv6 (invalid format)" {
+    run v-add-sys-ip "2001:db8:zzzz::1" /64 $interface $user
+    assert_failure $E_INVALID
+}
+
+@test "Ip: Change ipv6 name" {
+    run v-change-sys-ip-name "2001:db8:1::10" ipv6.example.com
+    assert_success
+    refute_output
+
+    assert_file_contains $HESTIA/data/ips/2001:db8:1::10 "NAME='ipv6.example.com'"
+}
+
+@test "Ip: Delete the test ipv6" {
+    local ip="2001:db8:1::10"
+    run v-delete-sys-ip $ip
+    assert_success
+    refute_output
+
+    assert_file_not_exist $HESTIA/data/ips/$ip
+    if [ -n "$WEB_SYSTEM" ]; then
+        assert_file_not_exist /etc/$WEB_SYSTEM/conf.d/$ip.conf
+    fi
+}
+
 #----------------------------------------------------------#
 #                         WEB                              #
 #----------------------------------------------------------#
@@ -1106,6 +1483,41 @@ function passkey_login_response() {
     echo -e "<?php\necho 'Hestia Test:'.(4*3);" > $HOMEDIR/$user/web/$domain/public_html/php-test.php
     validate_web_domain $user $domain 'Hestia Test:12' 'php-test.php'
     rm $HOMEDIR/$user/web/$domain/public_html/php-test.php
+}
+
+@test "WEB: Apache does not serve dotenv files" {
+    if [ "$WEB_SYSTEM" != "apache2" ]; then
+        skip "Apache is not installed"
+    fi
+
+    USER_DATA=$HESTIA/data/users/$user
+    local domain_ip=$(get_real_ip "$(get_object_value 'web' 'DOMAIN' "$domain" '$IP')")
+    local domain_idn=$(idn2 $domain)
+    local pub="$HOMEDIR/$user/web/$domain/public_html"
+
+    printf 'APP_SECRET=test\n' > "$pub/.env"
+    printf 'APP_SECRET=test\n' > "$pub/.env.production"
+    printf 'ok\n' > "$pub/dotenv-probe.txt"
+
+    run curl --silent --output /dev/null --write-out '%{http_code}' \
+        --resolve "${domain_idn}:${WEB_PORT}:${domain_ip}" \
+        "http://${domain_idn}:${WEB_PORT}/dotenv-probe.txt"
+    assert_success
+    assert_output "200"
+
+    run curl --silent --output /dev/null --write-out '%{http_code}' \
+        --resolve "${domain_idn}:${WEB_PORT}:${domain_ip}" \
+        "http://${domain_idn}:${WEB_PORT}/.env"
+    assert_success
+    assert_output "403"
+
+    run curl --silent --output /dev/null --write-out '%{http_code}' \
+        --resolve "${domain_idn}:${WEB_PORT}:${domain_ip}" \
+        "http://${domain_idn}:${WEB_PORT}/.env.production"
+    assert_success
+    assert_output "403"
+
+    rm "$pub/.env" "$pub/.env.production" "$pub/dotenv-probe.txt"
 }
 
 @test "WEB: phpMyAdmin with Firefox User-Agent" {
@@ -1275,6 +1687,14 @@ function stats_ordinary_login() {
     validate_web_domain $user $domain 'This site is currently suspended'
 	validate_web_domain $user $domain 'This site is currently suspended' 'php-test.php'
 	rm $HOMEDIR/$user/web/$domain/public_html/php-test.php
+
+    # The suspension page is sent with 503 and Retry-After, so it is not indexed
+    local domain_ip=$(get_real_ip "$(get_object_value 'web' 'DOMAIN' "$domain" '$IP')")
+    run curl --silent --show-error --include --resolve "${domain}:80:${domain_ip}" "http://${domain}/some/page"
+    assert_success
+    assert_output --partial '503 Service'
+    assert_output --partial 'Retry-After: 86400'
+    assert_output --partial 'This site is currently suspended'
 }
 
 @test "WEB: Unsuspend web domain" {
@@ -1299,6 +1719,32 @@ function stats_ordinary_login() {
     run v-delete-web-domain-redirect $user $domain
     assert_success
     refute_output
+}
+
+@test "WEB: Add redirect with nginx special characters (invalid)" {
+    local char
+    for char in ';' '{' '}' '$' '"' "'" '\'; do
+        run v-add-web-domain-redirect $user $domain "https://www.$domain/a${char}b" 301
+        assert_failure $E_INVALID
+        assert_output --partial "Invalid redirect"
+
+        run v-add-web-domain-redirect $user $domain "www.$domain/a${char}b" 301
+        assert_failure $E_INVALID
+        assert_output --partial "Invalid redirect"
+    done
+
+    assert_file_not_exist "$HOMEDIR/$user/conf/web/$domain/nginx.conf_redirect"
+}
+
+@test "WEB: Add redirect with unsupported status code (invalid)" {
+    local code
+    for code in 200 404 1000 3011 abc; do
+        run v-add-web-domain-redirect $user $domain www.$domain "$code"
+        assert_failure $E_INVALID
+        assert_output --partial "Invalid redirect code"
+    done
+
+    assert_file_not_exist "$HOMEDIR/$user/conf/web/$domain/nginx.conf_redirect"
 }
 
 @test "WEB: Enable Fast CGI Cache" {
@@ -1340,10 +1786,156 @@ function stats_ordinary_login() {
     refute_output
 }
 
+# Delete the UDP rules added for HTTP/3
+function delete_http3_firewall_rules() {
+    # Deleting a rule renumbers the rules after it, so look the rule up each time
+    while rule=$(grep -m1 "COMMENT='HTTP3'" "$HESTIA/data/firewall/rules.conf" | grep -o "^RULE='[0-9]*'" | cut -d "'" -f 2) && [ -n "$rule" ]; do
+        run v-delete-firewall-rule "$rule"
+        assert_success
+        refute_output
+    done
+    assert_file_not_contains "$HESTIA/data/firewall/rules.conf" "COMMENT='HTTP3'"
+
+    # Same for the IPv6 firewall, when it is enabled
+    local rules6="$HESTIA/data/firewall/rules6.conf"
+    if [ -f "$rules6" ]; then
+        while rule=$(grep -m1 "COMMENT='HTTP3'" "$rules6" | grep -o "^RULE='[0-9]*'" | cut -d "'" -f 2) && [ -n "$rule" ]; do
+            run v-delete-firewall-rule-ipv6 "$rule"
+            assert_success
+            refute_output
+        done
+        assert_file_not_contains "$rules6" "COMMENT='HTTP3'"
+    fi
+}
+
+@test "WEB: Enable HTTP/3" {
+    if ! nginx -V 2>&1 | grep -q http_v3_module; then
+        skip "nginx without http_v3_module"
+    fi
+
+    run v-add-web-domain-ssl-http3 $user $domain
+    assert_success
+    refute_output
+
+    http3conf="$HOMEDIR/$user/conf/web/$domain/nginx.ssl.conf_http3"
+    assert_file_exist "$http3conf"
+    assert_file_contains "$http3conf" ":443 quic;"
+    assert_file_contains "$http3conf" "add_header Alt-Svc 'h3=\":443\"; ma=86400' always;"
+
+    run nginx -t
+    assert_success
+
+    run v-list-web-domain $user $domain json
+    assert_output --partial '"SSL_HTTP3": "yes"'
+
+    # Dual-stack: a QUIC listener on the IPv6 address of the domain too
+    local ip6
+    ip6=$(v-list-web-domain $user $domain json | grep -o '"IP6": "[^"]*"' | cut -d '"' -f 4)
+    if [ -n "$ip6" ]; then
+        run grep -cF "listen [$ip6]:443 quic;" "$http3conf"
+        assert_output "1"
+    fi
+
+    # HTTP/3 runs over UDP
+    if [ -n "$FIREWALL_SYSTEM" ]; then
+        assert_file_contains "$HESTIA/data/firewall/rules.conf" "PROTOCOL='UDP' PORT='443'"
+        if [ -f "$HESTIA/data/firewall/rules6.conf" ]; then
+            assert_file_contains "$HESTIA/data/firewall/rules6.conf" "PROTOCOL='UDP' PORT='443'"
+        fi
+    fi
+}
+
 @test "WEB: Rebuild web domain" {
     run v-rebuild-web-domains $user
     assert_success
     refute_output
+}
+
+@test "WEB: HTTP/3 survives a rebuild" {
+    if ! nginx -V 2>&1 | grep -q http_v3_module; then
+        skip "nginx without http_v3_module"
+    fi
+    assert_file_contains "$HOMEDIR/$user/conf/web/$domain/nginx.ssl.conf_http3" ":443 quic;"
+}
+
+@test "WEB: HTTP/3 rebuild opens UDP 443 again" {
+    if ! nginx -V 2>&1 | grep -q http_v3_module; then
+        skip "nginx without http_v3_module"
+    fi
+    if [ -z "$FIREWALL_SYSTEM" ]; then
+        skip "Firewall not enabled"
+    fi
+
+    delete_http3_firewall_rules
+    run v-rebuild-web-domain $user $domain
+    assert_success
+    assert_file_contains "$HESTIA/data/firewall/rules.conf" "PROTOCOL='UDP' PORT='443'"
+}
+
+@test "WEB: HTTP/3 with a template that has its own QUIC listener" {
+    if ! nginx -V 2>&1 | grep -q http_v3_module; then
+        skip "nginx without http_v3_module"
+    fi
+
+    # A custom template with its own QUIC listener, made from the current one:
+    # the proxy template with nginx + Apache, the web template with nginx only
+    local tpldir change key current extra=()
+    if [ -n "$PROXY_SYSTEM" ]; then
+        tpldir="$HESTIA/data/templates/web/nginx"
+        change="v-change-web-domain-proxy-tpl"
+        key="PROXY"
+        # Keep the proxy extensions of the domain
+        extra=("$(v-list-web-domain $user $domain json | grep -o '"PROXY_EXT": "[^"]*"' | cut -d '"' -f 4)")
+    else
+        tpldir="$HESTIA/data/templates/web/nginx/php-fpm"
+        change="v-change-web-domain-tpl"
+        key="TPL"
+    fi
+    current=$(v-list-web-domain $user $domain json | grep -o "\"$key\": \"[^\"]*\"" | cut -d '"' -f 4)
+    cp "$tpldir/$current.tpl" "$tpldir/quictest.tpl"
+    sed -E 's/^(\s*listen\s+%ip%:%(proxy|web)_ssl_port%)\s+ssl;/&\n\1 quic;/' "$tpldir/$current.stpl" > "$tpldir/quictest.stpl"
+    run grep -c "_ssl_port% quic;" "$tpldir/quictest.stpl"
+    assert_output "1"
+
+    # No second "listen ... quic" in the same server block
+    run $change $user $domain quictest "${extra[@]}"
+    assert_success
+    assert_file_not_exist "$HOMEDIR/$user/conf/web/$domain/nginx.ssl.conf_http3"
+    run nginx -t
+    assert_success
+
+    run $change $user $domain $current "${extra[@]}"
+    assert_success
+    assert_file_exist "$HOMEDIR/$user/conf/web/$domain/nginx.ssl.conf_http3"
+    rm -f "$tpldir/quictest.tpl" "$tpldir/quictest.stpl"
+}
+
+@test "WEB: Disable HTTP/3" {
+    if ! nginx -V 2>&1 | grep -q http_v3_module; then
+        skip "nginx without http_v3_module"
+    fi
+
+    run v-delete-web-domain-ssl-http3 $user $domain
+    assert_success
+    refute_output
+    assert_file_not_exist "$HOMEDIR/$user/conf/web/$domain/nginx.ssl.conf_http3"
+
+    # A file written by the admin is kept
+    echo "# custom" > "$HOMEDIR/$user/conf/web/$domain/nginx.ssl.conf_http3"
+    run v-rebuild-web-domain $user $domain
+    assert_success
+    assert_file_contains "$HOMEDIR/$user/conf/web/$domain/nginx.ssl.conf_http3" "# custom"
+    rm -f "$HOMEDIR/$user/conf/web/$domain/nginx.ssl.conf_http3"
+
+    run v-list-web-domain $user $domain json
+    assert_output --partial '"SSL_HTTP3": "no"'
+
+    # The UDP rule is kept for other HTTP/3 domains. Remove it here so the
+    # firewall tests further down see the default rule numbers.
+    if [ -n "$FIREWALL_SYSTEM" ]; then
+        assert_file_contains "$HESTIA/data/firewall/rules.conf" "COMMENT='HTTP3'"
+        delete_http3_firewall_rules
+    fi
 }
 
 @test "WEB: Dump site does not follow symlinks to root-owned files" {
@@ -1436,6 +2028,171 @@ function stats_ordinary_login() {
 
 @test "WEB: Use quick install app on web domain" {
     run v-quick-install-app install $user $domain Laravel
+    assert_success
+    refute_output
+}
+
+@test "WEB: Add web domain for ipv6 test" {
+    ipv6domain="ipv6.${domain}"
+    echo "ipv6domain=${ipv6domain}" >> /tmp/hestia-test-env.sh
+
+    run v-add-web-domain $user $ipv6domain 198.18.0.125
+    assert_success
+    refute_output
+}
+
+@test "WEB: Change web domain ipv6 (not registered)" {
+    run v-change-web-domain-ipv6 $user $ipv6domain "2001:db8:2::20" yes
+    assert_failure $E_NOTEXIST
+
+    assert_file_not_exist $HESTIA/data/ips/2001:db8:2::20
+}
+
+@test "WEB: Change web domain ipv6 (invalid format)" {
+    run v-change-web-domain-ipv6 $user $ipv6domain "2001:db8:zzzz::1" yes
+    assert_failure $E_INVALID
+}
+
+@test "WEB: Change web domain ipv6" {
+    run v-add-sys-ip "2001:db8:2::20" 64 $interface $user
+    assert_success
+    refute_output
+
+    run v-change-web-domain-ipv6 $user $ipv6domain "2001:db8:2::20" yes
+    assert_success
+    refute_output
+
+    run v-list-web-domain $user $ipv6domain
+    assert_success
+    assert_output --partial "2001:db8:2::20"
+
+    # Dual-stack: IPv4 and IPv6 listen directives
+    assert_file_contains "$HOMEDIR/$user/conf/web/$ipv6domain/nginx.conf" "198.18.0.125:"
+    assert_file_contains "$HOMEDIR/$user/conf/web/$ipv6domain/nginx.conf" "[2001:db8:2::20]:"
+}
+
+@test "WEB: Add ssl to ipv6 web domain" {
+    ssl=$(v-generate-ssl-cert "$ipv6domain" "info@$ipv6domain" US CA "Orange County" HestiaCP IT | tail -n1 | awk '{print $2}')
+    mv $ssl/$ipv6domain.crt /tmp/$ipv6domain.crt
+    mv $ssl/$ipv6domain.key /tmp/$ipv6domain.key
+
+    run v-add-web-domain-ssl $user $ipv6domain /tmp
+    assert_success
+    refute_output
+
+    # The IPv6 listen directive keeps the ssl parameter
+    run grep -E "listen +\[2001:db8:2::20\]:[0-9]+ ssl" "$HOMEDIR/$user/conf/web/$ipv6domain/nginx.ssl.conf"
+    assert_success
+}
+
+@test "WEB: Remove ipv4 from dual-stack web domain" {
+    run v-change-web-domain-ip $user $ipv6domain '' no
+    assert_success
+    refute_output
+
+    run grep "198.18.0.125:" "$HOMEDIR/$user/conf/web/$ipv6domain/nginx.conf"
+    assert_failure
+    assert_file_contains "$HOMEDIR/$user/conf/web/$ipv6domain/nginx.conf" "[2001:db8:2::20]:"
+
+    # A domain needs at least one address
+    run v-change-web-domain-ipv6 $user $ipv6domain '' no
+    assert_failure $E_INVALID
+
+    run v-change-web-domain-ip $user $ipv6domain 198.18.0.125 no
+    assert_success
+    refute_output
+    assert_file_contains "$HOMEDIR/$user/conf/web/$ipv6domain/nginx.conf" "198.18.0.125:"
+}
+
+@test "MAIL: Add domain inherits web domain ipv6" {
+    run v-add-mail-domain $user $ipv6domain
+    assert_success
+    refute_output
+
+    # Webmail listens on the IPv6 address of the web domain
+    if [ -n "$WEBMAIL_SYSTEM" ]; then
+        run grep -rl "\[2001:db8:2::20\]:" "$HOMEDIR/$user/conf/mail/$ipv6domain/"
+        assert_success
+    fi
+}
+
+@test "WEB: IP usage counters match complete addresses" {
+    # 2001:db8:2::2 is a part of 2001:db8:2::20, which $ipv6domain still uses
+    run v-add-web-domain $user "ipv6b.${domain}" 198.18.0.125
+    assert_success
+    refute_output
+
+    run v-add-sys-ip "2001:db8:2::2" 64 $interface $user
+    assert_success
+    refute_output
+
+    run v-change-web-domain-ipv6 $user "ipv6b.${domain}" "2001:db8:2::2" no
+    assert_success
+    refute_output
+    assert_file_contains $HESTIA/data/ips/2001:db8:2::2 "U_SYS_USERS='$user'"
+
+    run v-delete-web-domain $user "ipv6b.${domain}"
+    assert_success
+    refute_output
+    assert_file_contains $HESTIA/data/ips/2001:db8:2::2 "U_SYS_USERS=''"
+
+    run v-update-sys-ip-counters "2001:db8:2::2"
+    assert_success
+    assert_file_contains $HESTIA/data/ips/2001:db8:2::2 "U_WEB_DOMAINS='0'"
+
+    run v-delete-sys-ip "2001:db8:2::2"
+    assert_success
+    refute_output
+}
+
+@test "WEB: Add web domain with a selected ipv6" {
+    run v-add-sys-ip "2001:db8:2::3" 64 $interface $user
+    assert_success
+    refute_output
+
+    run v-add-web-domain $user "ipv6c.${domain}" 198.18.0.125 yes '' '' "2001:db8:zzzz::1"
+    assert_failure $E_INVALID
+
+    run v-add-web-domain $user "ipv6c.${domain}" 198.18.0.125 yes '' '' "2001:db8:2::99"
+    assert_failure $E_NOTEXIST
+
+    # Without the argument the domain would get 2001:db8:2::20
+    run v-add-web-domain $user "ipv6c.${domain}" 198.18.0.125 yes '' '' "2001:db8:2::3"
+    assert_success
+    refute_output
+    assert_file_contains $HESTIA/data/users/$user/web.conf "DOMAIN='ipv6c.${domain}' IP='198.18.0.125' IP6='2001:db8:2::3'"
+    assert_file_contains $HESTIA/data/ips/2001:db8:2::3 "U_WEB_DOMAINS='1'"
+    run grep -F "[2001:db8:2::3]:" "$HOMEDIR/$user/conf/web/ipv6c.${domain}/nginx.conf"
+    assert_success
+
+    run v-delete-web-domain $user "ipv6c.${domain}"
+    assert_success
+    refute_output
+
+    run v-add-web-domain $user "ipv6c.${domain}" 198.18.0.125 yes '' '' none
+    assert_success
+    refute_output
+    assert_file_contains $HESTIA/data/users/$user/web.conf "DOMAIN='ipv6c.${domain}' IP='198.18.0.125' IP6=''"
+
+    run v-delete-web-domain $user "ipv6c.${domain}"
+    assert_success
+    refute_output
+
+    run v-delete-sys-ip "2001:db8:2::3"
+    assert_success
+    refute_output
+}
+
+@test "WEB: Cleanup ipv6 test domain" {
+    run v-delete-mail-domain $user $ipv6domain
+    assert_success
+    refute_output
+
+    run v-delete-web-domain $user $ipv6domain
+    assert_success
+    refute_output
+
+    run v-delete-sys-ip "2001:db8:2::20"
     assert_success
     refute_output
 }
@@ -2060,6 +2817,100 @@ function stats_ordinary_login() {
     refute_output
 }
 
+@test "DNS: Add domain record AAAA" {
+    run v-delete-dns-record $user $domain 50
+    run v-add-dns-record $user $domain 'ipv6test' AAAA '2001:db8::1' '' 50
+    assert_success
+    refute_output
+
+    assert_file_contains "$HESTIA/data/users/$user/dns/${domain}.conf" "RECORD='ipv6test' TYPE='AAAA' PRIORITY='' VALUE='2001:db8::1'"
+
+    run v-change-dns-record $user $domain 50 'ipv6test' AAAA '2001:db8::2'
+    assert_success
+    refute_output
+
+    assert_file_contains "$HESTIA/data/users/$user/dns/${domain}.conf" "RECORD='ipv6test' TYPE='AAAA' PRIORITY='' VALUE='2001:db8::2'"
+
+    run v-delete-dns-record $user $domain 50
+    assert_success
+    refute_output
+}
+
+@test "DNS: Add domain record AAAA (invalid value)" {
+    run v-delete-dns-record $user $domain 50
+    run v-add-dns-record $user $domain 'ipv6test' AAAA 'not-an-ipv6' '' 50
+    assert_failure $E_INVALID
+}
+
+@test "DNS: Add domain with ipv6 generates AAAA records" {
+    ipv6dnsdomain="ipv6dnstest.com"
+    echo "ipv6dnsdomain=${ipv6dnsdomain}" >> /tmp/hestia-test-env.sh
+
+    run v-add-dns-domain $user $ipv6dnsdomain 198.18.0.125 '' '' '' '' '' '' '' '' '' '' '2001:db8:3::1'
+    assert_success
+    refute_output
+
+    assert_file_contains "$HESTIA/data/users/$user/dns/${ipv6dnsdomain}.conf" "RECORD='@' TYPE='AAAA' PRIORITY='' VALUE='2001:db8:3::1'"
+    assert_file_contains "$HESTIA/data/users/$user/dns.conf" "DOMAIN='${ipv6dnsdomain}' IP='198.18.0.125' IP6='2001:db8:3::1'"
+
+    # No AAAA records next to CNAME records (www, ftp) and for the mail exchanger
+    run grep -E "RECORD='(www|ftp|mail)' TYPE='AAAA'" "$HESTIA/data/users/$user/dns/${ipv6dnsdomain}.conf"
+    assert_failure
+}
+
+@test "DNS: Change domain template keeps AAAA records" {
+    run v-change-dns-domain-tpl $user $ipv6dnsdomain default
+    assert_success
+
+    assert_file_contains "$HESTIA/data/users/$user/dns/${ipv6dnsdomain}.conf" "RECORD='@' TYPE='AAAA' PRIORITY='' VALUE='2001:db8:3::1'"
+}
+
+@test "DNS: Change domain ipv6" {
+    run v-change-dns-domain-ipv6 $user $ipv6dnsdomain '2001:db8:3::2'
+    assert_success
+    refute_output
+
+    assert_file_contains "$HESTIA/data/users/$user/dns/${ipv6dnsdomain}.conf" "RECORD='@' TYPE='AAAA' PRIORITY='' VALUE='2001:db8:3::2'"
+
+    run v-change-dns-domain-ipv6 $user $ipv6dnsdomain ''
+    assert_success
+    refute_output
+
+    run grep "TYPE='AAAA'" "$HESTIA/data/users/$user/dns/${ipv6dnsdomain}.conf"
+    assert_failure
+
+    run v-change-dns-domain-ipv6 $user $ipv6dnsdomain '2001:db8:3::1'
+    assert_success
+    refute_output
+
+    assert_file_contains "$HESTIA/data/users/$user/dns/${ipv6dnsdomain}.conf" "RECORD='@' TYPE='AAAA' PRIORITY='' VALUE='2001:db8:3::1'"
+}
+
+@test "DNS: Remove and add ipv4 of a dual-stack zone" {
+    run v-change-dns-domain-ip $user $ipv6dnsdomain ''
+    assert_success
+    refute_output
+
+    # Names with an AAAA record lose their A record, the mail exchanger and
+    # the SPF record keep the IPv4 address of the server
+    run grep "RECORD='@' TYPE='A' " "$HESTIA/data/users/$user/dns/${ipv6dnsdomain}.conf"
+    assert_failure
+    assert_file_contains "$HESTIA/data/users/$user/dns/${ipv6dnsdomain}.conf" "RECORD='mail' TYPE='A' PRIORITY='' VALUE='198.18.0.125'"
+    assert_file_contains "$HESTIA/data/users/$user/dns/${ipv6dnsdomain}.conf" "ip4:198.18.0.125"
+
+    run v-change-dns-domain-ip $user $ipv6dnsdomain 198.18.0.125
+    assert_success
+    refute_output
+
+    assert_file_contains "$HESTIA/data/users/$user/dns/${ipv6dnsdomain}.conf" "RECORD='@' TYPE='A' PRIORITY='' VALUE='198.18.0.125'"
+}
+
+@test "DNS: Cleanup ipv6 dns domain" {
+    run v-delete-dns-domain $user $ipv6dnsdomain
+    assert_success
+    refute_output
+}
+
 @test "DNS: Check txt dns records type1" {
     [ -z "$DNS_SYSTEM" ] && skip
 
@@ -2197,6 +3048,82 @@ function stats_ordinary_login() {
     refute_output
 
     validate_webmail_domain $user $domain 'Welcome to Roundcube Webmail'
+}
+
+@test "MAIL: Enable webmail HTTP/3" {
+    if ! nginx -V 2>&1 | grep -q http_v3_module; then
+        skip "nginx without http_v3_module"
+    fi
+
+    run v-add-mail-domain-ssl-http3 $user $domain
+    assert_success
+    refute_output
+
+    http3conf="$HOMEDIR/$user/conf/mail/$domain/nginx.ssl.conf_http3"
+    assert_file_exist "$http3conf"
+    assert_file_contains "$http3conf" ":443 quic;"
+    assert_file_contains "$http3conf" "add_header Alt-Svc 'h3=\":443\"; ma=86400' always;"
+
+    run nginx -t
+    assert_success
+
+    run v-list-mail-domain $user $domain json
+    assert_output --partial '"SSL_HTTP3": "yes"'
+
+    # Last column of the plain list
+    run bash -c "v-list-mail-domains $user plain | awk -F'\t' -v d='$domain' '\$1 == d {print \$NF}'"
+    assert_output "yes"
+}
+
+@test "MAIL: Webmail HTTP/3 survives a webmail client change and a rebuild" {
+    if ! nginx -V 2>&1 | grep -q http_v3_module; then
+        skip "nginx without http_v3_module"
+    fi
+    http3conf="$HOMEDIR/$user/conf/mail/$domain/nginx.ssl.conf_http3"
+
+    # Disabling webmail removes the listener but keeps the setting
+    run v-delete-mail-domain-webmail $user $domain yes
+    assert_success
+    assert_file_not_exist "$http3conf"
+    run v-list-mail-domain $user $domain json
+    assert_output --partial '"SSL_HTTP3": "yes"'
+
+    run v-add-mail-domain-webmail $user $domain "roundcube" "yes"
+    assert_success
+    assert_file_contains "$http3conf" ":443 quic;"
+
+    # A rebuild also opens UDP 443 again if the rule was deleted
+    if [ -n "$FIREWALL_SYSTEM" ]; then
+        delete_http3_firewall_rules
+    fi
+    run v-rebuild-mail-domain $user $domain
+    assert_success
+    assert_file_contains "$http3conf" ":443 quic;"
+    if [ -n "$FIREWALL_SYSTEM" ]; then
+        assert_file_contains "$HESTIA/data/firewall/rules.conf" "PROTOCOL='UDP' PORT='443'"
+    fi
+
+    run nginx -t
+    assert_success
+}
+
+@test "MAIL: Disable webmail HTTP/3" {
+    if ! nginx -V 2>&1 | grep -q http_v3_module; then
+        skip "nginx without http_v3_module"
+    fi
+
+    run v-delete-mail-domain-ssl-http3 $user $domain
+    assert_success
+    refute_output
+    assert_file_not_exist "$HOMEDIR/$user/conf/mail/$domain/nginx.ssl.conf_http3"
+
+    run v-list-mail-domain $user $domain json
+    assert_output --partial '"SSL_HTTP3": "no"'
+
+    # Remove the UDP rule so the firewall tests see the default rule numbers
+    if [ -n "$FIREWALL_SYSTEM" ]; then
+        delete_http3_firewall_rules
+    fi
 }
 
 @test "Mail: Recount U_MAIL_SSL" {
@@ -2418,6 +3345,65 @@ function stats_ordinary_login() {
     run grep "RECORD='k2._domainkey'" "${HESTIA}/data/users/${user}/dns/${domain}.conf"
     assert_success
     assert_output --partial "RECORD='k2._domainkey' TYPE='TXT'"
+}
+
+@test "MAIL: Add IDN domain bløst.рф" {
+    run v-add-mail-domain $user bløst.рф
+    assert_success
+    refute_output
+
+    assert_dir_exist $HOMEDIR/$user/mail/xn--blst-hra.xn--p1ai
+}
+
+@test "MAIL: Add account on IDN domain uses punycode mailbox path" {
+    run v-add-mail-account $user bløst.рф test "$userpass2"
+    assert_success
+    refute_output
+
+    validate_mail_account_path $user bløst.рф xn--blst-hra.xn--p1ai test
+}
+
+@test "MAIL: Change account password on IDN domain keeps punycode mailbox path" {
+    run v-change-mail-account-password $user bløst.рф test "$userpass1"
+    assert_success
+    refute_output
+
+    validate_mail_account_path $user bløst.рф xn--blst-hra.xn--p1ai test
+}
+
+@test "MAIL: Change account quota on IDN domain keeps punycode mailbox path" {
+    run v-change-mail-account-quota $user bløst.рф test 200
+    assert_success
+    refute_output
+
+    validate_mail_account_path $user bløst.рф xn--blst-hra.xn--p1ai test
+    assert_file_contains $HOMEDIR/$user/conf/mail/bløst.рф/passwd ":200:"
+}
+
+@test "MAIL: Suspend and unsuspend account on IDN domain keeps punycode mailbox path" {
+    run v-suspend-mail-account $user bløst.рф test
+    assert_success
+    refute_output
+
+    run v-unsuspend-mail-account $user bløst.рф test
+    assert_success
+    refute_output
+
+    validate_mail_account_path $user bløst.рф xn--blst-hra.xn--p1ai test
+}
+
+@test "MAIL: Rebuild IDN domain keeps punycode mailbox path" {
+    run v-rebuild-mail-domain $user bløst.рф
+    assert_success
+    refute_output
+
+    validate_mail_account_path $user bløst.рф xn--blst-hra.xn--p1ai test
+}
+
+@test "MAIL: Delete IDN domain bløst.рф" {
+    run v-delete-mail-domain $user bløst.рф
+    assert_success
+    refute_output
 }
 
 
@@ -2938,6 +3924,74 @@ function mysql_add_legacy_grant() {
   assert_success
 }
 
+@test "System: List mail queue" {
+  # Queue a bounce and a normal message without delivery and freeze both
+  printf 'Subject: bounce\n\ntest\n' | exim -odq -f '<>' nobody@example.invalid
+  bounce_id=$(exim -bp | awk '$4 == "<>" {print $3}' | tail -n1)
+  printf 'Subject: test\n\ntest\n' | exim -odq -f "info@$domain" alice@example.invalid bob@example.net
+  message_id=$(exim -bp | awk -v s="<info@$domain>" '$4 == s {print $3}' | tail -n1)
+  refute [ -z "$bounce_id" ]
+  refute [ -z "$message_id" ]
+  exim -Mf "$bounce_id" "$message_id"
+  echo "mail_bounce_id=$bounce_id" >> /tmp/hestia-test-env.sh
+  echo "mail_message_id=$message_id" >> /tmp/hestia-test-env.sh
+
+  run v-list-sys-mail-queue json
+  assert_success
+  echo "$output" | jq -e --arg b "$bounce_id" --arg m "$message_id" --arg d "$domain" '
+    .[$b].BOUNCE == "yes" and .[$b].FROZEN == "yes" and .[$b].SENDER_DOMAIN == ""
+    and .[$b].RECIPIENT_DOMAINS == "example.invalid"
+    and .[$m].BOUNCE == "no" and .[$m].SENDER_DOMAIN == $d
+    and .[$m].RECIPIENT_DOMAINS == "example.invalid,example.net"'
+  # Only domains, no local parts
+  refute_output --partial "nobody@"
+  refute_output --partial "alice@"
+  refute_output --partial "info@"
+
+  run v-list-sys-mail-queue plain
+  assert_success
+  assert_line --partial "$message_id"
+}
+
+@test "System: Delete mail queue with an invalid message id" {
+  run v-delete-sys-mail-queue '1abcDE-000123-AB;id'
+  assert_failure $E_INVALID
+
+  run v-delete-sys-mail-queue 1abcDE-000123-AB
+  assert_failure $E_NOTEXIST
+}
+
+@test "System: Delete frozen bounces from the mail queue" {
+  run v-delete-sys-mail-queue bounces
+  assert_success
+  refute_output
+
+  run v-list-sys-mail-queue json
+  assert_success
+  echo "$output" | jq -e --arg b "$mail_bounce_id" --arg m "$mail_message_id" \
+    '(has($b) | not) and has($m)'
+}
+
+@test "System: Delete message from the mail queue" {
+  run v-delete-sys-mail-queue "$mail_message_id"
+  assert_success
+  refute_output
+
+  run bash -c "exim -bp | grep -F '$mail_message_id'"
+  assert_failure
+}
+
+@test "System: Delete the whole mail queue without prompt" {
+  printf 'Subject: test\n\ntest\n' | exim -odq -f "info@$domain" alice@example.invalid
+  printf 'Subject: test\n\ntest\n' | exim -odq -f "info@$domain" bob@example.net
+  refute [ "$(exim -bpc)" -eq 0 ]
+
+  run v-delete-sys-mail-queue all
+  assert_success
+  refute_output
+  assert_equal "$(exim -bpc)" 0
+}
+
 
 #----------------------------------------------------------#
 #                        Firewall                          #
@@ -3010,6 +4064,110 @@ echo   "1.2.3.4" >> $HESTIA/data/firewall/excludes.conf
 
 @test "Test delete ipset" {
   run v-delete-firewall-ipset "country-nl"
+  assert_success
+  refute_output
+}
+
+@test "Firewall: Add ipv6 to banlist" {
+  run v-add-firewall-ban '2001:db8::bad' 'HESTIA'
+  assert_success
+  refute_output
+
+  check_ip_banned '2001:db8::bad' 'HESTIA'
+}
+
+@test "Firewall: Add ipv6 to banlist (address of a whole network)" {
+  for address in '::ffff:192.0.2.1' 'fe80::1' 'ff02::1' '::'; do
+    run v-add-firewall-ban "$address" 'HESTIA'
+    assert_failure $E_INVALID
+  done
+}
+
+@test "Firewall: Delete ipv6 from banlist" {
+  run v-delete-firewall-ban '2001:db8::bad' 'HESTIA'
+  assert_success
+  refute_output
+  check_ip_not_banned '2001:db8::bad' 'HESTIA'
+}
+
+@test "Firewall: ipv6 firewall keeps ICMPv6 open" {
+  [ ! -f "$HESTIA/data/firewall/rules6.conf" ] && skip
+  [ ! -d /proc/sys/net/ipv6 ] && skip
+
+  run v-update-firewall
+  assert_success
+
+  # Neighbor discovery must never be blocked
+  run ip6tables -S INPUT
+  assert_success
+  assert_output --partial "--icmpv6-type 135"
+  assert_output --partial "--icmpv6-type 136"
+  assert_output --partial "-i lo -j ACCEPT"
+  # DHCPv6 replies
+  assert_output --partial "--dport 546"
+}
+
+@test "Firewall: ipv6 ban is restored by firewall update" {
+  [ ! -f "$HESTIA/data/firewall/rules6.conf" ] && skip
+  [ -z "$FIREWALL_EXTENSION" ] && skip
+
+  run v-add-firewall-ban '2001:db8::bad' 'HESTIA'
+  assert_success
+
+  run v-update-firewall
+  assert_success
+
+  # IPv6 bans block the /64 of the address
+  run ip6tables -S fail2ban-HESTIA
+  assert_success
+  assert_output --partial "2001:db8::/64"
+
+  run v-delete-firewall-ban '2001:db8::bad' 'HESTIA'
+  assert_success
+}
+
+@test "Firewall: ipv6 network stays banned while an address of it is banned" {
+  [ ! -f "$HESTIA/data/firewall/rules6.conf" ] && skip
+  [ -z "$FIREWALL_EXTENSION" ] && skip
+
+  run v-add-firewall-ban '2001:db8::bad:1' 'HESTIA'
+  assert_success
+  run v-add-firewall-ban '2001:db8::bad:2' 'HESTIA'
+  assert_success
+
+  run v-delete-firewall-ban '2001:db8::bad:1' 'HESTIA'
+  assert_success
+  run ip6tables -S fail2ban-HESTIA
+  assert_output --partial "2001:db8::/64"
+
+  run v-delete-firewall-ban '2001:db8::bad:2' 'HESTIA'
+  assert_success
+  run ip6tables -S fail2ban-HESTIA
+  refute_output --partial "2001:db8::/64"
+}
+
+@test "Firewall: Add ipv6 firewall rule" {
+  run v-add-firewall-rule-ipv6 'DROP' '2001:db8::1' '2222' 'TCP' 'Test IPv6' '101'
+  assert_success
+  refute_output
+}
+
+@test "Firewall: Add ipv6 firewall rule (invalid prefix)" {
+  for source in '::/0;touch /tmp/hestia-pwned6;' '2001:db8::/' '2001:db8::/-1' '2001:db8::/129' '2001:db8::/64/1'; do
+    run v-add-firewall-rule-ipv6 'ACCEPT' "$source" '8888' 'TCP'
+    assert_failure $E_INVALID
+  done
+  assert_file_not_exist /tmp/hestia-pwned6
+}
+
+@test "Firewall: List ipv6 firewall rules" {
+  run v-list-firewall-ipv6 csv
+  assert_success
+  assert_line --partial '101,DROP,TCP,2222,2001:db8::1,"Test IPv6"'
+}
+
+@test "Firewall: Delete ipv6 firewall rule" {
+  run v-delete-firewall-rule-ipv6 '101'
   assert_success
   refute_output
 }
@@ -3333,9 +4491,53 @@ EVIL='x'" > /tmp/backup_exclusions_unknownkey
     validate_database mysql $database $dbuser 1234
 }
 
+@test "Inventory: List users with domains and databases" {
+    run v-list-sys-inventory json
+    assert_success
+    echo "$output" | jq -e --arg u "$user" --arg d "$domain" --arg db "$database" '
+        .[$u].SUSPENDED == "no"
+        and .[$u].PACKAGE != ""
+        and (.[$u].U_DISK | test("^[0-9]+$"))
+        and .[$u].WEB[$d].SUSPENDED == "no"
+        and (.[$u].MAIL[$d].ACCOUNTS | test("^[0-9]+$"))
+        and .[$u].DNS[$d].SUSPENDED == "no"
+        and .[$u].DB[$db].TYPE == "mysql"'
+
+    # The certificate expiry is set for domains with SSL
+    ssl=$(echo "$output" | jq -r --arg u "$user" --arg d "$domain" '.[$u].WEB[$d].SSL')
+    if [ "$ssl" = "yes" ]; then
+        echo "$output" | jq -e --arg u "$user" --arg d "$domain" \
+            '.[$u].WEB[$d].SSL_NOT_AFTER | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$")'
+    fi
+
+    # No contact data
+    refute_output --partial "CONTACT"
+    refute_output --partial "@"
+}
+
+@test "Inventory: List users in plain format" {
+    run v-list-sys-inventory plain
+    assert_success
+    tab=$'\t'
+    assert_line --regexp "^$user${tab}user${tab}$user${tab}no${tab}"
+    assert_line "$user${tab}db${tab}$database${tab}no${tab}mysql"
+}
+
+@test "Inventory: Invalid format" {
+    run v-list-sys-inventory csv
+    assert_failure $E_INVALID
+}
+
 @test "Suspend: Suspend user" {
     run v-suspend-user $user
     assert_success
+}
+
+@test "Inventory: Suspended user" {
+    run v-list-sys-inventory json
+    assert_success
+    echo "$output" | jq -e --arg u "$user" --arg d "$domain" \
+        '.[$u].SUSPENDED == "yes" and .[$u].WEB[$d].SUSPENDED == "yes"'
 }
 
 @test "Suspend: Check if login is disabled" {

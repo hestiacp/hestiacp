@@ -1,0 +1,176 @@
+#!/bin/bash
+# info: list exim mail queue
+# options: [FORMAT]
+#
+# example: v-list-sys-mail-queue json
+#
+# This function lists the messages in the exim mail queue with age, size,
+# sender domain, the domains of the recipients that are not delivered yet,
+# frozen state and the last delivery error of the message log. Addresses are
+# only shown with their domain, the local part is replaced with "*".
+
+#----------------------------------------------------------#
+#                Variables & Functions                     #
+#----------------------------------------------------------#
+
+# Argument definition
+format=${1-shell}
+
+# Includes
+# shellcheck source=/etc/hestiacp/hestia.conf
+source /etc/hestiacp/hestia.conf
+# shellcheck source=/usr/local/hestia/func/main.sh
+source $HESTIA/func/main.sh
+# load config file
+source_conf "$HESTIA/conf/hestia.conf"
+
+#----------------------------------------------------------#
+#                    Verifications                         #
+#----------------------------------------------------------#
+
+is_format_valid 'format'
+is_system_enabled "$MAIL_SYSTEM" 'MAIL_SYSTEM'
+
+#----------------------------------------------------------#
+#                       Action                             #
+#----------------------------------------------------------#
+
+spool=$(exim -bP spool_directory 2> /dev/null | sed 's/^spool_directory = //')
+queue=$(mktemp)
+exim -bp > "$queue" 2> /dev/null
+result=$?
+if [ "$result" -ne 0 ]; then
+	rm -f "$queue"
+	check_result "$result" "unable to read the mail queue"
+fi
+
+# Parse the queue and the message logs in a single PHP process
+output=$(
+	"$HESTIA_PHP" -- \
+		"$queue" \
+		"$spool" \
+		"$format" << 'EOPHP'
+<?php
+
+declare(strict_types=1);
+
+[$script, $queue, $spool, $format] = $argv;
+
+// Keep only the domain of e-mail addresses
+function maskAddresses(string $text): string {
+    return (string) preg_replace('/[^\s<>"\'(),;:\[\]]+@([A-Za-z0-9.-]+)/', '*@$1', $text);
+}
+
+function addressDomain(string $address): string {
+    $at = strrpos($address, '@');
+    return $at === false ? '' : strtolower(substr($address, $at + 1));
+}
+
+// Last delivery error (defer "==" or failure "**") of the message log
+function lastError(string $spool, string $id): string {
+    foreach (["$spool/msglog/$id", "$spool/msglog/" . $id[5] . "/$id"] as $file) {
+        if (!is_file($file) || is_link($file)) {
+            continue;
+        }
+        $error = '';
+        foreach (file($file, FILE_IGNORE_NEW_LINES) ?: [] as $line) {
+            if (preg_match('/ (==|\*\*) /', $line)) {
+                $error = $line;
+            }
+        }
+        $error = maskAddresses($error);
+        return strlen($error) > 200 ? substr($error, 0, 197) . '...' : $error;
+    }
+    return '';
+}
+
+$messages = [];
+$id = null;
+foreach (file($queue, FILE_IGNORE_NEW_LINES) ?: [] as $line) {
+    // Header line: age, size, id, <sender> and optionally *** frozen ***
+    if (preg_match(
+        '/^\s*(\d+[a-z])\s+([\d.]+[KMG]?)\s+([0-9A-Za-z]{6}-[0-9A-Za-z]{6,11}-[0-9A-Za-z]{2,4})\s+<([^>]*)>(.*)$/',
+        $line,
+        $m,
+    )) {
+        $id = $m[3];
+        $messages[$id] = [
+            'AGE' => $m[1],
+            'SIZE' => $m[2],
+            'SENDER_DOMAIN' => addressDomain($m[4]),
+            'BOUNCE' => $m[4] === '' ? 'yes' : 'no',
+            'RECIPIENT_DOMAINS' => [],
+            'FROZEN' => str_contains($m[5], '*** frozen ***') ? 'yes' : 'no',
+            'ERROR' => '',
+        ];
+        continue;
+    }
+    // Recipient lines, "D" marks delivered recipients
+    if ($id !== null && preg_match('/^\s+(\+?D\s+)?(\S+@\S+)/', $line, $m)) {
+        if ($m[1] === '') {
+            $messages[$id]['RECIPIENT_DOMAINS'][addressDomain($m[2])] = true;
+        }
+        continue;
+    }
+    if (trim($line) === '') {
+        $id = null;
+    }
+}
+
+foreach ($messages as $id => $message) {
+    $messages[$id]['RECIPIENT_DOMAINS'] = implode(',', array_keys($message['RECIPIENT_DOMAINS']));
+    $messages[$id]['ERROR'] = lastError($spool, $id);
+}
+
+$columns = ['AGE', 'SIZE', 'SENDER_DOMAIN', 'BOUNCE', 'RECIPIENT_DOMAINS', 'FROZEN', 'ERROR'];
+switch ($format) {
+    case 'json':
+        echo json_encode(
+            (object) $messages,
+            JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE |
+                JSON_INVALID_UTF8_SUBSTITUTE,
+        ) . PHP_EOL;
+        break;
+    case 'plain':
+        foreach ($messages as $id => $message) {
+            echo $id . "\t" . implode("\t", array_map(
+                fn($column) => str_replace("\t", ' ', $message[$column]),
+                $columns,
+            )) . PHP_EOL;
+        }
+        break;
+    case 'csv':
+        $out = fopen('php://output', 'w');
+        fputcsv($out, ['ID', ...$columns], ',', '"', '');
+        foreach ($messages as $id => $message) {
+            fputcsv($out, [$id, ...array_map(fn($column) => $message[$column], $columns)], ',', '"', '');
+        }
+        break;
+    default:
+        echo "ID AGE SIZE SENDER RECIPIENTS FROZEN\n";
+        echo "-- --- ---- ------ ---------- ------\n";
+        foreach ($messages as $id => $message) {
+            $sender = $message['BOUNCE'] === 'yes' ? '<>' : $message['SENDER_DOMAIN'];
+            echo implode(' ', [$id, $message['AGE'], $message['SIZE'], $sender ?: '-',
+                $message['RECIPIENT_DOMAINS'] ?: '-', $message['FROZEN']]) . PHP_EOL;
+        }
+}
+EOPHP
+)
+result=$?
+rm -f "$queue"
+check_result "$result" "unable to parse the mail queue"
+
+# Listing data
+if [ -n "$output" ]; then
+	case $format in
+		shell) echo "$output" | column -t ;;
+		*) echo "$output" ;;
+	esac
+fi
+
+#----------------------------------------------------------#
+#                       Hestia                             #
+#----------------------------------------------------------#
+
+exit

@@ -39,6 +39,7 @@ json_list() {
         "U_DISK": "'$U_DISK'",
         "SSL": "'$SSL'",
         "SSL_KEY_ALGO": "'$SSL_KEY_ALGO'",
+        "SSL_HTTP3": "'$SSL_HTTP3'",
         "LETSENCRYPT": "'$LETSENCRYPT'",
         "SUSPENDED": "'$SUSPENDED'",
         "TIME": "'$TIME'",
@@ -65,6 +66,7 @@ shell_list() {
 	echo "DISK:                  $U_DISK"
 	echo "SSL:                   $SSL"
 	echo "SSL_KEY_ALGO:          $SSL_KEY_ALGO"
+	echo "SSL_HTTP3:             $SSL_HTTP3"
 	echo "RATE_LIMIT:            $RATE_LIMIT"
 	echo "REJECT:                $REJECT"
 	echo "LETSENCRYPT:           $LETSENCRYPT"
@@ -81,7 +83,7 @@ shell_list() {
 
 # PLAIN list function
 plain_list() {
-	printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+	printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
 		"$DOMAIN" \
 		"$ANTIVIRUS" \
 		"$ANTISPAM" \
@@ -101,16 +103,17 @@ plain_list() {
 		"$U_SMTP_RELAY" \
 		"$U_SMTP_RELAY_HOST" \
 		"$U_SMTP_RELAY_PORT" \
-		"$U_SMTP_RELAY_USERNAME"
+		"$U_SMTP_RELAY_USERNAME" \
+		"$SSL_HTTP3"
 }
 
 # CSV list function
 csv_list() {
 	printf '%s\n' \
-		"DOMAIN,ANTIVIRUS,ANTISPAM,DKIM,DKIM_SELECTOR,CATCHALL,ACCOUNTS,U_DISK,SSL,SSL_KEY_ALGO,LETSENCRYPT,SUSPENDED,TIME,DATE,WEBMAIL_ALIAS,WEBMAIL,U_SMTP_RELAY,U_SMTP_RELAY_HOST,U_SMTP_RELAY_PORT,U_SMTP_RELAY_USERNAME"
+		"DOMAIN,ANTIVIRUS,ANTISPAM,DKIM,DKIM_SELECTOR,CATCHALL,ACCOUNTS,U_DISK,SSL,SSL_KEY_ALGO,LETSENCRYPT,SUSPENDED,TIME,DATE,WEBMAIL_ALIAS,WEBMAIL,U_SMTP_RELAY,U_SMTP_RELAY_HOST,U_SMTP_RELAY_PORT,U_SMTP_RELAY_USERNAME,SSL_HTTP3"
 
 	printf '%s\n' \
-		"$DOMAIN,$ANTIVIRUS,$ANTISPAM,$DKIM,$CATCHALL,$ACCOUNTS,$U_DISK,$SSL,$SSL_KEY_ALGO,$LETSENCRYPT,$SUSPENDED,$TIME,$DATE,$WEBMAIL_ALIAS.$domain,$WEBMAIL,$U_SMTP_RELAY,$U_SMTP_RELAY_HOST,$U_SMTP_RELAY_PORT,$U_SMTP_RELAY_USERNAME"
+		"$DOMAIN,$ANTIVIRUS,$ANTISPAM,$DKIM,$DKIM_SELECTOR,$CATCHALL,$ACCOUNTS,$U_DISK,$SSL,$SSL_KEY_ALGO,$LETSENCRYPT,$SUSPENDED,$TIME,$DATE,$WEBMAIL_ALIAS.$domain,$WEBMAIL,$U_SMTP_RELAY,$U_SMTP_RELAY_HOST,$U_SMTP_RELAY_PORT,$U_SMTP_RELAY_USERNAME,$SSL_HTTP3"
 }
 
 #----------------------------------------------------------#
@@ -128,6 +131,9 @@ is_object_valid 'mail' 'DOMAIN' "$domain"
 
 # Parsing mail domain
 parse_object_kv_list $(grep "DOMAIN='$domain'" $USER_DATA/mail.conf)
+
+# Mail domains without the key have never had HTTP/3 enabled
+SSL_HTTP3="${SSL_HTTP3:-no}"
 
 # Listing data
 case $format in

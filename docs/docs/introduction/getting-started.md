@@ -34,6 +34,10 @@ We currently do not support i386 or ARM7-based processors.
 Hestia does not support non-LTS Operating systems. If you install it on, for example, Ubuntu 23.10, you will not receive support from us.
 :::
 
+### IPv6-only servers
+
+Hestia can be installed on a server without an IPv4 address, but the server needs NAT64 and DNS64. Roundcube, SnappyMail, the File Manager, phpPgAdmin, WP-CLI and the Backblaze B2 client are downloaded from GitHub, which can't be reached over IPv6. Without NAT64 the installer stops. Ask your hosting provider whether they offer NAT64.
+
 ## Regular installation
 
 Interactive installer that will install the default Hestia software configuration.

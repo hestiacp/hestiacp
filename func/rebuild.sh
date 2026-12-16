@@ -62,6 +62,9 @@ rebuild_user_conf() {
 	if [ -z "${RATE_LIMIT+x}" ]; then
 		sed -i "/MAIL_ACCOUNTS/a RATE_LIMIT='200'" $USER_DATA/user.conf
 	fi
+	if [ -z "${U_BACKUPS_INCREMENTAL+x}" ]; then
+		sed -i "/^U_BACKUPS=/a U_BACKUPS_INCREMENTAL='0'" "$USER_DATA/user.conf"
+	fi
 	# Run template trigger
 	if [ -x "$HESTIA/data/packages/$PACKAGE.sh" ]; then
 		$HESTIA/data/packages/$PACKAGE.sh "$user" "$CONTACT" "$NAME"
@@ -237,7 +240,28 @@ rebuild_web_domain_conf() {
 
 	syshealth_repair_web_config
 	get_domain_values 'web'
-	is_ip_valid $IP
+
+	# IPv4 address of the domain (empty for IPv6-only domains)
+	local_ip=''
+	if [ -n "$IP" ]; then
+		is_ip_valid $IP
+	fi
+
+	# IPv6 address of the domain (dual-stack or IPv6-only). Addresses that are
+	# not available on this server (e.g. after a restore) are skipped.
+	local_ipv6=''
+	if [ -n "$IP6" ] && [ -f "$HESTIA/data/ips/$IP6" ]; then
+		local_ipv6="$IP6"
+	fi
+
+	# Fall back to the first available address if none is assigned
+	if [ -z "$local_ip" ] && [ -z "$local_ipv6" ]; then
+		if [ -n "$(get_user_ips)" ] || [ -z "$(get_user_ip6s)" ]; then
+			get_user_ip
+		else
+			get_user_ipv6
+		fi
+	fi
 	prepare_web_domain_values
 
 	# Remove old web configuration files
@@ -629,7 +653,7 @@ rebuild_mail_domain_conf() {
 		local local_ip=$(get_real_ip "$domain_ip")
 		is_ip_valid "$local_ip" "$user"
 	else
-		get_user_ip
+		get_user_ip_if_available
 	fi
 
 	if [ "$SUSPENDED" = 'yes' ]; then
@@ -752,9 +776,9 @@ rebuild_mail_domain_conf() {
 			fi
 			dovecot_version="$(dovecot --version | cut -f -2 -d .)"
 			if [[ "$dovecot_version" = "2.4" ]]; then
-				str="$account:$MD5:$user:mail::$HOMEDIR/$user/mail/$domain/$account:${QUOTA}:userdb_quota_storage_size=${QUOTA}M"
+				str="$account:$MD5:$user:mail::$HOMEDIR/$user/mail/$domain_idn/$account:${QUOTA}:userdb_quota_storage_size=${QUOTA}M"
 				echo $str >> $HOMEDIR/$user/conf/mail/$domain/passwd
-				userstr="$account:$account:$user:mail:$HOMEDIR/$user/mail/$domain/$account"
+				userstr="$account:$account:$user:mail:$HOMEDIR/$user/mail/$domain_idn/$account"
 				echo $userstr >> $HOMEDIR/$user/conf/mail/$domain/accounts
 			else
 				str="$account:$MD5:$user:mail::$HOMEDIR/$user:${QUOTA}:userdb_quota_rule=*:storage=${QUOTA}M"
@@ -952,17 +976,12 @@ rebuild_pgsql_database() {
 # Import MySQL dump
 import_mysql_database() {
 
-	host_str=$(grep "HOST='$HOST'" $HESTIA/conf/mysql.conf)
-	parse_object_kv_list "$host_str"
-	if [ -z $HOST ] || [ -z $USER ] || [ -z $PASSWORD ]; then
-		echo "Error: mysql config parsing failed"
-		log_event "$E_PARSING" "$ARGUMENTS"
-		exit "$E_PARSING"
-	fi
+	# Validates host config and writes credentials to $mycnf
+	mysql_connect "$HOST"
 	if [ -f '/usr/bin/mariadb' ]; then
-		mariadb -h $HOST -u $USER -p$PASSWORD $DB < $1 > /dev/null 2>&1
+		mariadb --defaults-file="$mycnf" "$DB" < "$1" > /dev/null 2>&1
 	else
-		mysql -h $HOST -u $USER -p$PASSWORD $DB < $1 > /dev/null 2>&1
+		mysql --defaults-file="$mycnf" "$DB" < "$1" > /dev/null 2>&1
 	fi
 
 }

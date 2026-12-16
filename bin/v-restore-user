@@ -47,6 +47,27 @@ source $HESTIA/func/syshealth.sh
 # load config file
 source_conf "$HESTIA/conf/hestia.conf"
 
+# Extract a compressed tarball stored in the backup archive into DIR as $user.
+# Root reads the member from the backup archive and streams it to the user's
+# tar, so the user doesn't need read access to it: its owner and mode come
+# from the backup and may not allow that (backup from another server,
+# restrictive umask). It is not read from $tmpdir, which is owned by the user
+# and could be tampered with.
+# Usage: restore_user_tarball MEMBER DIR [TAR_OPTIONS...]
+restore_user_tarball() {
+	local member="$1" dir="$2"
+	shift 2
+	local -a decompress=(-z)
+	if [ "$backup_mode" = 'zstd' ]; then
+		decompress=(-I pzstd)
+	fi
+
+	tar -xOf "$BACKUP/$backup" --no-wildcards "$member" \
+		| user_exec tar "${decompress[@]}" -xf - -C "$dir" "$@"
+	local -a status=("${PIPESTATUS[@]}")
+	[ "${status[0]}" -eq 0 ] && [ "${status[1]}" -eq 0 ]
+}
+
 #----------------------------------------------------------#
 #                    Verifications                         #
 #----------------------------------------------------------#
@@ -237,7 +258,7 @@ if [ "$web" != 'no' ] && [ -n "$WEB_SYSTEM" ]; then
 		echo -e "$(date "+%F %T") $domain" | tee -a "$tmpdir/restore.log"
 
 		# Cleanup previous domain keys
-		unset -v DOMAIN IP IP6 ALIAS TPL SSL SSL_HOME LETSENCRYPT FTP_USER FTP_MD5 BACKEND PROXY PROXY_EXT STATS STATS_USER STATS_CRYPT U_DISK CUSTOM_DOCROOT CUSTOM_PHPROOT
+		unset -v DOMAIN IP IP6 ALIAS TPL SSL SSL_HOME SSL_KEY_ALGO SSL_HTTP3 LETSENCRYPT FTP_USER FTP_MD5 BACKEND PROXY PROXY_EXT STATS STATS_USER STATS_CRYPT U_DISK CUSTOM_DOCROOT CUSTOM_PHPROOT
 
 		# Checking domain existence
 		check_config=$(grep "DOMAIN='$domain'" $USER_DATA/web.conf)
@@ -285,6 +306,8 @@ if [ "$web" != 'no' ] && [ -n "$WEB_SYSTEM" ]; then
 				SSL_FORCE \
 				SSL_HOME \
 				SSL_HSTS \
+				SSL_HTTP3 \
+				SSL_KEY_ALGO \
 				STATS \
 				STATS_CRYPT \
 				STATS_USER \
@@ -307,9 +330,22 @@ if [ "$web" != 'no' ] && [ -n "$WEB_SYSTEM" ]; then
 			check_ip=$(is_ip_valid $IP $user)
 			if [ -n "$check_ip" ]; then
 				local_ip=''
-				get_user_ip $user
+				ip=''
+				# IPv6-only servers: the domain keeps its IPv6 address only
+				get_user_ip_if_available
 				old_ip=$IP
 				IP=$ip
+			fi
+
+			# Checking IPv6 address
+			if [ -n "$IP6" ] && [ -n "$(is_ipv6_valid "$IP6" "$user")" ]; then
+				get_user_ipv6
+				IP6=$ipv6
+			fi
+			# IPv6-only servers: a domain needs at least one address
+			if [ -z "$IP" ] && [ -z "$IP6" ]; then
+				get_user_ipv6
+				IP6=$ipv6
 			fi
 
 			# Checking web template
@@ -365,9 +401,9 @@ if [ "$web" != 'no' ] && [ -n "$WEB_SYSTEM" ]; then
 			str="$str CUSTOM_DOCROOT='$CUSTOM_DOCROOT' CUSTOM_PHPROOT='$CUSTOM_PHPROOT'"
 			str="$str REDIRECT='$REDIRECT' REDIRECT_CODE='$REDIRECT_CODE'"
 			str="$str FASTCGI_CACHE='$FASTCGI_CACHE' FASTCGI_DURATION='$FASTCGI_DURATION'"
-			str="$str TPL='$TPL' SSL='$SSL' SSL_HOME='$SSL_HOME' SSL_HSTS='$SSL_HSTS'"
-			str="$str SSL_FORCE='$SSL_FORCE' LETSENCRYPT='$LETSENCRYPT' FTP_USER='$FTP_USER'"
-			str="$str FTP_MD5='$FTP_MD5' FTP_PATH='$FTP_PATH'"
+			str="$str TPL='$TPL' SSL='$SSL' SSL_HOME='$SSL_HOME' SSL_HSTS='$SSL_HSTS' SSL_HTTP3='$SSL_HTTP3'"
+			str="$str SSL_FORCE='$SSL_FORCE' LETSENCRYPT='$LETSENCRYPT' SSL_KEY_ALGO='$SSL_KEY_ALGO'"
+			str="$str FTP_USER='$FTP_USER' FTP_MD5='$FTP_MD5' FTP_PATH='$FTP_PATH'"
 			str="$str BACKEND='$BACKEND' PROXY='$PROXY'"
 			str="$str PROXY_EXT='$PROXY_EXT' STATS='$STATS'"
 			str="$str STATS_USER='$STATS_USER' STATS_CRYPT='$STATS_CRYPT'"
@@ -416,18 +452,12 @@ if [ "$web" != 'no' ] && [ -n "$WEB_SYSTEM" ]; then
 		fi
 
 		if [ "$backup_mode" = "zstd" ]; then
-			user_exec tar -I pzstd -xpf "$tmpdir/web/$domain/domain_data.tar.zst" \
-				-C "$HOMEDIR/$user/web/$domain/" \
-				--anchored \
-				--exclude='logs/*'
+			data_member="./web/$domain/domain_data.tar.zst"
 		else
-			user_exec tar -xzpf "$tmpdir/web/$domain/domain_data.tar.gz" \
-				-C "$HOMEDIR/$user/web/$domain/" \
-				--anchored \
-				--exclude='logs/*'
+			data_member="./web/$domain/domain_data.tar.gz"
 		fi
-
-		if [ "$?" -ne 0 ]; then
+		if ! restore_user_tarball "$data_member" "$HOMEDIR/$user/web/$domain/" \
+			-p --anchored --exclude='logs/*'; then
 			rm -rf "$tmpdir"
 			error="Can't unpack $domain data tarball"
 			echo "$error" | $SENDMAIL -s "$subj" $email $notify
@@ -508,12 +538,15 @@ if [ "$dns" != 'no' ] && [ -n "$DNS_SYSTEM" ]; then
 			check_result "$E_PARSING" "$error"
 		fi
 
+		old_ipv6=''
 		# Restoring dns.conf
 		if [ -z "$check_config" ]; then
+			IP6=''
 			parse_untrusted_conf_file "$tmpdir/dns/$domain/$backup_system/dns.conf" \
 				DNSSEC \
 				EXP \
 				IP \
+				IP6 \
 				KEY \
 				MASTER \
 				RECORDS \
@@ -524,11 +557,22 @@ if [ "$dns" != 'no' ] && [ -n "$DNS_SYSTEM" ]; then
 
 			# Checking IP address
 			check_ip=$(is_ip_valid $IP $user)
-			if [ -n "$check_ip" ]; then
+			# Zones keep their IPv4 address on IPv6-only servers
+			if [ -n "$check_ip" ] && [ -n "$(get_user_ips)" ]; then
 				export local_ip=''
 				get_user_ip $user
 				old_ip=$IP
 				IP=$ip
+			fi
+
+			# Checking IPv6 address
+			if [ -n "$IP6" ] && [ -n "$(is_ipv6_valid "$IP6" "$user")" ]; then
+				get_user_ipv6
+				# The backup is untrusted, only rewrite records of a plain address
+				if [[ "$IP6" =~ ^[0-9A-Fa-f:.]+$ ]]; then
+					old_ipv6=$IP6
+				fi
+				IP6=$ipv6
 			fi
 
 			# Checking DNS template
@@ -538,7 +582,7 @@ if [ "$dns" != 'no' ] && [ -n "$DNS_SYSTEM" ]; then
 			fi
 
 			# Merging dns.conf keys
-			str="DOMAIN='$domain' IP='$IP' TPL='$TPL' TTL='$TTL' EXP='$EXP'"
+			str="DOMAIN='$domain' IP='$IP' IP6='$IP6' TPL='$TPL' TTL='$TTL' EXP='$EXP'"
 			str="$str SOA='$SOA' RECORDS='$RECORDS'  DNSSEC='$DNSSEC'"
 			str="$str KEY='$KEY' SLAVE='$SLAVE' MASTER='$MASTER' SUSPENDED='no'"
 			str="$str TIME='$(date +%T)' DATE='$(date +%F)'"
@@ -559,6 +603,13 @@ if [ "$dns" != 'no' ] && [ -n "$DNS_SYSTEM" ]; then
 		# Update IP in records
 		if [ -n "$old_ip" ]; then
 			sed -i s/$old_ip/$IP/g $USER_DATA/dns/$domain.conf
+		fi
+
+		# Update IPv6 in records
+		if [ -n "$old_ipv6" ] && [ -n "$IP6" ]; then
+			sed -i "s/\(TYPE='AAAA' .*VALUE='\)${old_ipv6//./[.]}'/\1$IP6'/" $USER_DATA/dns/$domain.conf
+		elif [ -n "$old_ipv6" ]; then
+			sed -i "/TYPE='AAAA' .*VALUE='${old_ipv6//./[.]}'/d" $USER_DATA/dns/$domain.conf
 		fi
 
 		# Rebuilding DNS domain
@@ -764,34 +815,22 @@ if [ "$mail" != 'no' ] && [ -n "$MAIL_SYSTEM" ]; then
 		) || exit $?
 
 		# Restoring emails
-		if [ $backup_mode = 'zstd' ]; then
-			if [ -e "$tmpdir/mail/$domain/accounts.tar.zst" ]; then
-				$BIN/v-extract-fs-archive "$user" "$tmpdir/mail/$domain/accounts.tar.zst" "$HOMEDIR/$user/mail/$domain_idn/"
-				if [ "$?" -ne 0 ]; then
-					rm -rf "$tmpdir"
-					error="Can't unpack $domain mail account container"
-					echo "$error" | $SENDMAIL -s "$subj" $email $notify
-					sed -i "/ $user /d" "$HESTIA/data/queue/backup.pipe"
-					check_result "$E_PARSING" "$error"
-				fi
-
-				# Chowning as owner needs to be user:mail instead of user:user
-				chown_user_dir_files "$user" "mail/$domain_idn" "$user:mail" -user "$user"
-			fi
+		if [ "$backup_mode" = 'zstd' ]; then
+			accounts_member="./mail/$domain/accounts.tar.zst"
 		else
-			if [ -e "$tmpdir/mail/$domain/accounts.tar.gz" ]; then
-				$BIN/v-extract-fs-archive "$user" "$tmpdir/mail/$domain/accounts.tar.gz" "$HOMEDIR/$user/mail/$domain_idn/"
-				if [ "$?" -ne 0 ]; then
-					rm -rf "$tmpdir"
-					error="Can't unpack $domain mail account container"
-					echo "$error" | $SENDMAIL -s "$subj" $email $notify
-					sed -i "/ $user /d" "$HESTIA/data/queue/backup.pipe"
-					check_result "$E_PARSING" "$error"
-				fi
-
-				# Chowning as owner needs to be user:mail instead of user:user
-				chown_user_dir_files "$user" "mail/$domain_idn" "$user:mail" -user "$user"
+			accounts_member="./mail/$domain/accounts.tar.gz"
+		fi
+		if [ -e "$tmpdir/${accounts_member#./}" ]; then
+			if ! restore_user_tarball "$accounts_member" "$HOMEDIR/$user/mail/$domain_idn/"; then
+				rm -rf "$tmpdir"
+				error="Can't unpack $domain mail account container"
+				echo "$error" | $SENDMAIL -s "$subj" $email $notify
+				sed -i "/ $user /d" "$HESTIA/data/queue/backup.pipe"
+				check_result "$E_PARSING" "$error"
 			fi
+
+			# Chowning as owner needs to be user:mail instead of user:user
+			chown_user_dir_files "$user" "mail/$domain_idn" "$user:mail" -user "$user"
 		fi
 		# Chowning mail conf files to exim user
 		if [ -d "$HOMEDIR/$user/conf/mail/$domain" ]; then
@@ -965,26 +1004,14 @@ if [ "$udir" != 'no' ]; then
 		while IFS= read -r user_dir; do
 			echo -e "$(date "+%F %T") $user_dir" | tee -a $tmpdir/restore.log
 			if [ "$backup_mode" = 'zstd' ]; then
-				tar xf "$BACKUP/$backup" -C "$tmpdir" --no-wildcards "./user_dir/$user_dir.tar.zst"
+				udir_member="./user_dir/$user_dir.tar.zst"
 			else
-				tar xf "$BACKUP/$backup" -C "$tmpdir" --no-wildcards "./user_dir/$user_dir.tar.gz"
-			fi
-			if [ $? -ne 0 ]; then
-				rm -rf "$tmpdir"
-				error="Can't unpack $user_dir user dir container"
-				echo "$error" | $SENDMAIL -s "$subj" $email $notify
-				sed -i "/ $user /d" $HESTIA/data/queue/backup.pipe
-				check_result "$E_PARSING" "$error"
+				udir_member="./user_dir/$user_dir.tar.gz"
 			fi
 
-			chown "$user" "$tmpdir/user_dir"
 			chown "$user" "$HOMEDIR/$user"
 			[ -e "$HOMEDIR/$user/$user_dir" ] && chown -R --no-dereference "$user" "$HOMEDIR/$user/$user_dir"
-			if [ "$backup_mode" = 'zstd' ]; then
-				"$BIN"/v-extract-fs-archive "$user" "$tmpdir/user_dir/$user_dir.tar.zst" "$HOMEDIR/$user"
-			else
-				"$BIN"/v-extract-fs-archive "$user" "$tmpdir/user_dir/$user_dir.tar.gz" "$HOMEDIR/$user"
-			fi
+			restore_user_tarball "$udir_member" "$HOMEDIR/$user"
 			cmdstatus="$?"
 			chown root:root "$HOMEDIR/$user"
 			if [ "$cmdstatus" -ne 0 ]; then

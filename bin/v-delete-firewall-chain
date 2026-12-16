@@ -14,6 +14,7 @@
 chain=$(echo "$1" | tr '[:lower:]' '[:upper:]')
 
 iptables='/sbin/iptables'
+ip6tables='/sbin/ip6tables'
 # Includes
 # shellcheck source=/etc/hestiacp/hestia.conf
 source /etc/hestiacp/hestia.conf
@@ -50,7 +51,8 @@ chain_param=""
 if [ -n "$chain_param" ]; then
 	parse_object_kv_list "$chain_param"
 	sed -i "/CHAIN='$chain'/d" "$chains"
-	sed -i "/CHAIN='$chain'/d" "$banlist"
+	# banlist.conf only exists after the first ban
+	[ -f "$banlist" ] && sed -i "/CHAIN='$chain'/d" "$banlist"
 	if [[ "$PORT" =~ ,|-|: ]]; then
 		port_str="-m multiport --dports $PORT"
 	else
@@ -58,11 +60,18 @@ if [ -n "$chain_param" ]; then
 	fi
 	$iptables -D INPUT -p $PROTOCOL \
 		$port_str -j fail2ban-$CHAIN 2> /dev/null
+	if [ -x "$ip6tables" ]; then
+		$ip6tables -D INPUT -p $PROTOCOL $port_str -j fail2ban-$CHAIN 2> /dev/null
+	fi
 fi
 
 # Deleting iptables chain
 $iptables -F fail2ban-$CHAIN 2> /dev/null
 $iptables -X fail2ban-$CHAIN 2> /dev/null
+if [ -x "$ip6tables" ]; then
+	$ip6tables -F fail2ban-$CHAIN 2> /dev/null
+	$ip6tables -X fail2ban-$CHAIN 2> /dev/null
+fi
 
 # Changing permissions
 [ -f "$chains" ] && chmod 660 "$chains"

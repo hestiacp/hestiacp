@@ -39,6 +39,7 @@ unset($output);
 
 // Parse domain
 $v_ip = trim($data[$v_domain]["IP"]);
+$v_ip6 = trim($data[$v_domain]["IP6"] ?? "");
 $v_template = $data[$v_domain]["TPL"];
 $v_aliases = str_replace(",", "\n", $data[$v_domain]["ALIAS"]);
 $valiases = explode(",", $data[$v_domain]["ALIAS"]);
@@ -64,6 +65,19 @@ if (!empty($v_ssl)) {
 	$v_ssl_issuer = $ssl_str[$v_domain]["ISSUER"];
 	$v_ssl_forcessl = $data[$v_domain]["SSL_FORCE"];
 	$v_ssl_hsts = $data[$v_domain]["SSL_HSTS"];
+}
+$v_ssl_http3 = $data[$v_domain]["SSL_HTTP3"] ?? "no";
+
+// HTTP/3 needs nginx built with the http_v3_module. A domain that already has it
+// keeps the option visible, so that it can still be disabled.
+$v_http3_available = $v_ssl_http3 == "yes";
+if (
+	!$v_http3_available &&
+	($_SESSION["PROXY_SYSTEM"] == "nginx" || $_SESSION["WEB_SYSTEM"] == "nginx")
+) {
+	exec("/usr/sbin/nginx -V 2>&1", $nginx_build);
+	$v_http3_available = strpos(implode(" ", $nginx_build), "http_v3_module") !== false;
+	unset($nginx_build);
 }
 $v_letsencrypt = $data[$v_domain]["LETSENCRYPT"];
 if (empty($v_letsencrypt)) {
@@ -159,12 +173,21 @@ if ($v_suspended == "yes") {
 $v_time = $data[$v_domain]["TIME"];
 $v_date = $data[$v_domain]["DATE"];
 
-// List ip addresses
+// List IP addresses — split into IPv4 and IPv6 for separate dropdowns
 exec(HESTIA_CMD . "v-list-user-ips " . $user . " json", $output, $return_var);
 $ips = json_decode(implode("", $output), true);
 unset($output);
+// Split IPs by version using the KEY (IP address), not the value (metadata)
+$ips_v4 = array_filter($ips, fn($ip) => strpos($ip, ":") === false, ARRAY_FILTER_USE_KEY);
+$ips_v6 = array_filter($ips, fn($ip) => strpos($ip, ":") !== false, ARRAY_FILTER_USE_KEY);
 
-$v_ip_public = empty($ips[$v_ip]["NAT"]) ? $v_ip : $ips[$v_ip]["NAT"];
+// Guard against empty v_ip (IPv6-only domain or None selected)
+$v_ip_public =
+	!empty($v_ip) && isset($ips[$v_ip])
+		? (empty($ips[$v_ip]["NAT"])
+			? $v_ip
+			: $ips[$v_ip]["NAT"])
+		: $v_ip;
 
 // List web templates
 exec(HESTIA_CMD . "v-list-web-templates json", $output, $return_var);
@@ -207,6 +230,12 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 		}
 	}
 
+	// Prevent saving with no IP at all (both IPv4 and IPv6 None)
+	$posted_ip6_check = $_POST["v_ip6"] ?? "";
+	if (empty($_POST["v_ip"]) && empty($posted_ip6_check)) {
+		$_SESSION["error_msg"] = _("A domain must have at least one IP address (IPv4 or IPv6).");
+	}
+
 	// Change web domain IP
 	$v_newip = "";
 	$v_newip_public = "";
@@ -214,6 +243,83 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 	if (!empty($_POST["v_ip"])) {
 		$v_newip = $_POST["v_ip"];
 		$v_newip_public = empty($ips[$v_newip]["NAT"]) ? $v_newip : $ips[$v_newip]["NAT"];
+	}
+
+	// Change web domain IPv6, only addresses available to the user are accepted
+	$v_newip6 = $_POST["v_ip6"] ?? "";
+	if (!empty($v_newip6) && !array_key_exists($v_newip6, $ips_v6)) {
+		$_SESSION["error_msg"] = _("Invalid IPv6 address.");
+	}
+	$change_ipv6 = function () use (
+		$user,
+		$v_domain,
+		$v_ip6,
+		$v_newip6,
+		$valiases,
+		&$restart_web,
+		&$restart_proxy,
+		&$restart_dns,
+	) {
+		if ($v_newip6 == $v_ip6 || !empty($_SESSION["error_msg"])) {
+			return;
+		}
+		exec(
+			HESTIA_CMD .
+				"v-change-web-domain-ipv6 " .
+				$user .
+				" " .
+				quoteshellarg($v_domain) .
+				" " .
+				quoteshellarg($v_newip6) .
+				" 'no'",
+			$output,
+			$return_var,
+		);
+		check_return_code($return_var, $output);
+		unset($output);
+		$restart_web = "yes";
+		$restart_proxy = "yes";
+
+		// Change dns domain IPv6 of the domain and its aliases
+		foreach (array_merge([$v_domain], $valiases) as $v_dns_domain) {
+			if (empty($v_dns_domain) || !empty($_SESSION["error_msg"])) {
+				continue;
+			}
+			exec(
+				HESTIA_CMD .
+					"v-list-dns-domain " .
+					$user .
+					" " .
+					quoteshellarg($v_dns_domain) .
+					" json",
+				$output,
+				$return_var,
+			);
+			unset($output);
+			if ($return_var == 0) {
+				exec(
+					HESTIA_CMD .
+						"v-change-dns-domain-ipv6 " .
+						$user .
+						" " .
+						quoteshellarg($v_dns_domain) .
+						" " .
+						quoteshellarg($v_newip6) .
+						" 'no'",
+					$output,
+					$return_var,
+				);
+				check_return_code($return_var, $output);
+				unset($output);
+				$restart_dns = "yes";
+			}
+		}
+	};
+
+	// A domain needs at least one address: IPv6 is added before the IPv4
+	// address is removed and removed after an IPv4 address is added
+	if (empty($_POST["v_ip"])) {
+		$change_ipv6();
 	}
 
 	if ($v_ip != $_POST["v_ip"] && empty($_SESSION["error_msg"])) {
@@ -235,21 +341,37 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 		unset($output);
 	}
 
-	// Change dns domain IP
+	// Change dns domain IP of the domain and its aliases, if the IPv4 address
+	// is removed the A records are removed from zones with an IPv6 address
 	if ($v_ip != $_POST["v_ip"] && empty($_SESSION["error_msg"])) {
-		exec(
-			HESTIA_CMD . "v-list-dns-domain " . $user . " " . quoteshellarg($v_domain) . " json",
-			$output,
-			$return_var,
-		);
-		unset($output);
-		if ($return_var == 0) {
+		foreach (array_merge([$v_domain], $valiases) as $v_dns_domain) {
+			if (empty($v_dns_domain) || !empty($_SESSION["error_msg"])) {
+				continue;
+			}
+			exec(
+				HESTIA_CMD .
+					"v-list-dns-domain " .
+					$user .
+					" " .
+					quoteshellarg($v_dns_domain) .
+					" json",
+				$output,
+				$return_var,
+			);
+			$dns_domain = json_decode(implode("", $output), true);
+			unset($output);
+			if ($return_var != 0) {
+				continue;
+			}
+			if (empty($v_newip_public) && empty($dns_domain[$v_dns_domain]["IP6"])) {
+				continue;
+			}
 			exec(
 				HESTIA_CMD .
 					"v-change-dns-domain-ip " .
 					$user .
 					" " .
-					quoteshellarg($v_domain) .
+					quoteshellarg($v_dns_domain) .
 					" " .
 					quoteshellarg($v_newip_public) .
 					" 'no'",
@@ -259,34 +381,6 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 			check_return_code($return_var, $output);
 			unset($output);
 			$restart_dns = "yes";
-		}
-	}
-
-	// Change dns ip for each alias
-	if ($v_ip != $_POST["v_ip"] && empty($_SESSION["error_msg"])) {
-		foreach ($valiases as $v_alias) {
-			exec(
-				HESTIA_CMD . "v-list-dns-domain " . $user . " " . quoteshellarg($v_alias) . " json",
-				$output,
-				$return_var,
-			);
-			unset($output);
-			if ($return_var == 0) {
-				exec(
-					HESTIA_CMD .
-						"v-change-dns-domain-ip " .
-						$user .
-						" " .
-						quoteshellarg($v_alias) .
-						" " .
-						quoteshellarg($v_newip_public),
-					$output,
-					$return_var,
-				);
-				check_return_code($return_var, $output);
-				unset($output);
-				$restart_dns = "yes";
-			}
 		}
 	}
 
@@ -308,6 +402,10 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 			unset($output);
 			$restart_email = "yes";
 		}
+	}
+
+	if (!empty($_POST["v_ip"])) {
+		$change_ipv6();
 	}
 
 	if (
@@ -827,6 +925,7 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 		$v_ssl = "no";
 		$v_ssl_forcessl = "no";
 		$v_ssl_hsts = "no";
+		$v_ssl_http3 = "no";
 		$restart_web = "yes";
 		$restart_proxy = "yes";
 	}
@@ -1066,6 +1165,41 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 		check_return_code($return_var, $output);
 		unset($output);
 		$v_ssl_hsts = "no";
+		$restart_web = "yes";
+		$restart_proxy = "yes";
+	}
+
+	// Add HTTP/3
+	if (
+		!empty($_POST["v_ssl_http3"]) &&
+		!empty($_POST["v_ssl"]) &&
+		$v_ssl_http3 != "yes" &&
+		empty($_SESSION["error_msg"])
+	) {
+		exec(
+			HESTIA_CMD . "v-add-web-domain-ssl-http3 " . $user . " " . quoteshellarg($v_domain),
+			$output,
+			$return_var,
+		);
+		check_return_code($return_var, $output);
+		unset($output);
+		if ($return_var == 0) {
+			$v_ssl_http3 = "yes";
+		}
+		$restart_web = "yes";
+		$restart_proxy = "yes";
+	}
+
+	// Delete HTTP/3
+	if ($v_ssl_http3 == "yes" && empty($_POST["v_ssl_http3"]) && empty($_SESSION["error_msg"])) {
+		exec(
+			HESTIA_CMD . "v-delete-web-domain-ssl-http3 " . $user . " " . quoteshellarg($v_domain),
+			$output,
+			$return_var,
+		);
+		check_return_code($return_var, $output);
+		unset($output);
+		$v_ssl_http3 = "no";
 		$restart_web = "yes";
 		$restart_proxy = "yes";
 	}

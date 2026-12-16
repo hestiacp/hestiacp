@@ -59,7 +59,7 @@ for cluster in $hosts; do
 	check_result $? "$HOST connection failed (cleanup)" "$E_CONNECT"
 
 	# Rebuilding dns zones
-	cluster_cmd v-rebuild-dns-domains $DNS_USER 'yes'
+	cluster_cmd v-rebuild-dns-domains $DNS_USER
 	check_result $? "$HOST connection failed (rebuild)" "$E_CONNECT"
 
 done

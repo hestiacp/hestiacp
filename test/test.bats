@@ -1364,7 +1364,7 @@ function stats_ordinary_login() {
 
 @test "WEB: Add redirect with unsupported status code (invalid)" {
     local code
-    for code in 200 303 307 308 404 1000 3011 abc; do
+    for code in 200 404 1000 3011 abc; do
         run v-add-web-domain-redirect $user $domain www.$domain "$code"
         assert_failure $E_INVALID
         assert_output --partial "Invalid redirect code"

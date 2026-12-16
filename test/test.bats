@@ -602,6 +602,28 @@ function check_ip_not_banned(){
 		assert_file_not_exist /etc/systemd/system/$mount_file
 }
 
+@test "User: Delete file with a relative path (#6058)" {
+    # A relative path must be resolved against the caller's working directory,
+    # not against the directory user_exec runs from
+    local tmpdir sub
+    tmpdir=$(mktemp -d /tmp/hestia-fs-XXXXXX)
+    sub=$(basename "$tmpdir")
+
+    # Same relative path in the home folder: this file must not be touched
+    mkdir "$HOMEDIR/$user/$sub"
+    touch "$tmpdir/x" "$HOMEDIR/$user/$sub/x"
+    chown -R "$user:$user" "$tmpdir" "$HOMEDIR/$user/$sub"
+
+    cd /tmp
+    run v-delete-fs-file $user "$sub/x"
+    assert_success
+    refute_output
+    assert_file_not_exist "$tmpdir/x"
+    assert_file_exist "$HOMEDIR/$user/$sub/x"
+
+    rm -rf "$tmpdir" "$HOMEDIR/$user/$sub"
+}
+
 @test "User: Change user default ns" {
     run v-change-user-ns $user ns0.com ns1.com ns2.com ns3.com
     assert_success

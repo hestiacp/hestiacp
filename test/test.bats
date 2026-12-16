@@ -3869,6 +3869,21 @@ echo   "1.2.3.4" >> $HESTIA/data/firewall/excludes.conf
     refute_output
 }
 
+@test "Package: Add apex web domain without default alias when the alias limit is 0" {
+    run v-add-web-domain $user "noalias-$rootdomain"
+    assert_success
+    refute_output
+
+    # www.$domain must not be added as it would exceed the limit
+    run grep "^DOMAIN='noalias-$rootdomain'" $HESTIA/data/users/$user/web.conf
+    assert_success
+    assert_output --partial " ALIAS='' "
+
+    run v-delete-web-domain $user "noalias-$rootdomain"
+    assert_success
+    refute_output
+}
+
 @test "Package: Add web domain with an alias when the alias limit is 0" {
     run v-add-web-domain $user "noalias.$domain" '' yes "www.noalias.$domain"
     assert_failure $E_LIMIT

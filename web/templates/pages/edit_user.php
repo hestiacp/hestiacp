@@ -163,7 +163,9 @@
 					<?php if ($_SESSION["look"] !== "") { ?>
 						<p class="hint"><?= tohtml( _("Passkeys can only be added to your own account.")) ?></p>
 					<?php } elseif (!$passkeys_available) { ?>
-						<p class="hint"><?= tohtml( _("Passkeys can only be used when the Control Panel is opened with its domain name.")) ?></p>
+						<p class="hint"><?= tohtml(passkey_unavailable_message()) ?></p>
+					<?php } elseif (count($passkeys) >= PASSKEY_LIMIT) { ?>
+						<p class="hint"><?= tohtml(sprintf(_("You can't add more than %d passkeys. Delete one that you no longer use."), PASSKEY_LIMIT)) ?></p>
 					<?php } elseif ($read_only !== true) { ?>
 						<p class="hint u-hidden js-passkey-unsupported"><?= tohtml( _("Your browser does not support passkeys.")) ?></p>
 						<div
@@ -172,12 +174,19 @@
 							data-redirect="/edit/user/?<?= tohtml(http_build_query(["token" => $_SESSION["token"]])) ?>"
 							data-error="<?= tohtml( _("Unable to add the passkey.")) ?>"
 							data-error-exists="<?= tohtml( _("This passkey has already been added.")) ?>"
+							data-error-password="<?= tohtml( _("Enter your password to add a passkey.")) ?>"
+							data-error-session="<?= tohtml( _("Your session has expired. Please log in again.")) ?>"
+							data-error-not-allowed="<?= tohtml( _("The passkey was not added. The request was cancelled or the browser does not allow it, for example because the certificate of the Control Panel is not trusted.")) ?>"
 						>
 							<label for="v_passkey_name" class="form-label">
 								<?= tohtml( _("Passkey Name")) ?> <span class="optional">(<?= tohtml( _("Optional")) ?>)</span>
 							</label>
+							<input type="text" class="form-control u-mb10 js-passkey-name" id="v_passkey_name" maxlength="64" autocomplete="off" placeholder="<?= tohtml( _("For example")) ?>: Laptop">
+							<label for="v_passkey_password" class="form-label">
+								<?= tohtml( _("Your Password")) ?>
+							</label>
 							<div class="u-side-by-side">
-								<input type="text" class="form-control u-mr10" id="v_passkey_name" maxlength="64" autocomplete="off" placeholder="<?= tohtml( _("For example")) ?>: Laptop">
+								<input type="password" class="form-control u-mr10 js-passkey-password" id="v_passkey_password" autocomplete="current-password">
 								<button type="button" class="button button-secondary u-text-no-wrap js-passkey-add">
 									<i class="fas fa-plus icon-green"></i><?= tohtml( _("Add Passkey")) ?>
 								</button>

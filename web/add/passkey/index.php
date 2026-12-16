@@ -5,9 +5,11 @@ use function Hestiacp\quoteshellarg\quoteshellarg;
 include $_SERVER["DOCUMENT_ROOT"] . "/inc/main.php";
 require_once $_SERVER["DOCUMENT_ROOT"] . "/inc/passkeys.php";
 
-// Add a passkey to the own account. The Edit User page first requests the options (a new
-// challenge) for navigator.credentials.create(), then sends the response of the
-// authenticator to verify and save.
+// Add a passkey to the own account. When the user clicks the button, the Edit User page
+// requests the options (a new challenge) for navigator.credentials.create() with the password
+// of the user and the name of the passkey, then sends the response of the authenticator to
+// verify and save. Everything that can be refused is checked with the options: once the
+// browser has the options, the device creates the passkey, whether it is saved here or not.
 
 if ($_SERVER["REQUEST_METHOD"] !== "POST" || !verify_csrf($_POST, true)) {
 	passkey_json_response(["error" => _("Invalid request")], 400);
@@ -21,20 +23,28 @@ if ($_SESSION["look"] !== "" || $read_only === true) {
 
 $rp = passkey_relying_party();
 if ($rp === null) {
-	passkey_json_response(
-		[
-			"error" => _(
-				"Passkeys can only be used when the Control Panel is opened with its domain name.",
-			),
-		],
-		400,
-	);
+	passkey_json_response(["error" => passkey_unavailable_message()], 400);
 }
 
 $v_username = $_SESSION["user"];
 $action = $_POST["action"] ?? "";
 
 if ($action === "options") {
+	$name = trim(preg_replace("/\s+/u", " ", (string) ($_POST["name"] ?? "")));
+	if ($name === "") {
+		$name = "Passkey";
+	}
+	if (
+		mb_strlen($name) > 64 ||
+		strlen($name) > 255 ||
+		preg_match('/[\'"\\`$<>|;&\p{Cc}]/u', $name) !== 0
+	) {
+		passkey_json_response(
+			["error" => _("The passkey name must not contain quotes or special characters.")],
+			400,
+		);
+	}
+
 	exec(
 		HESTIA_CMD . "v-list-user-passkeys " . quoteshellarg($v_username) . " json",
 		$output,
@@ -44,6 +54,66 @@ if ($action === "options") {
 	unset($output);
 	if ($return_var !== 0 || !is_array($passkeys)) {
 		passkey_json_response(["error" => _("Unable to add the passkey.")], 400);
+	}
+	if (count($passkeys) >= PASSKEY_LIMIT) {
+		passkey_json_response(
+			[
+				"error" => sprintf(
+					_("You can't add more than %d passkeys. Delete one that you no longer use."),
+					PASSKEY_LIMIT,
+				),
+			],
+			400,
+		);
+	}
+
+	// A passkey replaces the password and the two-factor authentication for good, so an
+	// open session is not enough to add one: the user has to enter the password. A wrong
+	// password is logged as a failed login, which is picked up by fail2ban.
+	$password = $_POST["password"] ?? "";
+	$password_ok = false;
+	if (is_string($password) && $password !== "" && strpbrk($password, "\r\n") === false) {
+		$ip = get_real_user_ip();
+		$fp = tmpfile();
+		fwrite($fp, $password . "\n");
+		exec(
+			HESTIA_CMD .
+				"v-check-user-password " .
+				quoteshellarg($v_username) .
+				" " .
+				quoteshellarg(stream_get_meta_data($fp)["uri"]) .
+				" " .
+				quoteshellarg($ip) .
+				" yes",
+			$output,
+			$return_var,
+		);
+		fclose($fp);
+		unset($output, $fp);
+		$password_ok = $return_var === 0;
+		if (!$password_ok) {
+			sleep(2);
+			exec(
+				HESTIA_CMD .
+					"v-log-user-login " .
+					quoteshellarg($v_username) .
+					" " .
+					quoteshellarg($ip) .
+					" failed " .
+					quoteshellarg($_SESSION["token"]) .
+					" " .
+					quoteshellarg($_SERVER["HTTP_USER_AGENT"] ?? "") .
+					" yes " .
+					quoteshellarg("Wrong password when adding a passkey"),
+				$output,
+				$return_var,
+			);
+			unset($output);
+		}
+	}
+	unset($password);
+	if (!$password_ok) {
+		passkey_json_response(["error" => _("The password is not correct.")], 400);
 	}
 
 	// All passkeys of a user share the same user handle, an authenticator keeps one
@@ -76,6 +146,7 @@ if ($action === "options") {
 			],
 			"challenge" => passkey_create_challenge("register", $rp, [
 				"user_handle" => $user_handle,
+				"name" => $name,
 			]),
 			// ES256 and RS256
 			"pubKeyCredParams" => [
@@ -105,21 +176,6 @@ if ($client_data === null || $attestation === null) {
 	passkey_json_response(["error" => _("Invalid request")], 400);
 }
 
-$name = trim(preg_replace("/\s+/u", " ", (string) ($_POST["name"] ?? "")));
-if ($name === "") {
-	$name = "Passkey";
-}
-if (
-	mb_strlen($name) > 64 ||
-	strlen($name) > 255 ||
-	preg_match('/[\'"\\\\`$<>|;&\p{Cc}]/u', $name) !== 0
-) {
-	passkey_json_response(
-		["error" => _("The passkey name must not contain quotes or special characters.")],
-		400,
-	);
-}
-
 if ($state === null) {
 	passkey_json_response(
 		["error" => _("The passkey request has expired. Please try again.")],
@@ -144,7 +200,7 @@ exec(
 		" " .
 		quoteshellarg($attestation) .
 		" " .
-		quoteshellarg($name),
+		quoteshellarg($state["name"]),
 	$output,
 	$return_var,
 );

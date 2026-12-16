@@ -42,11 +42,11 @@ A passkey lets you log in without your password, with the fingerprint, face reco
 
 To add a passkey:
 
-1. Open the Control Panel with its domain name, for example `https://panel.example.com:8083`. Passkeys do not work when the Control Panel is opened with an IP address, and a passkey only works with the domain name it was added with.
-2. In your account settings, enter a name for the passkey under **Passkeys**, for example the name of the device.
+1. Open the Control Panel with its domain name, for example `https://panel.example.com:8083`. Passkeys do not work when the Control Panel is opened with an IP address or through a proxy on another port (for example `https://panel.example.com` in front of port 8083), and a passkey only works with the domain name it was added with.
+2. In your account settings, enter a name for the passkey under **Passkeys**, for example the name of the device, and your password.
 3. Click the **<i class="fas fa-fw fa-plus"></i> Add Passkey** button and follow the instructions of your browser.
 
-To log in with a passkey, click **<i class="fas fa-fw fa-fingerprint"></i> Log in with a Passkey** on the login page, or select the passkey in the suggestions of the username field. Your password keeps working.
+To log in with a passkey, click **<i class="fas fa-fw fa-fingerprint"></i> Log in with a Passkey** on the login page, or select the passkey in the suggestions of the username field. Your password keeps working. You can add up to 20 passkeys.
 
 To delete a passkey, click the <i class="fas fa-fw fa-trash"></i> button next to it. Administrators can delete the passkeys of a user from the user's account settings, or with `v-delete-user-passkey USER all`. Passkeys are not included in backups.
 

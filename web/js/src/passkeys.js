@@ -43,11 +43,17 @@ async function postPasskeyRequest(url, token, data) {
 		body: new URLSearchParams({ token, ...data }),
 	});
 
-	let result = {};
+	let result = null;
 	try {
 		result = await response.json();
 	} catch {
-		// Not a JSON response, for example a redirect to the login page
+		// Not a JSON response
+	}
+	if (result === null || typeof result !== 'object') {
+		// After the session has expired the request is redirected to the login page
+		const error = new PasskeyRequestError('');
+		error.sessionExpired = response.redirected;
+		throw error;
 	}
 	if (!response.ok || result.error) {
 		throw new PasskeyRequestError(result.error || '');
@@ -84,13 +90,18 @@ function createOptionsStore(url, token) {
 	};
 }
 
-// Error message to show, or '' when the user cancelled the browser dialog
-function passkeyErrorMessage(error, fallbackMessage) {
+// Error message to show. The browser reports NotAllowedError when the user cancelled its
+// dialog, but also when it refuses the request, for example because the certificate of the
+// Control Panel is not trusted. The two can't be told apart, notAllowedMessage names both.
+function passkeyErrorMessage(error, fallbackMessage, notAllowedMessage = '') {
 	if (error instanceof PasskeyRequestError) {
 		return error.message || fallbackMessage;
 	}
-	if (error.name === 'NotAllowedError' || error.name === 'AbortError') {
+	if (error.name === 'AbortError') {
 		return '';
+	}
+	if (error.name === 'NotAllowedError') {
+		return notAllowedMessage;
 	}
 	return fallbackMessage;
 }
@@ -161,12 +172,12 @@ function handlePasskeyLogin() {
 		}
 	};
 
-	const handleError = (error, restartConditional) => {
+	const handleError = (error, restartConditional, notAllowedMessage = '') => {
 		// A request is aborted when another one starts
 		if (error.name === 'AbortError') {
 			return;
 		}
-		showError(passkeyErrorMessage(error, container.dataset.error));
+		showError(passkeyErrorMessage(error, container.dataset.error, notAllowedMessage));
 		if (restartConditional) {
 			startConditional();
 		}
@@ -180,10 +191,11 @@ function handlePasskeyLogin() {
 		}
 	}
 
+	// Only the button reports a cancelled or refused request, the autofill runs unasked
 	container.classList.remove('u-hidden');
 	button.addEventListener('click', () => {
 		showError('');
-		login('optional').catch((error) => handleError(error, true));
+		login('optional').catch((error) => handleError(error, true, container.dataset.errorNotAllowed));
 	});
 
 	// Without autofill support, request the options in advance for the button
@@ -214,19 +226,32 @@ function handlePasskeyRegistration() {
 	}
 
 	const token = container.closest('form').querySelector('input[name="token"]').value;
-	const nameInput = container.querySelector('input');
+	const nameInput = container.querySelector('.js-passkey-name');
+	const passwordInput = container.querySelector('.js-passkey-password');
 	const button = container.querySelector('.js-passkey-add');
 	const errorElement = container.querySelector('.js-passkey-error');
 	const { url, redirect } = container.dataset;
-	const options = createOptionsStore(url, token);
 
 	const showError = (message) => {
 		errorElement.querySelector('p').textContent = message;
 		errorElement.classList.toggle('u-hidden', !message);
 	};
 
+	// The options are requested on the click, with the password and the name: the server checks
+	// them (and the number of passkeys) before the device creates the passkey, and every click
+	// gets its own challenge, also with the page open in several tabs.
 	const register = async () => {
-		const publicKey = await options.get();
+		if (!passwordInput.value) {
+			passwordInput.focus();
+			throw new PasskeyRequestError(container.dataset.errorPassword);
+		}
+		const { publicKey } = await postPasskeyRequest(url, token, {
+			action: 'options',
+			name: nameInput.value.trim(),
+			password: passwordInput.value,
+		});
+		passwordInput.value = '';
+
 		const credential = await navigator.credentials.create({
 			publicKey: {
 				...publicKey,
@@ -239,10 +264,8 @@ function handlePasskeyRegistration() {
 			},
 		});
 
-		options.clear();
 		await postPasskeyRequest(url, token, {
 			action: 'verify',
-			name: nameInput.value.trim(),
 			clientDataJSON: bufferToBase64url(credential.response.clientDataJSON),
 			attestationObject: bufferToBase64url(credential.response.attestationObject),
 		});
@@ -255,11 +278,15 @@ function handlePasskeyRegistration() {
 		button.disabled = true;
 		register()
 			.catch((error) => {
-				// The authenticator already holds a passkey of this account (excludeCredentials)
-				if (error.name === 'InvalidStateError') {
+				if (error.sessionExpired) {
+					showError(container.dataset.errorSession);
+				} else if (error.name === 'InvalidStateError') {
+					// The authenticator already holds a passkey of this account (excludeCredentials)
 					showError(container.dataset.errorExists);
 				} else {
-					showError(passkeyErrorMessage(error, container.dataset.error));
+					showError(
+						passkeyErrorMessage(error, container.dataset.error, container.dataset.errorNotAllowed),
+					);
 				}
 			})
 			.finally(() => {
@@ -270,14 +297,13 @@ function handlePasskeyRegistration() {
 	container.classList.remove('u-hidden');
 	button.addEventListener('click', startRegistration);
 
-	// Enter in the name field adds the passkey instead of saving the user form
-	nameInput.addEventListener('keydown', (event) => {
-		if (event.key === 'Enter') {
-			event.preventDefault();
-			startRegistration();
-		}
-	});
-
-	// Request the options in advance, so the browser dialog opens right after the click
-	options.get().catch(() => {});
+	// Enter in the fields adds the passkey instead of saving the user form
+	for (const input of [nameInput, passwordInput]) {
+		input.addEventListener('keydown', (event) => {
+			if (event.key === 'Enter') {
+				event.preventDefault();
+				startRegistration();
+			}
+		});
+	}
 }

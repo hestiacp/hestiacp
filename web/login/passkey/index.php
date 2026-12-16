@@ -25,14 +25,7 @@ if (!verify_csrf($_POST, true)) {
 
 $rp = passkey_relying_party();
 if ($rp === null) {
-	passkey_json_response(
-		[
-			"error" => _(
-				"Passkeys can only be used when the Control Panel is opened with its domain name.",
-			),
-		],
-		400,
-	);
+	passkey_json_response(["error" => passkey_unavailable_message()], 400);
 }
 
 $action = $_POST["action"] ?? "";

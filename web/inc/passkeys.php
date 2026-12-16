@@ -3,17 +3,30 @@
 // The browser runs the WebAuthn ceremony, the responses are verified by v-add-user-passkey
 // and v-check-user-passkey.
 
+// Maximum number of passkeys per user, the same as PASSKEY_LIMIT in func/passkey.sh
+const PASSKEY_LIMIT = 20;
+
+/**
+ * Message to show when passkey_relying_party() returns null.
+ */
+function passkey_unavailable_message() {
+	return _(
+		"Passkeys can only be used when the Control Panel is opened with its domain name, not with an IP address or through a proxy on another port.",
+	);
+}
+
 /**
  * Passkeys are bound to the domain name the Control Panel is opened with (the relying party).
  * Returns the RP ID and the origin the browser must report, or null when passkeys can't be
- * used because the Control Panel is opened with an IP address.
+ * used because the Control Panel is opened with an IP address or through a proxy on another
+ * port.
  *
  * @return array|null ["id" => "panel.example.com", "origin" => "https://panel.example.com:8083"]
  */
 function passkey_relying_party() {
 	$host = strtolower($_SERVER["HTTP_HOST"] ?? "");
 	$label = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
-	if (!preg_match("/^(?<id>(?:$label\\.)*$label)(?::[0-9]+)?\$/", $host, $matches)) {
+	if (!preg_match("/^(?<id>(?:$label\\.)*$label)(?::(?<port>[0-9]+))?\$/", $host, $matches)) {
 		return null;
 	}
 	if (strlen($matches["id"]) > 253 || preg_match('/^[0-9.]+$/', $matches["id"])) {
@@ -24,6 +37,12 @@ function passkey_relying_party() {
 	// so the origin is what tells its responses apart from the ones of the Control Panel
 	$port = (string) ($_SERVER["SERVER_PORT"] ?? "");
 	if (!preg_match('/^[1-9][0-9]{0,4}$/', $port)) {
+		return null;
+	}
+	// Behind a proxy on another port the browser reports the origin of the proxy. It is not
+	// known here and the Host header can't be trusted for it, so every passkey would be
+	// refused after the device has created it.
+	if (($matches["port"] ?? "443") !== $port) {
 		return null;
 	}
 	$origin = "https://" . $matches["id"] . ($port !== "443" ? ":" . $port : "");

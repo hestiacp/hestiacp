@@ -314,6 +314,18 @@ class HestiaApp
         }
     }
 
+    /**
+     * @param string $name Full database name, including the user prefix
+     */
+    public function databaseDelete(string $name): void
+    {
+        try {
+            $this->runUser('v-delete-database', [$name]);
+        } catch (ProcessFailedException) {
+            throw new RuntimeException(sprintf('Failed to delete database "%s"', $name));
+        }
+    }
+
     public function changeWebTemplate(string $domain, string $template): void
     {
         try {

@@ -36,8 +36,8 @@ source_conf "$HESTIA/conf/hestia.conf"
 
 check_args '3' "$#" 'USER DOMAIN REDIRECT [HTTP-CODE] [RESTART]'
 is_format_valid 'user' 'domain' 'restart'
-if [[ ! "$code" =~ ^(301|302)$ ]]; then
-	check_result "$E_INVALID" "Invalid redirect code, use 301 or 302"
+if [[ ! "$code" =~ ^(301|302|303|307|308)$ ]]; then
+	check_result "$E_INVALID" "Invalid redirect code"
 fi
 is_object_valid 'user' 'USER' "$user"
 is_object_unsuspended 'user' 'USER' "$user"

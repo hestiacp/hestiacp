@@ -5,8 +5,9 @@
 # example: v-check-user-login-link /tmp/php8a6bF2 203.0.113.10
 #
 # This function checks the token of a link created with v-generate-login-link
-# and prints the user it belongs to. The link is deleted on the first use. It
-# is used by the Control Panel, the token is passed in a temporary file.
+# and prints the user it belongs to. The link is deleted on the first use, also
+# if the login is refused. It is used by the Control Panel, the token is passed
+# in a temporary file.
 
 #----------------------------------------------------------#
 #                Variables & Functions                     #
@@ -87,6 +88,23 @@ if [[ "$shadow" == '!'* ]] \
 	echo "Error: Account has been suspended"
 	echo "$date $time $user $ip46 has been suspended" >> $HESTIA/log/auth.log
 	exit "$E_SUSPENDED"
+fi
+
+# A disabled login and the IP allow list apply like with the password. Checked
+# here, so a refused login is not logged as successful.
+reason=""
+if [ "$(get_user_value '$LOGIN_DISABLED')" = 'yes' ]; then
+	reason="Login disabled for this user"
+elif [ "$(get_user_value '$LOGIN_USE_IPLIST')" = 'yes' ]; then
+	allowed_ips=",$(get_user_value '$LOGIN_ALLOW_IPS' | tr -d '[:space:]'),"
+	if [[ "$allowed_ips" != *",$ip46,"* ]]; then
+		reason="IP address not in allowed list"
+	fi
+fi
+if [ -n "$reason" ]; then
+	echo "Error: $reason"
+	$BIN/v-log-user-login "$user" "$ip46" 'failed' '' 'login link' 'yes' "$reason"
+	exit "$E_FORBIDEN"
 fi
 
 #----------------------------------------------------------#

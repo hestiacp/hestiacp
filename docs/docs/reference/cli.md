@@ -4199,7 +4199,7 @@ v-generate-login-link alice 120 json
 This function creates a link that logs the user in to the Control Panel once,
 without password and 2FA, for example for support or a billing panel. The link
 is valid for TTL seconds (default 60, at most 600) and can only be used once.
-Only a hash of the token is stored.
+Only a hash of the token is stored. Links can't be created for administrators.
 
 ## v-generate-password-hash
 

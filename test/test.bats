@@ -745,6 +745,56 @@ function login_link_token_file() {
   rm -f "$file"
 }
 
+@test "Login link: IP allow list" {
+  url=$(v-generate-login-link $user)
+  file=$(login_link_token_file "$url")
+  v-change-user-config-value $user LOGIN_USE_IPLIST yes
+  v-change-user-config-value $user LOGIN_ALLOW_IPS "198.18.0.1,198.18.0.2"
+
+  # Refused and not logged as a successful login, the link is used up
+  run v-check-user-login-link "$file" 198.18.0.3
+  assert_failure $E_FORBIDEN
+  assert_file_contains "$HESTIA/log/auth.log" "$user 198.18.0.3 failed to login (IP address not in allowed list)"
+  refute grep -qF "$user 198.18.0.3 successfully logged in" "$HESTIA/log/auth.log"
+  run v-check-user-login-link "$file" 198.18.0.2
+  assert_failure $E_PASSWORD
+
+  url=$(v-generate-login-link $user)
+  echo "${url##*login_token=}" > "$file"
+  run v-check-user-login-link "$file" 198.18.0.2
+  assert_success
+  assert_output "$user"
+
+  v-change-user-config-value $user LOGIN_USE_IPLIST no
+  v-change-user-config-value $user LOGIN_ALLOW_IPS ""
+  rm -f "$file"
+}
+
+@test "Login link: Login disabled" {
+  url=$(v-generate-login-link $user)
+  file=$(login_link_token_file "$url")
+  v-change-user-config-value $user LOGIN_DISABLED yes
+
+  run v-generate-login-link $user
+  assert_failure $E_DISABLED
+
+  # A link created before can't be used either
+  run v-check-user-login-link "$file" 198.18.0.4
+  assert_failure $E_FORBIDEN
+  assert_file_contains "$HESTIA/log/auth.log" "$user 198.18.0.4 failed to login (Login disabled for this user)"
+  refute grep -qF "$user 198.18.0.4 successfully logged in" "$HESTIA/log/auth.log"
+
+  v-change-user-config-value $user LOGIN_DISABLED no
+  rm -f "$file"
+}
+
+@test "Login link: Refused for administrators" {
+  v-change-user-role $user admin
+  run v-generate-login-link $user
+  v-change-user-role $user user
+  assert_failure $E_FORBIDEN
+}
+
 @test "Login link: Expired login link" {
   url=$(v-generate-login-link $user 10)
   token=${url##*login_token=}

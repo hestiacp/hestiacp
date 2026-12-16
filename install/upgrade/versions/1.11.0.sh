@@ -118,3 +118,9 @@ if [[ -f "$_KEX_CONF" ]] && "$HESTIA/php/bin/php" -m 2> /dev/null | grep -qx 'so
 	echo "[ * ] Removing $_KEX_CONF, hestia-php includes sodium"
 	rm -f "$_KEX_CONF"
 fi
+
+# One-time login links: allow the billing API permission set to create them
+if [ -f "$HESTIA/data/api/billing" ] && ! grep -q 'v-generate-login-link' "$HESTIA/data/api/billing"; then
+	echo "[ * ] Adding v-generate-login-link to the billing API permission set"
+	sed -i "/^COMMANDS=/ s|'[[:space:]]*$|,v-generate-login-link'|" "$HESTIA/data/api/billing"
+fi

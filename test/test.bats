@@ -4044,6 +4044,44 @@ echo   "1.2.3.4" >> $HESTIA/data/firewall/excludes.conf
 #                         PACKAGE                          #
 #----------------------------------------------------------#
 
+@test "Package: Add web domain aliases one by one when the alias limit is 1" {
+    sed "s/^WEB_ALIASES=.*/WEB_ALIASES='1'/" $HESTIA/data/packages/default.pkg > /tmp/package-onealias
+    run v-add-user-package /tmp/package-onealias onealias
+    rm /tmp/package-onealias
+    assert_success
+    refute_output
+
+    run v-change-user-package $user onealias
+    assert_success
+    refute_output
+
+    run v-add-web-domain $user "onealias-$rootdomain" '' yes none
+    assert_success
+    refute_output
+
+    run v-add-web-domain-alias $user "onealias-$rootdomain" "a1.onealias-$rootdomain"
+    assert_success
+    refute_output
+
+    # Existing aliases count towards the limit, not only the new one
+    run v-add-web-domain-alias $user "onealias-$rootdomain" "a2.onealias-$rootdomain"
+    assert_failure $E_LIMIT
+    assert_output --partial "WEB_ALIASES limit is reached"
+
+    run grep "^DOMAIN='onealias-$rootdomain'" $HESTIA/data/users/$user/web.conf
+    assert_success
+    assert_output --partial " ALIAS='a1.onealias-$rootdomain' "
+
+    run v-delete-web-domain $user "onealias-$rootdomain"
+    assert_success
+    refute_output
+
+    # The user is moved back to the default package
+    run v-delete-user-package onealias
+    assert_success
+    refute_output
+}
+
 @test "Package: Create new Package" {
     cp $HESTIA/data/packages/default.pkg /tmp/package
     run v-add-user-package /tmp/package hestiatest

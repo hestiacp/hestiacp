@@ -263,16 +263,48 @@ fi
 
 DEB_DIR="${DEB_DIR:-$BUILD_DIR/deb}"
 
-# Pack a staged package tree into $DEB_DIR. When SKIP_DEB_PACK=true (set by
-# chroot_build_all.sh) the tree is left in place instead, so the .deb can be
-# packed natively on the host: dpkg-deb/xz are single-threaded and very slow
-# under QEMU emulation.
+# Pack a staged package tree into $DEB_DIR and verify the result.
+# Usage: build_deb <tree> [required path...]
+# Each required path (relative to the package root, e.g.
+# usr/local/hestia/php/sbin/hestia-php) must exist in the staged tree and end up
+# in the .deb, so a failed compile can never produce an "empty" package.
+# When SKIP_DEB_PACK=true (set by chroot_build_all.sh) the tree is left in place
+# instead, so the .deb can be packed natively on the host: dpkg-deb/xz are
+# single-threaded and very slow under QEMU emulation. The staged tree is still
+# checked in that case.
 build_deb() {
+	local tree=$1
+	shift
+	local path
+
+	[ -f "$tree/DEBIAN/control" ] || fail "missing $tree/DEBIAN/control"
+	for path in "$@"; do
+		[ -e "$tree/$path" ] || fail "required file /$path is missing from $tree"
+	done
+
 	if [ "$SKIP_DEB_PACK" = 'true' ]; then
-		echo "Skipping .deb packing of $1 (will be packed outside the chroot)"
+		echo "Skipping .deb packing of $tree (will be packed outside the chroot)"
 		return 0
 	fi
-	dpkg-deb -Zxz --build "$1" "$DEB_DIR" || fail "dpkg-deb could not build package from $1"
+
+	dpkg-deb -Zxz --build "$tree" "$DEB_DIR" || fail "dpkg-deb could not build package from $tree"
+
+	# dpkg-deb names the file <package>_<version without epoch>_<arch>.deb
+	local pkg ver arch deb
+	pkg=$(sed -n 's/^Package:[[:space:]]*//p' "$tree/DEBIAN/control" | head -n1)
+	ver=$(sed -n 's/^Version:[[:space:]]*//p' "$tree/DEBIAN/control" | head -n1)
+	arch=$(sed -n 's/^Architecture:[[:space:]]*//p' "$tree/DEBIAN/control" | head -n1)
+	deb="$DEB_DIR/${pkg}_${ver#*:}_${arch}.deb"
+
+	[ -s "$deb" ] || fail "expected package $deb was not created"
+	dpkg-deb --info "$deb" > /dev/null 2>&1 || fail "package $deb is not a valid .deb"
+	local contents
+	contents=$(dpkg-deb --contents "$deb" 2> /dev/null) || fail "unable to list the contents of $deb"
+	for path in "$@"; do
+		echo "$contents" | grep -qE " \./${path}(/| ->|$)" \
+			|| fail "required file /$path is missing from $deb"
+	done
+	echo "Verified package $deb"
 }
 
 # Set packages to compile
@@ -710,7 +742,9 @@ if [ "$NGINX_B" = true ]; then
 
 	# Build the package
 	echo Building Nginx DEB
-	build_deb $BUILD_DIR_HESTIANGINX
+	build_deb $BUILD_DIR_HESTIANGINX \
+		usr/local/hestia/nginx/sbin/hestia-nginx \
+		usr/local/hestia/nginx/conf/nginx.conf
 
 	rm -r $BUILD_DIR/usr
 
@@ -841,7 +875,10 @@ if [ "$PHP_B" = true ]; then
 	# Build the package
 	echo Building PHP DEB
 	[ "$HESTIA_DEBUG" ] && echo DEBUG: dpkg-deb -Zxz --build $BUILD_DIR_HESTIAPHP $DEB_DIR
-	build_deb $BUILD_DIR_HESTIAPHP
+	build_deb $BUILD_DIR_HESTIAPHP \
+		usr/local/hestia/php/sbin/hestia-php \
+		usr/local/hestia/php/etc/php-fpm.conf \
+		usr/local/hestia/php/lib/php.ini
 
 	rm -r $BUILD_DIR/usr
 
@@ -912,7 +949,10 @@ if [ "$WEB_TERMINAL_B" = true ]; then
 	# Build the package
 	echo Building Web Terminal DEB
 	[ "$HESTIA_DEBUG" ] && echo DEBUG: dpkg-deb -Zxz --build $BUILD_DIR_HESTIA_TERMINAL $DEB_DIR
-	build_deb $BUILD_DIR_HESTIA_TERMINAL
+	build_deb $BUILD_DIR_HESTIA_TERMINAL \
+		usr/local/hestia/web-terminal/server.js \
+		usr/local/hestia/web-terminal/node_modules \
+		etc/systemd/system/hestia-web-terminal.service
 
 	# clear up the source folder
 	if [ "$KEEPBUILD" != 'true' ]; then
@@ -1001,7 +1041,10 @@ if [ "$HESTIA_B" = true ]; then
 			chmod +x $BUILD_DIR_HESTIA/DEBIAN/preinst
 
 			echo Building Hestia DEB
-			build_deb $BUILD_DIR_HESTIA
+			build_deb $BUILD_DIR_HESTIA \
+				usr/local/hestia/bin/v-list-sys-info \
+				usr/local/hestia/func/main.sh \
+				usr/local/hestia/web/index.php
 
 			# clear up the source folder
 			if [ "$KEEPBUILD" != 'true' ]; then

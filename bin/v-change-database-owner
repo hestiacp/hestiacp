@@ -85,6 +85,8 @@ check_hestia_demo_mode
 tmpdir=$(mktemp -p $BACKUP -d "tmp.$database.XXXXXXXXXX")
 
 # Suspend database
+# Remember the state, $SUSPENDED can be overwritten when connecting to the host
+owner_suspended=$SUSPENDED
 $BIN/v-suspend-database $owner $database > /dev/null 2>&1
 
 # Dump database
@@ -107,13 +109,28 @@ $BIN/v-unsuspend-database "$user" "$new_db" > /dev/null 2>&1
 $BIN/v-rebuild-databases "$user"
 
 # Import dump
-case $TYPE in
-	mysql) import_mysql_database "$dump" ;;
-	pgsql) import_pgsql_database "$dump" ;;
-esac
+# Use a subshell as the import functions exit on connection errors
+(
+	case $TYPE in
+		mysql) import_mysql_database "$dump" ;;
+		pgsql) import_pgsql_database "$dump" ;;
+	esac
+)
+import_status=$?
 
 # Deleting tmpdir
 rm -rf $tmpdir
+
+# Keep the original database and remove the incomplete copy if import failed
+if [ "$import_status" -ne 0 ]; then
+	$BIN/v-delete-database "$user" "$new_db" > /dev/null 2>&1
+	if [ "$owner_suspended" != 'yes' ]; then
+		$BIN/v-unsuspend-database "$owner" "$database" > /dev/null 2>&1
+	fi
+	$BIN/v-update-user-counters "$owner"
+	$BIN/v-update-user-counters "$user"
+	check_result "$E_DB" "Import of $new_db failed, $database has been kept"
+fi
 
 # Remove old database
 $BIN/v-unsuspend-database "$owner" "$database" > /dev/null 2>&1

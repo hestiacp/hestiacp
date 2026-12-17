@@ -7,7 +7,8 @@
 # This function adds virtual host to a server. In cases when ip is
 # undefined in the script, "default" template will be used. The alias of
 # `www.domain.tld` type will be automatically assigned to the domain unless
-# "none" is transmitted as argument. If ip have associated dns name, this
+# "none" is transmitted as argument or the package of the user allows 0 web
+# aliases. If ip have associated dns name, this
 # domain will also get the alias domain-tpl.$ipname. An alias with the ip
 # name is useful during the site testing while dns isn't moved to server yet.
 
@@ -190,7 +191,8 @@ if [ -n "$WEB_BACKEND" ]; then
 fi
 
 # Preparing domain aliases
-if [ "$aliases" = 'none' ]; then
+# The default aliases are skipped when the package doesn't allow any alias
+if [ "$aliases" = 'none' ] || [ "$WEB_ALIASES" = '0' ]; then
 	ALIAS=''
 else
 	ALIAS="www.$domain"

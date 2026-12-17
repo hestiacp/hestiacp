@@ -4111,6 +4111,68 @@ echo   "1.2.3.4" >> $HESTIA/data/firewall/excludes.conf
     assert_output --partial "unlimited"
 }
 
+@test "Package: Assign user to package with 0 web aliases" {
+    sed "s/^WEB_ALIASES=.*/WEB_ALIASES='0'/" $HESTIA/data/packages/default.pkg > /tmp/package-noalias
+    run v-add-user-package /tmp/package-noalias noalias
+    rm /tmp/package-noalias
+    assert_success
+    refute_output
+
+    run v-change-user-package $user noalias
+    assert_success
+    refute_output
+
+    run grep "^WEB_ALIASES=" $HESTIA/data/users/$user/user.conf
+    assert_success
+    assert_output "WEB_ALIASES='0'"
+}
+
+@test "Package: Add web domain without aliases when the alias limit is 0" {
+    run v-add-web-domain $user "noalias.$domain"
+    assert_success
+    refute_output
+
+    run v-delete-web-domain $user "noalias.$domain"
+    assert_success
+    refute_output
+}
+
+@test "Package: Add apex web domain without default alias when the alias limit is 0" {
+    run v-add-web-domain $user "noalias-$rootdomain"
+    assert_success
+    refute_output
+
+    # www.$domain must not be added as it would exceed the limit
+    run grep "^DOMAIN='noalias-$rootdomain'" $HESTIA/data/users/$user/web.conf
+    assert_success
+    assert_output --partial " ALIAS='' "
+
+    run v-delete-web-domain $user "noalias-$rootdomain"
+    assert_success
+    refute_output
+}
+
+@test "Package: Add web domain with an alias when the alias limit is 0" {
+    run v-add-web-domain $user "noalias.$domain" '' yes "www.noalias.$domain"
+    assert_failure $E_LIMIT
+    assert_output --partial "WEB_ALIASES limit is reached"
+
+    # The domain must not be created when the limit check fails
+    run v-list-web-domain $user "noalias.$domain"
+    assert_failure $E_NOTEXIST
+}
+
+@test "Package: Delete package with 0 web aliases" {
+    run v-delete-user-package noalias
+    assert_success
+    refute_output
+
+    # The user is moved back to the default package
+    run grep "^PACKAGE=" $HESTIA/data/users/$user/user.conf
+    assert_success
+    assert_output "PACKAGE='default'"
+}
+
 #----------------------------------------------------------#
 #                         Backup user                      #
 #----------------------------------------------------------#

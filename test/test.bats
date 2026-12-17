@@ -2376,6 +2376,126 @@ function stats_ordinary_login() {
     validate_webmail_domain $user $domain 'Welcome to Roundcube Webmail'
 }
 
+@test "MAIL: Enable webmail HTTP/3" {
+    if ! nginx -V 2>&1 | grep -q http_v3_module; then
+        skip "nginx without http_v3_module"
+    fi
+
+    run v-add-mail-domain-ssl-http3 $user $domain
+    assert_success
+    refute_output
+
+    http3conf="$HOMEDIR/$user/conf/mail/$domain/nginx.ssl.conf_http3"
+    assert_file_exist "$http3conf"
+    assert_file_contains "$http3conf" ":443 quic;"
+    assert_file_contains "$http3conf" "add_header Alt-Svc 'h3=\":443\"; ma=86400' always;"
+
+    run nginx -t
+    assert_success
+
+    run v-list-mail-domain $user $domain json
+    assert_output --partial '"SSL_HTTP3": "yes"'
+
+    # Last column of the plain list
+    run bash -c "v-list-mail-domains $user plain | awk -F'\t' -v d='$domain' '\$1 == d {print \$NF}'"
+    assert_output "yes"
+}
+
+@test "MAIL: Webmail HTTP/3 survives a webmail client change and a rebuild" {
+    if ! nginx -V 2>&1 | grep -q http_v3_module; then
+        skip "nginx without http_v3_module"
+    fi
+    http3conf="$HOMEDIR/$user/conf/mail/$domain/nginx.ssl.conf_http3"
+
+    # Disabling webmail removes the listener but keeps the setting
+    run v-delete-mail-domain-webmail $user $domain yes
+    assert_success
+    assert_file_not_exist "$http3conf"
+    run v-list-mail-domain $user $domain json
+    assert_output --partial '"SSL_HTTP3": "yes"'
+
+    run v-add-mail-domain-webmail $user $domain "roundcube" "yes"
+    assert_success
+    assert_file_contains "$http3conf" ":443 quic;"
+
+    # A rebuild also opens UDP 443 again if the rule was deleted
+    if [ -n "$FIREWALL_SYSTEM" ]; then
+        delete_http3_firewall_rules
+    fi
+    run v-rebuild-mail-domain $user $domain
+    assert_success
+    assert_file_contains "$http3conf" ":443 quic;"
+    if [ -n "$FIREWALL_SYSTEM" ]; then
+        assert_file_contains "$HESTIA/data/firewall/rules.conf" "PROTOCOL='UDP' PORT='443'"
+    fi
+
+    run nginx -t
+    assert_success
+}
+
+@test "MAIL: Disable webmail HTTP/3" {
+    if ! nginx -V 2>&1 | grep -q http_v3_module; then
+        skip "nginx without http_v3_module"
+    fi
+
+    run v-delete-mail-domain-ssl-http3 $user $domain
+    assert_success
+    refute_output
+    assert_file_not_exist "$HOMEDIR/$user/conf/mail/$domain/nginx.ssl.conf_http3"
+
+    run v-list-mail-domain $user $domain json
+    assert_output --partial '"SSL_HTTP3": "no"'
+
+    # Remove the UDP rule so the firewall tests see the default rule numbers
+    if [ -n "$FIREWALL_SYSTEM" ]; then
+        delete_http3_firewall_rules
+    fi
+}
+
+@test "WEB: Delete Let's Encrypt resets the flag when SSL is already disabled" {
+    run v-add-web-domain $user "le-$rootdomain"
+    assert_success
+    refute_output
+
+    sed -i "/^DOMAIN='le-$rootdomain'/ s/LETSENCRYPT='no'/LETSENCRYPT='yes'/" $HESTIA/data/users/$user/web.conf
+    run grep "^DOMAIN='le-$rootdomain'" $HESTIA/data/users/$user/web.conf
+    assert_output --partial " SSL='no'"
+    assert_output --partial " LETSENCRYPT='yes'"
+
+    run v-delete-letsencrypt-domain $user "le-$rootdomain" no
+    assert_success
+    refute_output
+
+    run grep "^DOMAIN='le-$rootdomain'" $HESTIA/data/users/$user/web.conf
+    assert_output --partial " LETSENCRYPT='no'"
+
+    run v-delete-web-domain $user "le-$rootdomain"
+    assert_success
+    refute_output
+}
+
+@test "MAIL: Delete Let's Encrypt resets the flag when SSL is already disabled" {
+    run v-add-mail-domain $user "le-$rootdomain"
+    assert_success
+    refute_output
+
+    sed -i "/^DOMAIN='le-$rootdomain'/ s/LETSENCRYPT='no'/LETSENCRYPT='yes'/" $HESTIA/data/users/$user/mail.conf
+    run grep "^DOMAIN='le-$rootdomain'" $HESTIA/data/users/$user/mail.conf
+    assert_output --partial " SSL='no'"
+    assert_output --partial " LETSENCRYPT='yes'"
+
+    run v-delete-letsencrypt-domain $user "le-$rootdomain" no yes
+    assert_success
+    refute_output
+
+    run grep "^DOMAIN='le-$rootdomain'" $HESTIA/data/users/$user/mail.conf
+    assert_output --partial " LETSENCRYPT='no'"
+
+    run v-delete-mail-domain $user "le-$rootdomain"
+    assert_success
+    refute_output
+}
+
 @test "Mail: Recount U_MAIL_SSL" {
     # A wrong counter must be set back to the number of mail domains with SSL
     sed -i "s/^U_MAIL_SSL=.*/U_MAIL_SSL='99'/" $HESTIA/data/users/$user/user.conf

@@ -1834,6 +1834,10 @@ if [ "$phpfpm" = "yes" ]; then
 	echo "[ * ] Configuring PHP-FPM $fpm_v..."
 	# Create www.conf for webmail and php(*)admin
 	cp -f $HESTIA_INSTALL_DIR/php-fpm/www.conf /etc/php/$fpm_v/fpm/pool.d/www.conf
+	# Private temp and session folders for the www pool (see open_basedir in www.conf)
+	mkdir -p /var/lib/hestiamail/tmp /var/lib/hestiamail/sessions
+	chown -R hestiamail:hestiamail /var/lib/hestiamail
+	chmod 700 /var/lib/hestiamail /var/lib/hestiamail/tmp /var/lib/hestiamail/sessions
 	update-rc.d php$fpm_v-fpm defaults > /dev/null 2>&1
 	systemctl start php$fpm_v-fpm >> $LOG
 	check_result $? "php-fpm start failed"
@@ -2033,11 +2037,6 @@ if [ "$mysql" = 'yes' ] || [ "$mysql8" = 'yes' ]; then
 	mkdir -p /etc/phpmyadmin/conf.d/
 	mkdir /usr/share/phpmyadmin/tmp
 
-	# Configuring Apache2 for PHPMYADMIN
-	if [ "$apache" = 'yes' ]; then
-		touch /etc/apache2/conf.d/phpmyadmin.inc
-	fi
-
 	# Overwrite old files
 	cp -rf phpMyAdmin-$pma_v-all-languages/* /usr/share/phpmyadmin
 
@@ -2094,11 +2093,6 @@ if [ "$postgresql" = 'yes' ]; then
 	cp -f $HESTIA_INSTALL_DIR/pga/config.inc.php /etc/phppgadmin/
 
 	ln -s /etc/phppgadmin/config.inc.php /usr/share/phppgadmin/conf/
-
-	# Configuring phpPgAdmin
-	if [ "$apache" = 'yes' ]; then
-		cp -f $HESTIA_INSTALL_DIR/pga/phppgadmin.conf /etc/apache2/conf.d/phppgadmin.inc
-	fi
 
 	rm phppgadmin-v$pga_v.tar.gz
 	write_config_value "DB_PGA_ALIAS" "phppgadmin"

@@ -264,6 +264,18 @@ rebuild_web_domain_conf() {
 	fi
 	prepare_web_domain_values
 
+	# Skip only this domain if its PHP-FPM pool is missing. The subshell keeps
+	# check_result from ending the rebuild of the user's other domains.
+	(
+		check_web_backend "$WEB_SYSTEM" "$TPL.tpl"
+		[ "$SSL" = 'yes' ] && check_web_backend "$WEB_SYSTEM" "$TPL.stpl"
+		if [ -n "$PROXY_SYSTEM" ] && [ -n "$PROXY" ]; then
+			check_web_backend "$PROXY_SYSTEM" "$PROXY.tpl"
+			[ "$SSL" = 'yes' ] && check_web_backend "$PROXY_SYSTEM" "$PROXY.stpl"
+		fi
+		exit 0
+	) || return $?
+
 	# Remove old web configuration files
 	if [ -f /etc/$WEB_SYSTEM/conf.d/$domain.conf ]; then
 		rm -f /etc/$WEB_SYSTEM/conf.d/$domain*.conf

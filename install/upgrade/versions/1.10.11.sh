@@ -17,10 +17,14 @@
 ####### You can use \n within the string to create new lines.                   #######
 #######################################################################################
 
+# Stock php-fpm templates (default.tpl, socket.tpl, no-php.tpl, PHP-*_*.tpl) now use listen.owner = www-data
 upgrade_config_set_value 'UPGRADE_UPDATE_WEB_TEMPLATES' 'true'
 upgrade_config_set_value 'UPGRADE_UPDATE_DNS_TEMPLATES' 'false'
 upgrade_config_set_value 'UPGRADE_UPDATE_FILEMANAGER_CONFIG' 'false'
-upgrade_config_set_value 'UPGRADE_UPDATE_MAIL_TEMPLATES' 'false'
+# nginx webmail proxy templates (default, default_snappymail) now run PHP directly instead of proxying to Apache2
+upgrade_config_set_value 'UPGRADE_UPDATE_MAIL_TEMPLATES' 'true'
+# Rebuild domains so existing Apache2 vhosts get the fcgi:// catch-all ProxyPassMatch worker,
+# nginx proxy vhosts include phpMyAdmin/phpPgAdmin and webmail vhosts use the new templates
 upgrade_config_set_value 'UPGRADE_REBUILD_USERS' 'true'
 
 # Spread out Hestia automatic updates: only touch the job when it is active
@@ -479,5 +483,281 @@ if [[ "$MAIL_SYSTEM" =~ exim ]]; then
 		echo "[ ! ] Moved configuration files that Hestia did not create to $HESTIA_BACKUP/mail-conf/:"
 		echo "$mail_conf_moved"
 		add_upgrade_message "Security notice\n\nThe upgrade found web server configuration files in mail domain configuration directories that Hestia did not create, and moved them to $HESTIA_BACKUP/mail-conf/. Before this version a user could place such a file there to have the web server load it as root. Check these files, and check the server if you did not create them yourself:\n\n${mail_conf_moved//$'\n'/\\n}"
+	fi
+fi
+
+#----------------------------------------------------------#
+#                       PHP-FPM                            #
+#----------------------------------------------------------#
+
+if [ "$WEB_BACKEND" = "php-fpm" ]; then
+	for php_fpm_dir in /etc/php/*/fpm; do
+		[ -d "$php_fpm_dir/pool.d" ] || continue
+		php_version=$(basename "$(dirname "$php_fpm_dir")")
+
+		echo "[ * ] Hardening PHP $php_version FPM (OPcache isolation, socket ownership)"
+
+		# Isolate OPcache between pools and restrict the OPcache API
+		if [ -d "$php_fpm_dir/conf.d" ]; then
+			cp -f "$HESTIA_INSTALL_DIR/php-fpm/99-hestia-opcache-isolation.ini" \
+				"$php_fpm_dir/conf.d/99-hestia-opcache-isolation.ini"
+		fi
+
+		# Socket must be owned by www-data, not by the (unprivileged) pool user,
+		# so the user can not change the socket permissions. Covers www.conf,
+		# dummy.conf and every generated domain pool.
+		for pool_conf in "$php_fpm_dir"/pool.d/*.conf; do
+			[ -f "$pool_conf" ] || continue
+			sed -i -E 's/^([[:space:]]*listen\.owner[[:space:]]*=).*/\1 www-data/' "$pool_conf"
+		done
+	done
+
+	# Custom php-fpm templates are not overwritten by v-update-web-templates
+	for fpm_tpl in "$HESTIA/data/templates/web/php-fpm/"*.tpl; do
+		[ -f "$fpm_tpl" ] || continue
+		if grep -qE '^;?listen\.owner[[:space:]]*=[[:space:]]*%user%' "$fpm_tpl"; then
+			sed -i -E 's/^(;?listen\.owner[[:space:]]*=[[:space:]]*)%user%/\1www-data/' "$fpm_tpl"
+		fi
+	done
+	# PHP-FPM services are restarted at the end of the upgrade (UPGRADE_RESTART_SERVICES)
+fi
+
+# The www pool and its secrets only exist when php-fpm serves the admin tools.
+if [ "$WEB_BACKEND" = "php-fpm" ]; then
+
+# Restrict the www pool (phpMyAdmin, phpPgAdmin, webmail) with open_basedir and give it
+# private temp and session folders that other users can not write to
+www_conf_updated="no"
+for www_conf in /etc/php/*/fpm/pool.d/www.conf; do
+	[ -f "$www_conf" ] || continue
+	if [ "$www_conf_updated" = "no" ]; then
+		echo "[ * ] Restricting the www PHP-FPM pool (phpMyAdmin, phpPgAdmin, webmail)"
+		mkdir -p /var/lib/hestiamail/tmp /var/lib/hestiamail/sessions
+		chown -R hestiamail:hestiamail /var/lib/hestiamail
+		chmod 700 /var/lib/hestiamail /var/lib/hestiamail/tmp /var/lib/hestiamail/sessions
+		www_conf_updated="yes"
+	fi
+	cp -f "$HESTIA_INSTALL_DIR/php-fpm/www.conf" "$www_conf"
+done
+
+# Rotate the secrets the www pool (phpMyAdmin, phpPgAdmin, webmail) can read. Other users
+# could get to them through the shared OPcache or by running code in this pool, so they
+# may have leaked already.
+# Restart the www pool first: until then it still runs with OPcache enabled and would
+# put the new secrets in the shared memory as well.
+for www_conf in /etc/php/*/fpm/pool.d/www.conf; do
+	[ -f "$www_conf" ] || continue
+	php_version=$(basename "$(dirname "$(dirname "$(dirname "$www_conf")")")")
+	if ! $BIN/v-restart-web-backend 'yes' "$php_version" > /dev/null 2>&1; then
+		echo "[ ! ] PHP $php_version FPM could not be restarted before rotating the phpMyAdmin and webmail secrets"
+		add_upgrade_message "PHP $php_version FPM could not be restarted before the phpMyAdmin and webmail secrets were rotated, so the new ones may be exposed to other users on this server.\nFix the error shown by 'php-fpm$php_version -t', restart php$php_version-fpm and rotate the Single Sign-On keys again with 'v-delete-sys-pma-sso' and 'v-add-sys-pma-sso'. Also change the MySQL passwords of the pma, roundcube and snappymail users, in MySQL and in their configuration."
+	fi
+done
+
+if [ -n "$PHPMYADMIN_KEY" ] || [ -f /usr/share/phpmyadmin/hestia-sso.php ]; then
+	echo "[ * ] Rotating the phpMyAdmin SSO keys"
+	$BIN/v-delete-sys-pma-sso quiet > /dev/null 2>&1
+	if ! $BIN/v-add-sys-pma-sso quiet > /dev/null 2>&1; then
+		echo "[ ! ] phpMyAdmin SSO could not be reinstalled"
+		add_upgrade_message "phpMyAdmin: Single Sign-On could not be reinstalled while rotating its keys and may be disabled.\nOnce phpMyAdmin and the API are available, run 'v-delete-sys-pma-sso' and then 'v-add-sys-pma-sso'."
+	fi
+fi
+
+# Set password $2 for all accounts (user@host) of the local MySQL user $1
+# Runs in a subshell: mysql_connect overwrites globals (USER, HOST, ...) and may exit
+change_app_mysql_password() (
+	source "$HESTIA/func/db.sh"
+	notify='no'
+	mysql_connect 'localhost' > /dev/null
+	accounts=''
+	while IFS= read -r account_host; do
+		[ -n "$account_host" ] || continue
+		accounts="$accounts${accounts:+, }'$1'@'$account_host' IDENTIFIED BY '$(mysql_sql_escape "$2")'"
+	done < <(mysql_query_raw "SELECT Host FROM mysql.user WHERE User='$1'")
+	[ -n "$accounts" ] && mysql_query "ALTER USER $accounts" > /dev/null
+)
+
+# Replace a secret in config file $1 with a random one of $3 characters. $2 is a regex
+# with three groups: the text before the secret, the secret and the text after it.
+# With $4 the secret is the password of that MySQL user, which is changed as well.
+rotate_config_secret() {
+	local file="$1" regex="$2" length="$3" db_user="$4" old_secret new_secret
+	# The webmail user owns some of these folders, never follow a symlink as root
+	if [ ! -f "$file" ] || [ -L "$file" ]; then
+		return 1
+	fi
+	old_secret=$(sed -nE "s~$regex.*~\2~p" "$file" | tail -n1)
+	[ -n "$old_secret" ] || return 1
+	new_secret=$(generate_password 'A-Za-z0-9' "$length")
+	if [ -n "$db_user" ]; then
+		change_app_mysql_password "$db_user" "$new_secret" || return 1
+	fi
+	# Pass the script as a file, arguments are visible to all users in the process list
+	sed -i -E -f <(printf 's~%s~\\1%s\\3~\n' "$regex" "$new_secret") "$file"
+	if [[ "$(< "$file")" != *"$new_secret"* ]]; then
+		[ -n "$db_user" ] && change_app_mysql_password "$db_user" "$old_secret"
+		return 1
+	fi
+}
+
+# Print the SnappyMail database password, or replace it with $SM_DB_PASS when that is set.
+# Fails if SnappyMail does not use the database created by Hestia. Runs as the webmail
+# user, because that user owns the SnappyMail code.
+snappymail_db_password() {
+	setpriv --reuid hestiamail --regid www-data --clear-groups php -r '
+		$_ENV["SNAPPYMAIL_INCLUDE_AS_API"] = true;
+		require_once "/var/lib/snappymail/index.php";
+		$config = \RainLoop\Api::Config();
+		$dsn = $config->Get("contacts", "pdo_dsn", "");
+		if (
+			$config->Get("contacts", "pdo_user", "") !== "snappymail" ||
+			!preg_match("/host=(127\.0\.0\.1|localhost);.*dbname=snappymail$/", $dsn)
+		) {
+			exit(1);
+		}
+		$password = getenv("SM_DB_PASS");
+		if (!$password) {
+			echo $config->Get("contacts", "pdo_password", "");
+			exit(0);
+		}
+		$config->Set("contacts", "pdo_password", $password);
+		exit($config->Save() ? 0 : 1);
+	' 2> /dev/null
+}
+
+rotate_snappymail_secret() {
+	local old_secret new_secret
+	old_secret=$(snappymail_db_password) && [ -n "$old_secret" ] || return 1
+	new_secret=$(generate_password)
+	change_app_mysql_password 'snappymail' "$new_secret" || return 1
+	SM_DB_PASS="$new_secret" snappymail_db_password > /dev/null
+	if [ "$(snappymail_db_password)" != "$new_secret" ]; then
+		change_app_mysql_password 'snappymail' "$old_secret"
+		return 1
+	fi
+}
+
+rotate_failed=''
+if [ -f /etc/phpmyadmin/config.inc.php ]; then
+	echo "[ * ] Rotating the phpMyAdmin secrets"
+	rotate_config_secret /etc/phpmyadmin/config.inc.php \
+		"^([[:space:]]*\\\$cfg\[['\"]blowfish_secret['\"]\][[:space:]]*=[[:space:]]*['\"])([^'\"]+)(['\"])" 32 \
+		|| rotate_failed="$rotate_failed\n- phpMyAdmin: blowfish_secret in /etc/phpmyadmin/config.inc.php"
+	if grep -qs "\['controluser'\] = 'pma'" /etc/phpmyadmin/conf.d/01-localhost.php; then
+		rotate_config_secret /etc/phpmyadmin/conf.d/01-localhost.php \
+			"^([[:space:]]*\\\$cfg\['Servers'\]\[\\\$i\]\['controlpass'\][[:space:]]*=[[:space:]]*')([^']+)(')" 16 'pma' \
+			|| rotate_failed="$rotate_failed\n- phpMyAdmin: password of the MySQL user pma, controlpass in /etc/phpmyadmin/conf.d/01-localhost.php"
+	fi
+fi
+if [ -f /etc/roundcube/config.inc.php ]; then
+	echo "[ * ] Rotating the Roundcube secrets"
+	rotate_config_secret /etc/roundcube/config.inc.php \
+		"^([[:space:]]*\\\$config\[['\"]db_dsnw['\"]\][[:space:]]*=[[:space:]]*['\"]mysql://roundcube:)([^@'\"]+)(@localhost/roundcube['\"])" 16 'roundcube' \
+		|| rotate_failed="$rotate_failed\n- Roundcube: password of the MySQL user roundcube, db_dsnw in /etc/roundcube/config.inc.php"
+	rotate_config_secret /etc/roundcube/config.inc.php \
+		"^([[:space:]]*\\\$config\[['\"]des_key['\"]\][[:space:]]*=[[:space:]]*['\"])([^'\"]+)(['\"])" 24 \
+		|| rotate_failed="$rotate_failed\n- Roundcube: des_key (24 characters) in /etc/roundcube/config.inc.php"
+fi
+# Keep SnappyMail's SALT.php: the passwords that users saved for additional accounts
+# and contact sync can't be decrypted anymore with a new one
+if [ -f /var/lib/snappymail/index.php ]; then
+	echo "[ * ] Rotating the SnappyMail database password"
+	rotate_snappymail_secret \
+		|| rotate_failed="$rotate_failed\n- SnappyMail: password of the MySQL user snappymail, pdo_password in the contacts section of /var/lib/snappymail/data/_data_/_default_/configs/application.ini"
+fi
+if [ -n "$rotate_failed" ]; then
+	echo -e "[ ! ] Some secrets could not be rotated:$rotate_failed"
+	add_upgrade_message "The following secrets may have been exposed to other users on this server and could not be rotated automatically. Please change them manually:$rotate_failed"
+fi
+unset -f change_app_mysql_password rotate_config_secret snappymail_db_password rotate_snappymail_secret
+unset rotate_failed
+fi
+
+#----------------------------------------------------------#
+#                       Apache2                            #
+#----------------------------------------------------------#
+
+if [ "$WEB_SYSTEM" = "apache2" ] && [ "$WEB_BACKEND" = "php-fpm" ] && [ -d /etc/apache2/conf.d ]; then
+	if [ "$PROXY_SYSTEM" = "nginx" ]; then
+		# phpMyAdmin, phpPgAdmin and webmail are now served by nginx only. Apache2 no
+		# longer has any handler that points to the www pool (/run/php/www.sock).
+		echo "[ * ] Moving phpMyAdmin, phpPgAdmin and webmail from Apache2 to nginx"
+		rm -f /etc/apache2/conf.d/phpmyadmin.inc /etc/apache2/conf.d/phppgadmin.inc
+		if [ -f /etc/apache2/conf.d/hestia-event.conf ]; then
+			cp -f "$HESTIA_INSTALL_DIR/apache2/hestia-event.conf" /etc/apache2/conf.d/hestia-event.conf
+		fi
+
+		# nginx proxy vhosts now include these files. Always install the current
+		# version (it adds "index index.php", which the proxy vhosts do not set)
+		if [ -d /usr/share/phpmyadmin ]; then
+			cp -f "$HESTIA_INSTALL_DIR/nginx/phpmyadmin.inc" /etc/nginx/conf.d/phpmyadmin.inc
+			sed -i "s|%pma_alias%|${DB_PMA_ALIAS:-phpmyadmin}|g" /etc/nginx/conf.d/phpmyadmin.inc
+		fi
+		if [ -d /usr/share/phppgadmin ]; then
+			cp -f "$HESTIA_INSTALL_DIR/nginx/phppgadmin.inc" /etc/nginx/conf.d/phppgadmin.inc
+			sed -i "s|%pga_alias%|${DB_PGA_ALIAS:-phppgadmin}|g" /etc/nginx/conf.d/phppgadmin.inc
+		fi
+
+		# Custom nginx proxy templates are not overwritten by v-update-web-templates
+		custom_proxy_tpls=""
+		for proxy_tpl in "$HESTIA/data/templates/web/nginx/"*.tpl "$HESTIA/data/templates/web/nginx/"*.stpl; do
+			[ -f "$proxy_tpl" ] || continue
+			# Skip stock templates (they are updated by v-update-web-templates)
+			[ -f "$HESTIA_INSTALL_DIR/templates/web/nginx/$(basename "$proxy_tpl")" ] && continue
+			grep -q "proxy_pass" "$proxy_tpl" || continue
+			grep -q "phpmyadmin.inc" "$proxy_tpl" && continue
+			custom_proxy_tpls="$custom_proxy_tpls $(basename "$proxy_tpl")"
+		done
+		if [ -n "$custom_proxy_tpls" ]; then
+			add_upgrade_message "nginx: phpMyAdmin and phpPgAdmin are now served by nginx instead of Apache2.\nThe following custom nginx proxy templates do not include them, so /${DB_PMA_ALIAS:-phpmyadmin} and /${DB_PGA_ALIAS:-phppgadmin} will not work on domains using them:\n${custom_proxy_tpls}\nAdd these lines before the last include in each template and rebuild the domains:\ninclude /etc/nginx/conf.d/phpmyadmin.inc*;\ninclude /etc/nginx/conf.d/phppgadmin.inc*;"
+		fi
+	else
+		# Without an nginx proxy, phpMyAdmin, phpPgAdmin and webmail stay on Apache2,
+		# served by the shared www pool. Keep the global PHP handler on that pool (the
+		# webmail vhosts depend on it) and (re)install the admin tool includes so they
+		# keep working. /usr/share/phpmyadmin and /usr/share/phppgadmin are outside every
+		# user's docroot, so no tenant .htaccess can reach them; the weaker point is only
+		# that Apache2 can reach the www pool at all.
+		# Always write the handler: the 1.9.1 upgrade may have installed the new file.
+		echo "[ * ] Keeping phpMyAdmin, phpPgAdmin and webmail on Apache2 (no nginx proxy)"
+		if [ -f /etc/apache2/conf.d/hestia-event.conf ]; then
+			sed -e '/^[[:space:]]*#/d' -e 's|/run/php/hestia-php-disabled.sock|/run/php/www.sock|' \
+				"$HESTIA_INSTALL_DIR/apache2/hestia-event.conf" > /etc/apache2/conf.d/hestia-event.conf
+		fi
+		if [ -d /usr/share/phpmyadmin ]; then
+			cp -f "$HESTIA_INSTALL_DIR/pma/apache.conf" /etc/apache2/conf.d/phpmyadmin.inc
+			sed -i "s|%pma_alias%|${DB_PMA_ALIAS:-phpmyadmin}|g" /etc/apache2/conf.d/phpmyadmin.inc
+		fi
+		if [ -d /usr/share/phppgadmin ]; then
+			cp -f "$HESTIA_INSTALL_DIR/pga/phppgadmin.conf" /etc/apache2/conf.d/phppgadmin.inc
+			sed -i "s|%pga_alias%|${DB_PGA_ALIAS:-phppgadmin}|g" /etc/apache2/conf.d/phppgadmin.inc
+		fi
+		add_upgrade_message "Apache2: this server does not use nginx as a proxy. phpMyAdmin, phpPgAdmin and webmail keep working, but Apache2 can still reach the PHP-FPM pool they run in, so the isolation is weaker than with nginx in front of Apache2."
+	fi
+
+	# Custom Apache2 templates are not overwritten either, so domains using them are
+	# not pinned to their own PHP-FPM pool until the admin adds the worker
+	custom_apache_tpls=""
+	for apache_tpl in "$HESTIA/data/templates/web/apache2/php-fpm/"*.tpl "$HESTIA/data/templates/web/apache2/php-fpm/"*.stpl; do
+		[ -f "$apache_tpl" ] || continue
+		[ -f "$HESTIA_INSTALL_DIR/templates/web/apache2/php-fpm/$(basename "$apache_tpl")" ] && continue
+		grep -qE '^[[:space:]]*ProxyPassMatch[[:space:]].*%backend_lsnr%\|fcgi://\$1' "$apache_tpl" && continue
+		custom_apache_tpls="$custom_apache_tpls $(basename "$apache_tpl")"
+	done
+	if [ -n "$custom_apache_tpls" ]; then
+		echo "[ ! ] Custom Apache2 templates without PHP-FPM pool isolation:$custom_apache_tpls"
+		add_upgrade_message "Apache2: the following custom web templates do not have the new PHP-FPM pool isolation:\n${custom_apache_tpls}\nUntil they are updated, users with a domain on one of these templates can route PHP requests to another user's PHP-FPM pool.\nCopy the ProxyPassMatch line from $HESTIA/data/templates/web/apache2/php-fpm/default.tpl (and default.stpl) to the same place in each template, below the FilesMatch block, and rebuild the domains with 'v-rebuild-web-domains USER'."
+	fi
+
+	# The fcgi:// catch-all ProxyPassMatch worker in the web templates that pins
+	# every PHP-FPM request to the domain's own pool needs Apache2 2.4.63 or newer
+	# (PR 69233, PR 69235/69260). Older versions silently ignore it.
+	apache_version=$(apache2ctl -v 2> /dev/null | sed -n 's|^Server version: Apache/\([0-9.]*\).*|\1|p')
+	if [ -z "$apache_version" ]; then
+		echo "[ ! ] Unable to determine the Apache2 version"
+		add_upgrade_message "Apache2: unable to determine the installed Apache2 version.\nThe PHP-FPM pool isolation in the web templates requires Apache2 2.4.63 or newer. Please check with 'apache2ctl -v' and upgrade Apache2 if needed."
+	elif dpkg --compare-versions "$apache_version" lt "2.4.63"; then
+		echo "[ ! ] Apache2 $apache_version is older than 2.4.63, PHP-FPM pool isolation is not active"
+		add_upgrade_message "Apache2: version $apache_version is installed. The PHP-FPM pool isolation in the web templates requires Apache2 2.4.63 or newer and is ignored by this version.\nUntil Apache2 is upgraded, a user can route PHP requests to another user's PHP-FPM pool via .htaccess.\nPlease upgrade Apache2 (Hestia uses the packages.sury.org/apache2 repository on Debian and ppa:ondrej/apache2 on Ubuntu)."
 	fi
 fi

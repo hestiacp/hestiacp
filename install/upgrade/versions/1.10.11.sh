@@ -432,3 +432,52 @@ if [ -d "$HESTIA/data/access-keys" ]; then
 		add_upgrade_message "Security notice\n\nThe upgrade found access keys with a comment of several lines. Before this version a user could use such a comment to make a key belong to another user, with other permissions. These keys belong to the user who created them again. Delete those you don't know, and check the server if you did not create them yourself:\n\n${access_keys_found//$'\n'/\\n}"
 	fi
 fi
+
+# Mail domain configuration directories ($HOMEDIR/<user>/conf/mail/<domain>) were
+# writable by group mail, and dovecot runs the mail processes of every user with
+# that group. The web server includes the webmail configuration from these
+# directories as root, so only root may add files to them.
+if [[ "$MAIL_SYSTEM" =~ exim ]]; then
+	echo "[ * ] Removing the write access of group mail to the mail domain configuration directories"
+	# shellcheck source=/usr/local/hestia/func/domain.sh
+	source $HESTIA/func/domain.sh
+	mail_conf_moved=''
+	# Owners of the files Hestia creates there. find stops with an error on a
+	# user name that doesn't exist.
+	mail_conf_owners=(-user root)
+	for mail_conf_owner in Debian-exim exim dovecot; do
+		if id -u "$mail_conf_owner" > /dev/null 2>&1; then
+			mail_conf_owners+=(-o -user "$mail_conf_owner")
+		fi
+	done
+	for mail_conf_user in $("$BIN/v-list-users" list); do
+		[ -f "$HESTIA/data/users/$mail_conf_user/mail.conf" ] || continue
+		for mail_conf_domain in $(grep -o "^DOMAIN='[^']*'" "$HESTIA/data/users/$mail_conf_user/mail.conf" | cut -f 2 -d \'); do
+			[ -d "$HOMEDIR/$mail_conf_user/conf/mail/$mail_conf_domain" ] || continue
+			mail_conf_found=$(
+				user="$mail_conf_user"
+				domain="$mail_conf_domain"
+				set_mail_domain_conf_permissions || exit 0
+				# The web server loads *.conf* files from this directory. One that
+				# belongs to another owner was placed there by a user: move it away
+				# before the web server is restarted.
+				cd_user_dir "$user" "conf/mail/$domain" || exit 0
+				find . -maxdepth 1 ! -type d -name '*.conf*' ! \( "${mail_conf_owners[@]}" \) -print0 \
+					| while IFS= read -r -d '' mail_conf_file; do
+						mail_conf_dest="$HESTIA_BACKUP/mail-conf/$user/$domain"
+						if (umask 077 && mkdir -p "$mail_conf_dest") && mv -f -- "$mail_conf_file" "$mail_conf_dest/"; then
+							echo "$HOMEDIR/$user/conf/mail/$domain/${mail_conf_file#./}"
+						fi
+					done
+			)
+			if [ -n "$mail_conf_found" ]; then
+				mail_conf_moved+="$mail_conf_found"$'\n'
+			fi
+		done
+	done
+	if [ -n "$mail_conf_moved" ]; then
+		echo "[ ! ] Moved configuration files that Hestia did not create to $HESTIA_BACKUP/mail-conf/:"
+		echo "$mail_conf_moved"
+		add_upgrade_message "Security notice\n\nThe upgrade found web server configuration files in mail domain configuration directories that Hestia did not create, and moved them to $HESTIA_BACKUP/mail-conf/. Before this version a user could place such a file there to have the web server load it as root. Check these files, and check the server if you did not create them yourself:\n\n${mail_conf_moved//$'\n'/\\n}"
+	fi
+fi

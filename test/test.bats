@@ -3208,6 +3208,41 @@ function delete_http3_firewall_rules() {
     assert_file_contains /etc/exim4/domains/$domain/limits "test@$domain:10"
 }
 
+@test "MAIL: Only root can write to the mail domain configuration directory" {
+    # The web server includes files from this directory as root, and dovecot
+    # runs the mail processes of every user with group mail
+    run stat -c '%U:%G %a' $HOMEDIR/$user/conf/mail/$domain
+    assert_success
+    assert_output 'root:mail 751'
+
+    run find $HOMEDIR/$user/conf/mail/$domain -maxdepth 1 -type f -perm /022
+    assert_success
+    refute_output
+
+    # exim and dovecot still have to read it
+    run stat -c '%G %a' $HOMEDIR/$user/conf/mail/$domain/passwd
+    assert_success
+    assert_output 'mail 640'
+
+    # A rebuild must not open it again
+    run v-rebuild-mail-domain $user $domain
+    assert_success
+    refute_output
+
+    run stat -c '%U:%G %a' $HOMEDIR/$user/conf/mail/$domain
+    assert_success
+    assert_output 'root:mail 751'
+
+    run find $HOMEDIR/$user/conf/mail/$domain -maxdepth 1 -type f -perm /022
+    assert_success
+    refute_output
+
+    # The web server configuration in it belongs to root
+    run find $HOMEDIR/$user/conf/mail/$domain -maxdepth 1 -type f -name '*.conf*' ! -user root
+    assert_success
+    refute_output
+}
+
 @test "MAIL: Delete account" {
     run v-delete-mail-account $user $domain test
     assert_success

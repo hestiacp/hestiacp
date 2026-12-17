@@ -816,14 +816,7 @@ rebuild_mail_domain_conf() {
 	# Set permissions and ownership
 	if [[ "$MAIL_SYSTEM" =~ exim ]]; then
 		chmod 660 $USER_DATA/mail/$domain.*
-		chmod 771 $HOMEDIR/$user/conf/mail/$domain
-		chmod 660 $HOMEDIR/$user/conf/mail/$domain/*
-		chmod 771 /etc/$MAIL_SYSTEM/domains/$domain_idn
-		chown -R $MAIL_USER:mail $HOMEDIR/$user/conf/mail/$domain
-		if [ "$IMAP_SYSTEM" = "dovecot" ]; then
-			chown -R dovecot:mail $HOMEDIR/$user/conf/mail/$domain/passwd
-		fi
-		chown $MAIL_USER:mail $HOMEDIR/$user/conf/mail/$domain/accounts
+		set_mail_domain_conf_permissions
 	fi
 
 	# Add missing SSL configuration flags to existing domains

@@ -1037,6 +1037,49 @@ del_mail_ssl_certificates() {
 	rm -f $HOMEDIR/$user/conf/mail/$domain/ssl/*
 }
 
+# Set owner and permissions of the exim configuration directory of a mail domain
+# ($HOMEDIR/$user/conf/mail/$domain). Only root may add files to it: the web server
+# includes the webmail configuration from this directory as root, and dovecot runs
+# the mail processes of every user with group mail. exim, dovecot and the mail
+# processes only read here.
+# Mode 751 and not 750: a dovecot configuration without "extra_groups = mail" opens
+# passwd as its owner and only passes through the directory.
+set_mail_domain_conf_permissions() {
+	local mail_user="$MAIL_USER" owner
+	local -a owners=(-user root)
+	if [ -z "$mail_user" ]; then
+		mail_user='exim'
+		if [ "$MAIL_SYSTEM" = 'exim4' ]; then
+			mail_user='Debian-exim'
+		fi
+	fi
+	# find stops with an error on a user name that doesn't exist
+	for owner in "$mail_user" dovecot; do
+		if id -u "$owner" > /dev/null 2>&1; then
+			owners+=(-o -user "$owner")
+		fi
+	done
+
+	(
+		# Work in the directory itself, so nothing here follows a link
+		cd_user_dir "$user" "conf/mail/$domain" || exit $?
+		chown root:mail . || exit 1
+		chmod 751 . || exit 1
+		# Files of any other owner were not created by Hestia and are left as
+		# they are
+		find . -maxdepth 1 -type f ! -name '*.conf*' \( "${owners[@]}" \) \
+			-exec chown -h "$mail_user:mail" {} + -exec chmod 640 {} +
+		# The webmail configuration (*.conf*) is read by the web server only.
+		# Older versions gave custom files (*.conf_*) to the mail user on a
+		# rebuild, writable by group mail.
+		find . -maxdepth 1 -type f -name '*.conf*' \( "${owners[@]}" \) \
+			-exec chown -h root {} + -exec chmod go-w {} +
+		if [ "$IMAP_SYSTEM" = 'dovecot' ] && [ -f ./passwd ] && [ ! -L ./passwd ]; then
+			chown -h dovecot:mail ./passwd
+		fi
+	)
+}
+
 # Add webmail config
 add_webmail_config() {
 	mkdir -p "$HOMEDIR/$user/conf/mail/$domain"

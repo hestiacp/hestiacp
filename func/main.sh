@@ -54,10 +54,16 @@ fi
 
 source_conf() {
 	local reserved="$HESTIA_RESERVED_CONF_KEYS"
-	while IFS='= ' read -r lhs rhs; do
-		if [[ ! $lhs =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+	# A key is followed by "=". A space alone doesn't separate key and value,
+	# or a value that holds a line break could add a key of its own.
+	local line key_value='^ *([A-Za-z_][A-Za-z0-9_]*) *= *(.*)$'
+	while IFS= read -r line; do
+		if [[ ! $line =~ $key_value ]]; then
 			continue
 		fi
+		lhs="${BASH_REMATCH[1]}"
+		rhs="${BASH_REMATCH[2]}"
+		rhs="${rhs%"${rhs##*[! ]}"}"
 		if [[ "$reserved" == *" $lhs "* ]] || [[ "$lhs" == BASH_FUNC_* ]]; then
 			continue
 		fi
@@ -1843,7 +1849,9 @@ is_ip_status_format_valid() {
 
 # Comment validator
 is_comment_format_valid() {
-	if ! [[ "$1" =~ ^[[:alnum:]][[:alnum:][:space:]._-]{0,64}[[:alnum:]]$ ]]; then
+	# A space, but no line break: the comment is written into a configuration file
+	local comment_regex='^[[:alnum:]][[:alnum:] ._-]{0,64}[[:alnum:]]$'
+	if ! [[ "$1" =~ $comment_regex ]]; then
 		check_result "$E_INVALID" "invalid $2 format :: $1"
 	fi
 }

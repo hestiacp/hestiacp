@@ -112,6 +112,9 @@ prepare_web_backend() {
 	# Accept first function argument as backend template otherwise fallback to $template global variable
 	local backend_template=${1:-$template}
 
+	# Never keep the listener of a previously prepared domain
+	backend_lsnr=''
+
 	pool=$(find -L /etc/php/ -name "$domain.conf" -exec dirname {} \;)
 	# Check if multiple-PHP installed
 	regex="socket-(\d+)_(\d+)"
@@ -243,8 +246,27 @@ prepare_web_domain_values() {
 	fi
 }
 
+# Set WEBTPL_LOCATION to the folder of template $2 for web system $1 and fail if
+# the template needs a PHP-FPM listener while the domain has no pool. An empty
+# %backend_lsnr% is a syntax error that keeps the whole web server from starting.
+check_web_backend() {
+	WEBTPL_LOCATION="$WEBTPL/$1"
+	if [ "$1" != "$PROXY_SYSTEM" ] && [ -n "$WEB_BACKEND" ] && [ -d "$WEBTPL_LOCATION/$WEB_BACKEND" ]; then
+		if [ -f "$WEBTPL_LOCATION/$WEB_BACKEND/$2" ]; then
+			# check for backend specific template
+			WEBTPL_LOCATION="$WEBTPL/$1/$WEB_BACKEND"
+		fi
+	fi
+
+	if [ -z "$backend_lsnr" ] && grep -qs '%backend_lsnr%' "$WEBTPL_LOCATION/$2"; then
+		check_result "$E_NOTEXIST" "php-fpm pool for $domain doesn't exist"
+	fi
+}
+
 # Add web config
 add_web_config() {
+	check_web_backend "$1" "$2"
+
 	# Check if folder already exists
 	if [ ! -d "$HOMEDIR/$user/conf/web/$domain" ]; then
 		mkdir -p "$HOMEDIR/$user/conf/web/$domain/"
@@ -257,14 +279,6 @@ add_web_config() {
 
 	domain_idn=$domain
 	format_domain_idn
-
-	WEBTPL_LOCATION="$WEBTPL/$1"
-	if [ "$1" != "$PROXY_SYSTEM" ] && [ -n "$WEB_BACKEND" ] && [ -d "$WEBTPL_LOCATION/$WEB_BACKEND" ]; then
-		if [ -f "$WEBTPL_LOCATION/$WEB_BACKEND/$2" ]; then
-			# check for backend specific template
-			WEBTPL_LOCATION="$WEBTPL/$1/$WEB_BACKEND"
-		fi
-	fi
 
 	# Note: Removing or renaming template variables will lead to broken custom templates.
 	#   -If possible custom templates should be automatically upgraded to use the new format

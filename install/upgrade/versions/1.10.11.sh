@@ -423,3 +423,22 @@ if [ "$WEB_SYSTEM" = "apache2" ]; then
 	mkdir -p /etc/apache2/conf.d
 	cp -f $HESTIA_INSTALL_DIR/apache2/hestia-dotenv.conf /etc/apache2/conf.d/
 fi
+
+# The comment of an access key could hold line breaks, and a line of it could
+# replace the owner and the permissions of the key. Key files are read correctly
+# now. Tell the administrator about keys that were created that way.
+if [ -d "$HESTIA/data/access-keys" ]; then
+	access_keys_found=''
+	for access_key_file in "$HESTIA/data/access-keys/"*; do
+		[ -f "$access_key_file" ] || continue
+		if grep -qvE "^([A-Z_]+='[^']*')?$" "$access_key_file"; then
+			access_key_owner=$(grep -m1 "^USER='" "$access_key_file" | cut -f 2 -d \')
+			access_keys_found+="${access_key_file##*/} (created by ${access_key_owner:-unknown})"$'\n'
+		fi
+	done
+	if [ -n "$access_keys_found" ]; then
+		echo "[ ! ] Found access keys with a comment of several lines:"
+		echo "$access_keys_found"
+		add_upgrade_message "Security notice\n\nThe upgrade found access keys with a comment of several lines. Before this version a user could use such a comment to make a key belong to another user, with other permissions. These keys belong to the user who created them again. Delete those you don't know, and check the server if you did not create them yourself:\n\n${access_keys_found//$'\n'/\\n}"
+	fi
+fi

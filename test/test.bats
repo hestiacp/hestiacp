@@ -991,6 +991,24 @@ function check_ip_not_banned(){
   assert_file_contains "$HESTIA/log/auth.log" " api $ip failed to login"
 }
 
+@test "Access key: Comment with a line break is refused" {
+  run v-add-access-key $user '' $'first\nUSER admin\nPERMISSIONS admin\nlast'
+  assert_failure $E_INVALID
+}
+
+@test "Access key: Comment in a key file can't change the owner of the key" {
+  # A key file as it was written before the comment check refused line breaks
+  key="BATS$(random 16)"
+  install -d -m 750 "$HESTIA/data/access-keys"
+  printf "SECRET_ACCESS_KEY='%s'\nUSER='%s'\nPERMISSIONS=''\nCOMMENT='first\nUSER admin\nPERMISSIONS admin\nlast'\nTIME='00:00:00'\nDATE='2026-01-01'\n" \
+    "$(random 40)" "$user" > "$HESTIA/data/access-keys/$key"
+  run v-list-access-key "$key" json
+  rm -f "$HESTIA/data/access-keys/$key"
+  assert_success
+  assert_output --partial "\"USER\": \"$user\""
+  assert_output --partial '"PERMISSIONS": []'
+}
+
 #----------------------------------------------------------#
 #                         Cron                             #
 #----------------------------------------------------------#

@@ -144,7 +144,7 @@ for db in $db_list; do
 	if [ $? == "1" ]; then
 		echo " Create and restore ${db} "
 		mysql < mysql/${db}.create
-		mysql ${db} < mysql/${db}.sql
+		mysql --binary-mode "${db}" < mysql/${db}.sql
 	else
 		echo "Error: Cant restore database $db alredy exists in mysql server"
 	fi

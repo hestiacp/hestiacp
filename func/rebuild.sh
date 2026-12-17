@@ -958,9 +958,9 @@ import_mysql_database() {
 	# Validates host config and writes credentials to $mycnf
 	mysql_connect "$HOST"
 	if [ -f '/usr/bin/mariadb' ]; then
-		mariadb --defaults-file="$mycnf" "$DB" < "$1" > /dev/null 2>&1
+		mariadb --defaults-file="$mycnf" --binary-mode "$DB" < "$1" > /dev/null 2>&1
 	else
-		mysql --defaults-file="$mycnf" "$DB" < "$1" > /dev/null 2>&1
+		mysql --defaults-file="$mycnf" --binary-mode "$DB" < "$1" > /dev/null 2>&1
 	fi
 
 }
@@ -980,5 +980,37 @@ import_pgsql_database() {
 		exit "$E_PARSING"
 	fi
 
-	psql -h $HOST -U $USER -p $PORT $DB < $1 > /dev/null 2>&1
+	# psql returns 0 on SQL errors. ON_ERROR_STOP can't be used, as our dumps start
+	# with DROP statements (pg_dump -c) that always fail on a new database.
+	LC_ALL=C psql -X -v VERBOSITY=verbose -v ECHO=errors \
+		-h "$HOST" -U "$USER" -p "$PORT" "$DB" < "$1" 2>&1 > /dev/null | check_pgsql_import_errors
+	local status=("${PIPESTATUS[@]}")
+	[ "${status[0]}" -eq 0 ] && [ "${status[1]}" -eq 0 ]
+}
+
+# Read the errors of psql (VERBOSITY=verbose, ECHO=errors) from stdin and fail on
+# any SQL error, except for:
+# - DROP statements for objects that do not exist
+# - SET of a parameter that is unknown to an older server
+check_pgsql_import_errors() {
+	awk '
+		# The severity can be translated by the server, so match on the SQLSTATE
+		/^[^ ]+ ?:  [0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z]: / {
+			match($0, /:  [0-9A-Z]/)
+			state = substr($0, RSTART + 3, 5)
+			# Notices and warnings
+			if (state ~ /^0[01]/) next
+			if (code != "") failed = 1
+			code = state
+			next
+		}
+		/^STATEMENT:  / && code != "" {
+			sub(/^STATEMENT:  /, "")
+			missing = (code ~ /^(42P01|42703|42704|42883|3F000)$/)
+			cleanup = ($0 ~ /^DROP / || $0 ~ /^ALTER .* (DROP (CONSTRAINT|DEFAULT)|DETACH PARTITION) ?/)
+			if (!(missing && cleanup) && !(code == "42704" && $0 ~ /^SET /)) failed = 1
+			code = ""
+		}
+		END { exit (failed || code != "") }
+	'
 }

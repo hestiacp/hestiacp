@@ -2994,6 +2994,50 @@ function delete_http3_firewall_rules() {
     fi
 }
 
+@test "WEB: Delete Let's Encrypt resets the flag when SSL is already disabled" {
+    run v-add-web-domain $user "le-$rootdomain"
+    assert_success
+    refute_output
+
+    sed -i "/^DOMAIN='le-$rootdomain'/ s/LETSENCRYPT='no'/LETSENCRYPT='yes'/" $HESTIA/data/users/$user/web.conf
+    run grep "^DOMAIN='le-$rootdomain'" $HESTIA/data/users/$user/web.conf
+    assert_output --partial " SSL='no'"
+    assert_output --partial " LETSENCRYPT='yes'"
+
+    run v-delete-letsencrypt-domain $user "le-$rootdomain" no
+    assert_success
+    refute_output
+
+    run grep "^DOMAIN='le-$rootdomain'" $HESTIA/data/users/$user/web.conf
+    assert_output --partial " LETSENCRYPT='no'"
+
+    run v-delete-web-domain $user "le-$rootdomain"
+    assert_success
+    refute_output
+}
+
+@test "MAIL: Delete Let's Encrypt resets the flag when SSL is already disabled" {
+    run v-add-mail-domain $user "le-$rootdomain"
+    assert_success
+    refute_output
+
+    sed -i "/^DOMAIN='le-$rootdomain'/ s/LETSENCRYPT='no'/LETSENCRYPT='yes'/" $HESTIA/data/users/$user/mail.conf
+    run grep "^DOMAIN='le-$rootdomain'" $HESTIA/data/users/$user/mail.conf
+    assert_output --partial " SSL='no'"
+    assert_output --partial " LETSENCRYPT='yes'"
+
+    run v-delete-letsencrypt-domain $user "le-$rootdomain" no yes
+    assert_success
+    refute_output
+
+    run grep "^DOMAIN='le-$rootdomain'" $HESTIA/data/users/$user/mail.conf
+    assert_output --partial " LETSENCRYPT='no'"
+
+    run v-delete-mail-domain $user "le-$rootdomain"
+    assert_success
+    refute_output
+}
+
 @test "Mail: Recount U_MAIL_SSL" {
     # A wrong counter must be set back to the number of mail domains with SSL
     sed -i "s/^U_MAIL_SSL=.*/U_MAIL_SSL='99'/" $HESTIA/data/users/$user/user.conf

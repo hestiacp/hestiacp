@@ -77,11 +77,8 @@ $BIN/v-delete-web-domain-ssl-http3 "$user" "$domain" 'no' 'yes'
 #                       Hestia                             #
 #----------------------------------------------------------#
 
-# Update config
-if [ -n "$LETSENCRYPT" ]; then
-	update_object_value 'web' 'DOMAIN' "$domain" '$LETSENCRYPT' 'no'
-fi
 update_object_value 'web' 'DOMAIN' "$domain" '$SSL' 'no'
+update_object_value 'web' 'DOMAIN' "$domain" '$LETSENCRYPT' 'no'
 
 # Decreasing domain value
 decrease_user_value "$user" '$U_WEB_SSL'

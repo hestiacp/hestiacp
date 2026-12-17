@@ -197,17 +197,9 @@ if [[ "$MAIL_SYSTEM" =~ exim ]]; then
 		printf 'selector:%s\n' "$dkim_selector" > "$HOMEDIR/$user/conf/mail/$domain/selector"
 	fi
 
-	# Set permission
-	chmod 771 $HOMEDIR/$user/conf/mail/$domain
-	chmod 660 $HOMEDIR/$user/conf/mail/$domain/*
-	chmod 771 /etc/$MAIL_SYSTEM/domains/$domain_idn
-
-	# Set ownership
-	chown -R $MAIL_USER:mail $HOMEDIR/$user/conf/mail/$domain
-	if [ "$IMAP_SYSTEM" = 'dovecot' ]; then
-		chown -R dovecot:mail $HOMEDIR/$user/conf/mail/$domain/passwd
-	fi
-	chown $MAIL_USER:mail $HOMEDIR/$user/conf/mail/$domain/accounts
+	# Set permissions and ownership
+	set_mail_domain_conf_permissions
+	check_result $? "Unable to set the permissions of $HOMEDIR/$user/conf/mail/$domain"
 fi
 
 # Adding dkim dns records

@@ -69,7 +69,9 @@ function validate_web_domain() {
         fi
     fi
     # Test HTTP
-    run curl --location --silent --show-error --insecure --resolve "${domain}:80:${domain_ip}" "http://${domain}/${webpath}"
+    # Pin port 443 too: when SSL_FORCE is on, --location follows the redirect to
+    # https://, which would otherwise resolve through /etc/hosts
+    run curl --location --silent --show-error --insecure --resolve "${domain}:80:${domain_ip}" --resolve "${domain}:443:${domain_ip}" "http://${domain}/${webpath}"
     assert_success
     assert_output --partial "$webproof"
 
@@ -589,6 +591,54 @@ function validate_web_domain() {
 }
 
 @test "Restore[2]: From Vesta Cleanup" {
+    run v-delete-user $userbk
+    assert_success
+    refute_output
+}
+
+# Round trip of a fresh backup: web.conf keys that v-restore-user rebuilds
+# one by one must survive the restore
+@test "Restore[5]: Hestia backup keeps SSL_KEY_ALGO of web domains" {
+    local domain="ssl-key-algo.hestia.com"
+
+    if [ -d "$HOMEDIR/$userbk" ]; then
+        run v-delete-user $userbk
+        assert_success
+        refute_output
+    fi
+
+    run v-add-user $userbk $userbk test@hestia.com
+    assert_success
+
+    run v-add-web-domain $userbk $domain
+    assert_success
+
+    USER_DATA=$HESTIA/data/users/$userbk
+    add_object_key 'web' 'DOMAIN' "$domain" 'SSL_KEY_ALGO' 'LETSENCRYPT'
+    update_object_value 'web' 'DOMAIN' "$domain" '$SSL_KEY_ALGO' 'ecdsa-384'
+    assert_equal "$(get_object_value 'web' 'DOMAIN' "$domain" '$SSL_KEY_ALGO')" 'ecdsa-384'
+
+    run v-backup-user $userbk
+    assert_success
+
+    local archive_name
+    archive_name=$(grep -o "^BACKUP='[^']*'" "$USER_DATA/backup.conf" | tail -n1 | cut -d "'" -f 2)
+    refute [ -z "$archive_name" ]
+    assert_file_exist "$BACKUP/$archive_name"
+
+    run v-delete-user $userbk
+    assert_success
+    refute_output
+
+    run v-restore-user $userbk "$archive_name"
+    assert_success
+
+    rm -f "$BACKUP/$archive_name"
+
+    assert_equal "$(get_object_value 'web' 'DOMAIN' "$domain" '$SSL_KEY_ALGO')" 'ecdsa-384'
+}
+
+@test "Restore[5]: Cleanup" {
     run v-delete-user $userbk
     assert_success
     refute_output

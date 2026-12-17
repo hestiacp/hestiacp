@@ -426,12 +426,12 @@ upgrade_start_backup() {
 			fi
 			cp -fr /etc/mysql/* $HESTIA_BACKUP/conf/mysql/
 		fi
-		if [[ "$DB_SYSTEM" =~ "pgsql" ]]; then
+		if [[ "$DB_SYSTEM" =~ "pgsql" ]] && [ -d "/etc/postgresql" ]; then
 			if [ "$DEBUG_MODE" = "true" ]; then
 				echo "      ---- pgsql"
 			fi
 			# config for postgresql is stored in /etc/postgresql/version/main/
-			cp -fr /etc/postgresql/* $HESTIA_BACKUP/conf/pgsql/
+			cp -fr /etc/postgresql/. "$HESTIA_BACKUP/conf/pgsql/"
 		fi
 	fi
 	if [ -n "$FTP_SYSTEM" ]; then
@@ -565,6 +565,44 @@ upgrade_b2_tool() {
 				exit 3
 			fi
 		fi
+	fi
+}
+
+upgrade_rclone() {
+	# Only upgrade rclone if it is already installed
+	command -v rclone > /dev/null 2>&1 || return
+
+	rclone_v=$(curl -fsS -m 30 https://downloads.rclone.org/version.txt 2> /dev/null)
+	rclone_v="${rclone_v#rclone v}"
+	if [ -z "$rclone_v" ]; then
+		echo "[ ! ] Error: Unable to get latest rclone version"
+		return
+	fi
+
+	rclone_version=$(rclone version 2> /dev/null | head -1)
+	rclone_version="${rclone_version#rclone v}"
+	if ! version_ge "$rclone_version" "$rclone_v"; then
+		echo "[ * ] Upgrading rclone to version $rclone_v..."
+		# The official rclone script handles both fresh installs and upgrades
+		rclone_installer=$(mktemp)
+		if ! curl -fsSL --retry 3 -m 30 -o "$rclone_installer" https://rclone.org/install.sh || [ ! -s "$rclone_installer" ]; then
+			echo "[ ! ] Error: Unable to download the rclone installer, skipping rclone upgrade..."
+			rm -f "$rclone_installer"
+			return
+		fi
+
+		bash "$rclone_installer" > /dev/null 2>&1
+		rclone_status=$?
+		rm -f "$rclone_installer"
+
+		case "$rclone_status" in
+			0)
+				rclone_version=$(rclone version 2> /dev/null | head -1)
+				echo "[ * ] Rclone has been upgraded to version ${rclone_version#rclone v}..."
+				;;
+			3) echo "[ * ] Rclone is already up to date..." ;;
+			*) echo "[ ! ] Error: Rclone upgrade failed (exit code $rclone_status)..." ;;
+		esac
 	fi
 }
 

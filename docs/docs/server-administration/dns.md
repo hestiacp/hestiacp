@@ -1,7 +1,7 @@
 # DNS clusters and DNSSEC
 
 ::: info
-With the release of version 1.7.0, we have implemented support for DNSSEC. DNSSEC requires a Master -> Slave setup. IF the existing implementation is a Master <-> Master setup, it is not supported. DNSSEC also requires at least Ubuntu 22.04 or Debian 11!
+With the release of version 1.7.0, we have implemented support for DNSSEC. In a DNS cluster, DNSSEC requires a Master -> Slave setup. IF the existing implementation is a Master <-> Master setup, it is not supported. DNSSEC also requires at least Ubuntu 22.04 or Debian 11!
 :::
 
 ## Host DNS for your domain on Hestia
@@ -51,6 +51,10 @@ This method does not support DNSSEC!
 ```bash
 v-add-remote-dns-host slave.yourhost.com 8083 'accesskey:secretkey' '' 'api' 'username'
 ```
+
+::: danger
+Admin and password authentication will be removed in version 1.11.
+:::
 
 Or if you still want to use admin and password authentication (not recommended)
 
@@ -112,13 +116,17 @@ Preparing your **Master** server:
    v-add-remote-dns-host <your slave host name> <port number> '<accesskey>:<secretkey>' '' 'api' '<your chosen slave user name>'
    ```
 
-   If you still want to use admin and password authentication (not recommended):
+::: danger
+Admin and password authentication will be removed in version 1.11.
+:::
 
-   ```bash
-   v-add-remote-dns-host slave.yourhost.com 8083 'admin' 'strongpassword' 'api' 'user-name'
-   ```
+If you still want to use admin and password authentication (not recommended):
 
-4. Check it worked by listing the DNS zones on the **Slave** for the dns-user with the CLI command `v-list-dns-domains dns-user` or by connecting to the web interface as dns-user and reviewing the DNS zones.
+```bash
+v-add-remote-dns-host slave.yourhost.com 8083 'admin' 'strongpassword' 'api' 'user-name'
+```
+
+1. Check it worked by listing the DNS zones on the **Slave** for the dns-user with the CLI command `v-list-dns-domains dns-user` or by connecting to the web interface as dns-user and reviewing the DNS zones.
 
 ### Converting an existing DNS cluster to Master -> Slave
 
@@ -176,6 +184,9 @@ v-add-remote-dns-host slave.yourhost.com 8083 'access_key:secret_key' '' '' 'use
 ````
 
 or
+::: danger
+Admin and password authentication will be removed in version 1.11.
+:::
 
 ```bash
 v-add-remote-dns-host slave.yourhost.com 8083 admin p4sw0rd '' 'username'

@@ -430,7 +430,7 @@
 						<li class="main-menu-item">
 							<a class="main-menu-item-link <?php if ($TAB == "CRON") {
        	echo "active";
-       } ?>" href="/list/cron/" title="<?= _("Jobs") ?>: <?= $panel[$user]["U_WEB_DOMAINS"] ?>&#13;<?= _("Limit") ?>: <?= $panel[$user]["CRON_JOBS"] == "unlimited"
+       } ?>" href="/list/cron/" title="<?= _("Jobs") ?>: <?= $panel[$user]["U_CRON_JOBS"] ?>&#13;<?= _("Limit") ?>: <?= $panel[$user]["CRON_JOBS"] == "unlimited"
 	? "∞"
 	: $panel[$user]["CRON_JOBS"] ?>&#13;<?= _("Suspended") ?>: <?= $panel[$user]["SUSPENDED_CRON"] ?>">
 								<p class="main-menu-item-label"><?= _("CRON") ?><i class="fas fa-clock"></i></p>
@@ -452,12 +452,17 @@
 						<li class="main-menu-item">
 							<a class="main-menu-item-link <?php if ($TAB == "BACKUP") {
        	echo "active";
-       } ?>" href="/list/backup/" title="<?= _("Backups") ?>: <?= $panel[$user]["U_BACKUPS"] ?>&#13;<?= _("Limit") ?>: <?= $panel[$user]["BACKUPS"] == "unlimited" ? "∞" : $panel[$user]["BACKUPS"] ?>">
+       } ?>" href="/list/backup/" title="<?= _("Backups") ?>: <?= $panel[$user]["U_BACKUPS"] ?>&#13;<?= _("Limit") ?>: <?= $panel[$user]["BACKUPS"] == "unlimited" ? "∞" : $panel[$user]["BACKUPS"] ?><?php if ($panel[$user]["BACKUPS_INCREMENTAL"] == "yes") { ?>&#13;<?= _("Snapshots") ?>: <?= tohtml(($panel[$user]["U_BACKUPS_INCREMENTAL"] ?? "") === "" ? 0 : $panel[$user]["U_BACKUPS_INCREMENTAL"]) ?><?php } ?>">
 								<p class="main-menu-item-label"><?= _("BACKUP") ?><i class="fas fa-file-zipper"></i></p>
 								<ul class="main-menu-stats">
 									<li>
 										<?= _("Backups") ?>: <?= $panel[$user]["U_BACKUPS"] ?> / <?= $panel[$user]["BACKUPS"] == "unlimited" ? "<span class=\"u-text-bold\">∞</span>" : $panel[$user]["BACKUPS"] ?>
 									</li>
+									<?php if ($panel[$user]["BACKUPS_INCREMENTAL"] == "yes") { ?>
+										<li>
+											<?= _("Snapshots") ?>: <?= tohtml(($panel[$user]["U_BACKUPS_INCREMENTAL"] ?? "") === "" ? 0 : $panel[$user]["U_BACKUPS_INCREMENTAL"]) ?>
+										</li>
+									<?php } ?>
 								</ul>
 							</a>
 						</li>

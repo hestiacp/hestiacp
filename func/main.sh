@@ -54,10 +54,16 @@ fi
 
 source_conf() {
 	local reserved="$HESTIA_RESERVED_CONF_KEYS"
-	while IFS='= ' read -r lhs rhs; do
-		if [[ ! $lhs =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+	# A key is followed by "=". A space alone doesn't separate key and value,
+	# or a value that holds a line break could add a key of its own.
+	local line key_value='^ *([A-Za-z_][A-Za-z0-9_]*) *= *(.*)$'
+	while IFS= read -r line; do
+		if [[ ! $line =~ $key_value ]]; then
 			continue
 		fi
+		lhs="${BASH_REMATCH[1]}"
+		rhs="${BASH_REMATCH[2]}"
+		rhs="${rhs%"${rhs##*[! ]}"}"
 		if [[ "$reserved" == *" $lhs "* ]] || [[ "$lhs" == BASH_FUNC_* ]]; then
 			continue
 		fi
@@ -273,7 +279,7 @@ is_system_enabled() {
 is_package_full() {
 	case "$1" in
 		WEB_DOMAINS) used=$(wc -l $USER_DATA/web.conf) ;;
-		WEB_ALIASES) used=$(echo $aliases | tr ',' '\n' | wc -l) ;;
+		WEB_ALIASES) used=$(echo "$aliases" | tr ',' '\n' | grep -c .) ;;
 		DNS_DOMAINS) used=$(wc -l $USER_DATA/dns.conf) ;;
 		DNS_RECORDS) used=$(wc -l $USER_DATA/dns/$domain.conf) ;;
 		MAIL_DOMAINS) used=$(wc -l $USER_DATA/mail.conf) ;;
@@ -1268,6 +1274,15 @@ is_localpart_format_valid() {
 	fi
 }
 
+# Backup name format validator: user.YYYY-MM-DD[_HH-MM-SS].tar
+# Username part follows is_user_format_valid (dots allowed for existing users)
+is_backup_format_valid() {
+	local re='^[[:alnum:]]([-._[:alnum:]]{0,28}[[:alnum:]])?\.[0-9]{4}-[0-9]{2}-[0-9]{2}(_[0-9]{2}-[0-9]{2}-[0-9]{2})?\.tar$'
+	if ! [[ "$1" =~ $re ]]; then
+		check_result "$E_INVALID" "invalid $2 format :: $1"
+	fi
+}
+
 # Username / ftp username format validator
 is_user_format_valid() {
 	if [ ${#1} -eq 1 ]; then
@@ -1277,11 +1292,11 @@ is_user_format_valid() {
 	else
 		if [ -n "$3" ]; then
 			maxlenght=$(($3 - 2))
-			if ! [[ "$1" =~ ^[[:alnum:]][-|\.|_[:alnum:]]{0,$maxlenght}[[:alnum:]]$ ]]; then
+			if ! [[ "$1" =~ ^[[:alnum:]][-._[:alnum:]]{0,$maxlenght}[[:alnum:]]$ ]]; then
 				check_result "$E_INVALID" "invalid $2 format :: $1"
 			fi
 		else
-			if ! [[ "$1" =~ ^[[:alnum:]][-|\.|_[:alnum:]]{0,28}[[:alnum:]]$ ]]; then
+			if ! [[ "$1" =~ ^[[:alnum:]][-._[:alnum:]]{0,28}[[:alnum:]]$ ]]; then
 				check_result "$E_INVALID" "invalid $2 format :: $1"
 			fi
 		fi
@@ -1292,7 +1307,7 @@ is_user_format_valid() {
 
 	# Only for new users
 	if [[ "$FROM_V_ADD_USER" == "true" ]]; then
-		if ! [[ "$1" =~ ^[a-zA-Z][-|_[:alnum:]]{0,28}[[:alnum:]]$ ]]; then
+		if ! [[ "$1" =~ ^[a-zA-Z][-_[:alnum:]]{0,28}[[:alnum:]]$ ]]; then
 			check_result "$E_INVALID" "invalid $2 format :: $1"
 		fi
 	fi
@@ -1726,7 +1741,9 @@ is_ip_status_format_valid() {
 
 # Comment validator
 is_comment_format_valid() {
-	if ! [[ "$1" =~ ^[[:alnum:]][[:alnum:][:space:]._-]{0,64}[[:alnum:]]$ ]]; then
+	# A space, but no line break: the comment is written into a configuration file
+	local comment_regex='^[[:alnum:]][[:alnum:] ._-]{0,64}[[:alnum:]]$'
+	if ! [[ "$1" =~ $comment_regex ]]; then
 		check_result "$E_INVALID" "invalid $2 format :: $1"
 	fi
 }
@@ -1978,7 +1995,7 @@ is_format_valid() {
 				antispam) is_boolean_format_valid "$arg" 'antispam' ;;
 				antivirus) is_boolean_format_valid "$arg" 'antivirus' ;;
 				autoreply) is_autoreply_format_valid "$arg" ;;
-				backup) is_object_format_valid "$arg" 'backup' ;;
+				backup) is_backup_format_valid "$arg" 'backup' ;;
 				charset) is_object_format_valid "$arg" "$arg_name" ;;
 				charsets) is_common_format_valid "$arg" 'charsets' ;;
 				chain) is_object_format_valid "$arg" 'chain' ;;
@@ -2382,13 +2399,41 @@ user_exec() {
 	local user_groups=$(id -G "$user")
 	user_groups=${user_groups//\ /,}
 
-	# Always run from the user's home (or / as fallback) instead of the
+	# Always run / as the working directory instead of the
 	# caller's working directory, which the user may not be able to access
 	# (e.g. /root) and breaks tools like find. Pass absolute paths.
 	(
-		cd "$HOMEDIR/$user" 2> /dev/null || cd /
+		cd /
 		setpriv --groups "$user_groups" --reuid "$user" --regid "$user" -- "${@}"
 	)
+}
+
+# Usage: absolute_path VAR PATH
+# Store PATH in VAR, made absolute against the caller's working directory.
+# user_exec runs from /, so a relative path that was validated here would
+# otherwise point somewhere else. Symlinks are not resolved, so commands that
+# act on a link (rm, mv) still act on the link itself. Empty stays empty.
+# The result is assigned instead of printed: capturing it with $(...) would
+# strip trailing newlines and change which file the command acts on.
+absolute_path() {
+	local __abs_var="$1" __abs_path="$2" __abs_cwd
+	if [[ ! "$__abs_var" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || [[ "$__abs_var" == __abs_* ]]; then
+		echo "absolute_path: invalid variable name '$__abs_var'" >&2
+		return 1
+	fi
+	if [ -n "$__abs_path" ] && [[ "$__abs_path" != /* ]]; then
+		# Keep trailing newlines of the directory name: add a marker after
+		# pwd's own newline, then remove the marker and that one newline.
+		__abs_cwd=$(
+			pwd -P || exit
+			printf x
+		) || return 1
+		__abs_cwd=${__abs_cwd%x}
+		__abs_cwd=${__abs_cwd%$'\n'}
+		# Strip the trailing slash so running from / doesn't give //path
+		__abs_path="${__abs_cwd%/}/$__abs_path"
+	fi
+	printf -v "$__abs_var" '%s' "$__abs_path"
 }
 
 # Run a command as $user while the user owned directory DIR is temporarily
@@ -2615,4 +2660,20 @@ delete_chroot_jail() {
 	systemctl daemon-reload > /dev/null 2>&1
 	rm -r /srv/jail/$user/ > /dev/null 2>&1
 	rmdir /srv/jail/$user > /dev/null 2>&1
+}
+
+# Refresh cached Restic snapshot count in user.conf (best-effort; never fail backups/deletes)
+update_user_restic_snapshot_count() {
+	local target_user="$1"
+	local snapshots_json u_snapshots
+	if snapshots_json=$(restic --no-lock --repo "${REPO%/}/$target_user" --password-file "$USER_DATA/restic.conf" --json snapshots 2> /dev/null) \
+		&& u_snapshots=$(printf '%s' "$snapshots_json" | jq -er 'if type == "array" and all(.[]; type == "object" and (.id | type == "string")) then length else error("Invalid Restic snapshot list") end'); then
+		if grep -q "^U_BACKUPS_INCREMENTAL=" "$USER_DATA/user.conf"; then
+			update_user_value "$target_user" '$U_BACKUPS_INCREMENTAL' "$u_snapshots"
+		elif grep -q "^U_BACKUPS=" "$USER_DATA/user.conf"; then
+			sed -i "s/^U_BACKUPS=/U_BACKUPS_INCREMENTAL='$u_snapshots'\nU_BACKUPS=/" "$USER_DATA/user.conf"
+		else
+			echo "U_BACKUPS_INCREMENTAL='$u_snapshots'" >> "$USER_DATA/user.conf"
+		fi
+	fi
 }

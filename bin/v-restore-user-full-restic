@@ -54,7 +54,11 @@ if [ -n "$check_user" ]; then
 	fi
 	$BIN/v-add-user "$user" "$key" 'info@hestiacp.com'
 
-	echo "$key" > $USER_DATA/restic.conf
+	(
+		umask 077
+		echo "$key" > "$USER_DATA/restic.conf"
+	)
+	chmod 600 -- "$USER_DATA/restic.conf"
 
 	restic --repo "${REPO%/}/$user" --password-file $USER_DATA/restic.conf snapshots
 	if [ "$?" -ne 0 ]; then
@@ -113,6 +117,7 @@ echo "[ * ] Restore Mail domains"
 $BIN/v-restore-mail-domain-restic "$user" "$snapshot" '*'
 echo "[ * ] Restore Databases"
 $BIN/v-restore-database-restic "$user" "$snapshot" '*'
+db_restore_status=$?
 echo "[ * ] Restore Cronjobs"
 $BIN/v-restore-cron-job-restic "$user" "$snapshot"
 echo "[ * ] Restore user files"
@@ -152,6 +157,11 @@ $BIN/v-update-sys-ip-counters
 sed -i "/v-restore-user-full-restic '$user' /d" $HESTIA/data/queue/backup.pipe
 
 # Logging
+if [ "$db_restore_status" -ne 0 ]; then
+	$BIN/v-log-action "system" "Error" "Backup" "User restored, but restoring databases failed (User: $user, Snapshot: $snapshot)."
+	$BIN/v-log-action "$user" "Error" "Backup" "User restored, but restoring databases failed (User: $user, Snapshot: $snapshot)."
+	check_result "$db_restore_status" "User restored, but restoring databases failed"
+fi
 $BIN/v-log-action "system" "Info" "Backup" "Mail domain successfully restored (User: $user, Snapshot: $snapshot, Databse: $database)."
 $BIN/v-log-action "$user" "Info" "Backup" "Mail domain successfully restored (User: $user, Snapshot: $snapshot, Databse: $database)."
 log_event "$OK" "$ARGUMENTS"

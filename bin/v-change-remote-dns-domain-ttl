@@ -63,7 +63,7 @@ for cluster in $(grep "SUSPENDED='no'" $HESTIA/conf/dns-cluster.conf); do
 		cluster_cmd v-insert-dns-domain $DNS_USER "$str" $HOSTNAME $flush 'no'
 		check_result $? "$HOST connection failed" "$E_CONNECT"
 
-		cluster_cmd v-rebuild-dns-domain $DNS_USER $domain 'yes' 'no'
+		cluster_cmd v-rebuild-dns-domain $DNS_USER $domain '' 'no'
 		check_result $? "$HOST connection failed" "$E_CONNECT"
 
 		rndc notify $domain > /dev/null 2>&1
@@ -72,7 +72,7 @@ for cluster in $(grep "SUSPENDED='no'" $HESTIA/conf/dns-cluster.conf); do
 		check_result $? "$HOST connection failed (sync)" "$E_CONNECT"
 
 		# Rebuilding dns zone
-		cluster_cmd v-rebuild-dns-domain "$DNS_USER" "$domain" 'yes' 'no'
+		cluster_cmd v-rebuild-dns-domain "$DNS_USER" "$domain" '' 'no'
 		check_result $? "$HOST connection failed (rebuild)" "$E_CONNECT"
 	fi
 done

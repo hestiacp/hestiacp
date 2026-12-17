@@ -67,6 +67,7 @@ case $TYPE in
 	mysql) import_mysql_database "$dump" ;;
 	pgsql) import_pgsql_database "$dump" ;;
 esac
+check_result $? "Import of database $database failed" "$E_DB"
 
 #----------------------------------------------------------#
 #                       Hestia                             #

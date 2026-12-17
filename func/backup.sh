@@ -48,9 +48,65 @@ local_backup() {
 }
 
 # FTP Functions
+# Allow the ftp client (tnftp AppArmor profile) to read/write a backup folder.
+# Returns 0 if the rules are in place, 1 if there was a problem.
+# Set TNFTP_PROFILE or TNFTP_LOCAL to use other files.
+add_tnftp_apparmor_rules() {
+	local profile="${TNFTP_PROFILE:-/etc/apparmor.d/tnftp}"
+	local rules_file="${TNFTP_LOCAL:-/etc/apparmor.d/local/tnftp}"
+	local dir rule missing=''
+	local -a rules
+
+	# Nothing to do if this system has no tnftp profile
+	[ -f "$profile" ] || return 0
+
+	# AppArmor checks the real path, so symlinks must be resolved
+	dir=$(readlink -f -- "${1:-/backup}")
+	dir="${dir%/}"
+	# Never give access to the whole system
+	if [ -z "$dir" ]; then
+		echo "[ ! ] Backup folder '$1' is not valid, AppArmor rules for tnftp not added" >&2
+		return 1
+	fi
+
+	if ! grep -qE '^[[:space:]]*#?include[[:space:]]+(if[[:space:]]+exists[[:space:]]+)?[<"](/etc/apparmor\.d/)?local/tnftp[>"]' "$profile"; then
+		echo "[ ! ] $profile does not include local/tnftp, AppArmor rules not added" >&2
+		return 1
+	fi
+
+	# Escape the characters that are special in AppArmor paths
+	dir=$(printf '%s' "$dir" | sed 's/[][{}*?^"\]/\\&/g')
+	rules=("\"$dir/\" r," "\"$dir/**\" rw,")
+
+	for rule in "${rules[@]}"; do
+		grep -qsxF -- "$rule" "$rules_file" || missing='yes'
+	done
+	[ -n "$missing" ] || return 0
+
+	echo "[ + ] Adding AppArmor rules for ftp backups"
+	mkdir -p "$(dirname "$rules_file")"
+	{
+		# Don't join our first line to a last line without line break
+		if [ -s "$rules_file" ] && [ -n "$(tail -c1 "$rules_file")" ]; then
+			echo
+		fi
+		echo "# Configuration added by Hestia"
+		printf '%s\n' "${rules[@]}"
+	} >> "$rules_file" || return 1
+
+	# If AppArmor is off, the rules are loaded when it is turned on
+	if [ "$(cat /sys/module/apparmor/parameters/enabled 2> /dev/null)" = 'Y' ] \
+		&& ! apparmor_parser -r "$profile" > /dev/null; then
+		echo "[ ! ] Could not reload the AppArmor profile $profile" >&2
+		return 1
+	fi
+}
+
 # Defining ftp command function
+# Run the ftp client as hestiaweb: with AppArmor enabled the ftp client is
+# not allowed to open backup archives (owned by hestiaweb) when run as root.
 ftpc() {
-	/usr/bin/ftp -np $HOST $PORT << EOF
+	runuser -u hestiaweb -- /usr/bin/ftp -np $HOST $PORT << EOF
     quote USER $USERNAME
     quote PASS $PASSWORD
     binary
@@ -156,6 +212,8 @@ ftp_backup() {
 	else
 		cd $tmpdir
 		tar -cf $BACKUP/$user.$backup_new_date.tar .
+		chmod 640 $BACKUP/$user.$backup_new_date.tar
+		chown "hestiaweb":"$user" $BACKUP/$user.$backup_new_date.tar
 		cd $BACKUP/
 		if [ -z $BPATH ]; then
 			ftpc "put $user.$backup_new_date.tar"
@@ -172,12 +230,28 @@ ftp_download() {
 	if [ -z "$PORT" ]; then
 		PORT='21'
 	fi
-	cd $BACKUP
+	# ftp runs as hestiaweb, which can't write to $BACKUP directly
+	local ftp_tmpdir
+	if ! ftp_tmpdir=$(mktemp -p "$BACKUP" -d); then
+		echo "Error: can't create a temporary folder in $BACKUP"
+		return "$E_NOTEXIST"
+	fi
+	if ! chown hestiaweb:hestiaweb "$ftp_tmpdir" || ! cd "$ftp_tmpdir"; then
+		rm -rf "$ftp_tmpdir"
+		return "$E_NOTEXIST"
+	fi
 	if [ -z $BPATH ]; then
 		ftpc "get $1"
 	else
 		ftpc "cd $BPATH" "get $1"
 	fi
+	cd "$BACKUP"
+	# hestiaweb owns this folder, so don't trust links in it
+	if [ -f "$ftp_tmpdir/$1" ] && [ ! -L "$ftp_tmpdir/$1" ]; then
+		chmod 640 "$ftp_tmpdir/$1"
+		mv "$ftp_tmpdir/$1" "$BACKUP/$1"
+	fi
+	rm -rf "$ftp_tmpdir"
 }
 
 #FTP Delete function

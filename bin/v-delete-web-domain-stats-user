@@ -46,14 +46,25 @@ check_hestia_demo_mode
 #                       Action                             #
 #----------------------------------------------------------#
 
-# Deleting statistic dir
+# Deleting statistic files
+# The stats directory is inside the user-owned domain directory, so the user can
+# replace it with a symlink at any time. Verify it component by component before
+# removing anything from it, and remove the entries from inside the verified
+# directory, so a link planted there can never redirect the removal.
 stats_dir="$HOMEDIR/$user/web/$domain/stats"
-rm -f "$stats_dir/.htpasswd"
-rm -f "$stats_dir/.htaccess"
+if [ -e "$stats_dir" ] || [ -L "$stats_dir" ]; then
+	(
+		cd_user_dir "$user" "web/$domain/stats" \
+			|| check_result "$E_FORBIDEN" "$stats_dir is not a directory or is a symlink"
+		rm -f -- ./.htpasswd ./.htaccess
+		if [ "$WEB_SYSTEM" = 'nginx' ]; then
+			rm -f -- ./auth.conf
+		fi
+	) || exit $?
+fi
 
 # Deleting nginx auth config
 if [ "$WEB_SYSTEM" = 'nginx' ]; then
-	rm -f $stats_dir/auth.conf 2> /dev/null
 	$BIN/v-restart-web "$restart"
 	check_result $? "Web restart failed" > /dev/null
 fi

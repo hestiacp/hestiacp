@@ -1,12 +1,12 @@
 Source: hestia-php
 Package: hestia-php
 Priority: optional
-Version: 8.5.13
+Version: 8.5.14
 Section: admin
 Maintainer: HestaCP <info@hestiacp.com>
 Homepage: https://www.hestiacp.com
 Architecture: amd64
-Depends: hestia, unzip, @LIBZIP_DEP@, @ONIG_DEP@
+Depends: hestia, unzip@LIB_DEPS@
 Description: hestia php-fpm
  hestia is an open source hosting control panel.
  hestia has a clean and focused interface without the clutter.

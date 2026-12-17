@@ -90,3 +90,24 @@ html {
 		border-bottom: 1px solid var(--vp-c-divider);
 	}
 }
+
+/* GitHub stars button: rendered in the nav-bar-content-after slot, shown right after the dark/light toggle */
+.VPNavBar .content-body > .GitHubStars {
+	order: 1;
+}
+
+.VPNavBar .content-body > .social-links,
+.VPNavBar .content-body > .extra,
+.VPNavBar .content-body > .hamburger {
+	order: 2;
+}
+
+/* The button brings its own divider, so drop the one between the toggle and the social icons */
+.VPNavBar .content-body > .appearance + .social-links::before {
+	display: none;
+}
+
+/* The button replaces the plain GitHub icon in the top bar (the mobile menu keeps it) */
+.VPNavBarSocialLinks a[href="https://github.com/hestiacp/hestiacp"] {
+	display: none;
+}

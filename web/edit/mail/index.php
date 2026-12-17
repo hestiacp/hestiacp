@@ -144,6 +144,16 @@ if (!empty($_GET["domain"]) && !empty($_GET["account"])) {
 	$v_autoreply = $data[$v_account]["AUTOREPLY"];
 	$v_suspended = $data[$v_account]["SUSPENDED"];
 	$v_webmail_alias = $data[$v_account]["WEBMAIL_ALIAS"];
+
+	// The webmail link depends on the mail domain
+	exec(
+		HESTIA_CMD . "v-list-mail-domain " . $user . " " . quoteshellarg($v_domain) . " json",
+		$output,
+		$return_var,
+	);
+	$mail_domain = json_decode(implode("", $output), true);
+	unset($output);
+	$v_webmail_url = get_mail_domain_webmail_url($mail_domain[$v_domain] ?? []);
 	if (empty($v_send_email)) {
 		$v_send_email = "";
 	}

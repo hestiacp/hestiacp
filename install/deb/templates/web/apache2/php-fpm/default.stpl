@@ -34,6 +34,9 @@
     <FilesMatch \.php$>
         SetHandler "proxy:%backend_lsnr%|fcgi://localhost"
     </FilesMatch>
+    # Never matches a request; defines a worker that binds every fcgi:// URL
+    # in this vhost to the domain's own pool (needs Apache >= 2.4.63)
+    ProxyPassMatch "^(?!)(.*)$" "%backend_lsnr%|fcgi://$1"
     SetEnvIf Authorization .+ HTTP_AUTHORIZATION=$0
 
     IncludeOptional %home%/%user%/conf/web/%domain%/%web_system%.ssl.conf_*

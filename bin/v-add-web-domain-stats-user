@@ -53,20 +53,39 @@ stats_dir="$HOMEDIR/$user/web/$domain/stats"
 conf_dir="$HOMEDIR/$user/conf/web"
 
 # Adding htaccess file
+# The stats directory is inside the user-owned domain directory, so the user can
+# replace it with a symlink at any time. Verify it component by component and
+# write as the user, the way v-update-web-domain-stat does, so a link planted
+# there can never redirect a root write.
+groups=$(groups "$user" | cut -f 3 -d ' ')
+(cd_user_dir "$user" "web/$domain/stats" && chown -R --no-dereference "$user:$groups" -- .) \
+	|| check_result "$E_FORBIDEN" "$stats_dir is not a directory or is a symlink"
+stats_mode=$(user_exec stat -c '%a' -- "$stats_dir")
+user_exec chmod u+w -- "$stats_dir"
+
 if [ "$WEB_SYSTEM" = 'nginx' ]; then
-	echo "auth_basic \"Web Statistics\";" > $stats_dir/auth.conf
-	echo "auth_basic_user_file $stats_dir/.htpasswd;" >> $stats_dir/auth.conf
+	printf 'auth_basic "Web Statistics";\n' | user_exec tee -- "$stats_dir/auth.conf" > /dev/null \
+		|| check_result "$E_FORBIDEN" "Unable to write $stats_dir/auth.conf"
+	printf 'auth_basic_user_file %s/.htpasswd;\n' "$stats_dir" \
+		| user_exec tee -a -- "$stats_dir/auth.conf" > /dev/null \
+		|| check_result "$E_FORBIDEN" "Unable to write $stats_dir/auth.conf"
 else
-	echo "AuthUserFile $stats_dir/.htpasswd" > $stats_dir/.htaccess
-	echo "AuthName \"Web Statistics\"" >> $stats_dir/.htaccess
-	echo "AuthType Basic" >> $stats_dir/.htaccess
-	echo "Require valid-user" >> $stats_dir/.htaccess
+	printf 'AuthUserFile %s/.htpasswd\n' "$stats_dir" | user_exec tee -- "$stats_dir/.htaccess" > /dev/null \
+		|| check_result "$E_FORBIDEN" "Unable to write $stats_dir/.htaccess"
+	printf 'AuthName "Web Statistics"\n' | user_exec tee -a -- "$stats_dir/.htaccess" > /dev/null \
+		|| check_result "$E_FORBIDEN" "Unable to write $stats_dir/.htaccess"
+	printf 'AuthType Basic\n' | user_exec tee -a -- "$stats_dir/.htaccess" > /dev/null \
+		|| check_result "$E_FORBIDEN" "Unable to write $stats_dir/.htaccess"
+	printf 'Require valid-user\n' | user_exec tee -a -- "$stats_dir/.htaccess" > /dev/null \
+		|| check_result "$E_FORBIDEN" "Unable to write $stats_dir/.htaccess"
 fi
 
 # Generating htaccess user and password
 salt=$(generate_password "$PW_MATRIX" "8")
 stats_pass=$($BIN/v-generate-password-hash md5 $salt $password)
-echo "$stats_user:$stats_pass" > $stats_dir/.htpasswd
+printf '%s:%s\n' "$stats_user" "$stats_pass" | user_exec tee -- "$stats_dir/.htpasswd" > /dev/null \
+	|| check_result "$E_FORBIDEN" "Unable to write $stats_dir/.htpasswd"
+user_exec chmod "$stats_mode" -- "$stats_dir"
 
 #----------------------------------------------------------#
 #                       Hestia                             #

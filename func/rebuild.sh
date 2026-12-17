@@ -62,6 +62,9 @@ rebuild_user_conf() {
 	if [ -z "${RATE_LIMIT+x}" ]; then
 		sed -i "/MAIL_ACCOUNTS/a RATE_LIMIT='200'" $USER_DATA/user.conf
 	fi
+	if [ -z "${U_BACKUPS_INCREMENTAL+x}" ]; then
+		sed -i "/^U_BACKUPS=/a U_BACKUPS_INCREMENTAL='0'" "$USER_DATA/user.conf"
+	fi
 	# Run template trigger
 	if [ -x "$HESTIA/data/packages/$PACKAGE.sh" ]; then
 		$HESTIA/data/packages/$PACKAGE.sh "$user" "$CONTACT" "$NAME"
@@ -239,6 +242,18 @@ rebuild_web_domain_conf() {
 	get_domain_values 'web'
 	is_ip_valid $IP
 	prepare_web_domain_values
+
+	# Skip only this domain if its PHP-FPM pool is missing. The subshell keeps
+	# check_result from ending the rebuild of the user's other domains.
+	(
+		check_web_backend "$WEB_SYSTEM" "$TPL.tpl"
+		[ "$SSL" = 'yes' ] && check_web_backend "$WEB_SYSTEM" "$TPL.stpl"
+		if [ -n "$PROXY_SYSTEM" ] && [ -n "$PROXY" ]; then
+			check_web_backend "$PROXY_SYSTEM" "$PROXY.tpl"
+			[ "$SSL" = 'yes' ] && check_web_backend "$PROXY_SYSTEM" "$PROXY.stpl"
+		fi
+		exit 0
+	) || return $?
 
 	# Remove old web configuration files
 	if [ -f /etc/$WEB_SYSTEM/conf.d/$domain.conf ]; then
@@ -752,9 +767,9 @@ rebuild_mail_domain_conf() {
 			fi
 			dovecot_version="$(dovecot --version | cut -f -2 -d .)"
 			if [[ "$dovecot_version" = "2.4" ]]; then
-				str="$account:$MD5:$user:mail::$HOMEDIR/$user/mail/$domain/$account:${QUOTA}:userdb_quota_storage_size=${QUOTA}M"
+				str="$account:$MD5:$user:mail::$HOMEDIR/$user/mail/$domain_idn/$account:${QUOTA}:userdb_quota_storage_size=${QUOTA}M"
 				echo $str >> $HOMEDIR/$user/conf/mail/$domain/passwd
-				userstr="$account:$account:$user:mail:$HOMEDIR/$user/mail/$domain/$account"
+				userstr="$account:$account:$user:mail:$HOMEDIR/$user/mail/$domain_idn/$account"
 				echo $userstr >> $HOMEDIR/$user/conf/mail/$domain/accounts
 			else
 				str="$account:$MD5:$user:mail::$HOMEDIR/$user:${QUOTA}:userdb_quota_rule=*:storage=${QUOTA}M"
@@ -792,14 +807,7 @@ rebuild_mail_domain_conf() {
 	# Set permissions and ownership
 	if [[ "$MAIL_SYSTEM" =~ exim ]]; then
 		chmod 660 $USER_DATA/mail/$domain.*
-		chmod 771 $HOMEDIR/$user/conf/mail/$domain
-		chmod 660 $HOMEDIR/$user/conf/mail/$domain/*
-		chmod 771 /etc/$MAIL_SYSTEM/domains/$domain_idn
-		chown -R $MAIL_USER:mail $HOMEDIR/$user/conf/mail/$domain
-		if [ "$IMAP_SYSTEM" = "dovecot" ]; then
-			chown -R dovecot:mail $HOMEDIR/$user/conf/mail/$domain/passwd
-		fi
-		chown $MAIL_USER:mail $HOMEDIR/$user/conf/mail/$domain/accounts
+		set_mail_domain_conf_permissions
 	fi
 
 	# Add missing SSL configuration flags to existing domains
@@ -841,7 +849,10 @@ rebuild_mail_domain_conf() {
 
 # Rebuild MySQL
 rebuild_mysql_database() {
+	local db_grant
 	mysql_connect $HOST
+	db_grant=$(mysql_grant_db_name "$DB")
+	check_result $? "Unable to determine grant syntax for database $DB"
 	mysql_query "CREATE DATABASE \`$DB\` CHARACTER SET $CHARSET" > /dev/null
 	if [ "$mysql_fork" = "mysql" ]; then
 		# mysql
@@ -885,9 +896,9 @@ rebuild_mysql_database() {
 			fi
 		fi
 	fi
-	mysql_revoke_legacy_db_grants "$DB" "$DBUSER"
-	mysql_query "GRANT ALL ON \`$(mysql_grant_db_name "$DB")\`.* TO \`$DBUSER\`@\`%\`" > /dev/null
-	mysql_query "GRANT ALL ON \`$(mysql_grant_db_name "$DB")\`.* TO \`$DBUSER\`@localhost" > /dev/null
+	mysql_revoke_obsolete_db_grants "$DB" "$DBUSER" "$db_grant"
+	mysql_query "GRANT ALL ON \`$db_grant\`.* TO \`$DBUSER\`@\`%\`" > /dev/null
+	mysql_query "GRANT ALL ON \`$db_grant\`.* TO \`$DBUSER\`@localhost" > /dev/null
 	mysql_query "$query" > /dev/null
 	if [ ! -z "$query2" ]; then
 		mysql_query "$query2" > /dev/null
@@ -949,17 +960,12 @@ rebuild_pgsql_database() {
 # Import MySQL dump
 import_mysql_database() {
 
-	host_str=$(grep "HOST='$HOST'" $HESTIA/conf/mysql.conf)
-	parse_object_kv_list "$host_str"
-	if [ -z $HOST ] || [ -z $USER ] || [ -z $PASSWORD ]; then
-		echo "Error: mysql config parsing failed"
-		log_event "$E_PARSING" "$ARGUMENTS"
-		exit "$E_PARSING"
-	fi
+	# Validates host config and writes credentials to $mycnf
+	mysql_connect "$HOST"
 	if [ -f '/usr/bin/mariadb' ]; then
-		mariadb -h $HOST -u $USER -p$PASSWORD $DB < $1 > /dev/null 2>&1
+		mariadb --defaults-file="$mycnf" --binary-mode "$DB" < "$1" > /dev/null 2>&1
 	else
-		mysql -h $HOST -u $USER -p$PASSWORD $DB < $1 > /dev/null 2>&1
+		mysql --defaults-file="$mycnf" --binary-mode "$DB" < "$1" > /dev/null 2>&1
 	fi
 
 }
@@ -979,5 +985,37 @@ import_pgsql_database() {
 		exit "$E_PARSING"
 	fi
 
-	psql -h $HOST -U $USER -p $PORT $DB < $1 > /dev/null 2>&1
+	# psql returns 0 on SQL errors. ON_ERROR_STOP can't be used, as our dumps start
+	# with DROP statements (pg_dump -c) that always fail on a new database.
+	LC_ALL=C psql -X -v VERBOSITY=verbose -v ECHO=errors \
+		-h "$HOST" -U "$USER" -p "$PORT" "$DB" < "$1" 2>&1 > /dev/null | check_pgsql_import_errors
+	local status=("${PIPESTATUS[@]}")
+	[ "${status[0]}" -eq 0 ] && [ "${status[1]}" -eq 0 ]
+}
+
+# Read the errors of psql (VERBOSITY=verbose, ECHO=errors) from stdin and fail on
+# any SQL error, except for:
+# - DROP statements for objects that do not exist
+# - SET of a parameter that is unknown to an older server
+check_pgsql_import_errors() {
+	awk '
+		# The severity can be translated by the server, so match on the SQLSTATE
+		/^[^ ]+ ?:  [0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z]: / {
+			match($0, /:  [0-9A-Z]/)
+			state = substr($0, RSTART + 3, 5)
+			# Notices and warnings
+			if (state ~ /^0[01]/) next
+			if (code != "") failed = 1
+			code = state
+			next
+		}
+		/^STATEMENT:  / && code != "" {
+			sub(/^STATEMENT:  /, "")
+			missing = (code ~ /^(42P01|42703|42704|42883|3F000)$/)
+			cleanup = ($0 ~ /^DROP / || $0 ~ /^ALTER .* (DROP (CONSTRAINT|DEFAULT)|DETACH PARTITION) ?/)
+			if (!(missing && cleanup) && !(code == "42704" && $0 ~ /^SET /)) failed = 1
+			code = ""
+		}
+		END { exit (failed || code != "") }
+	'
 }

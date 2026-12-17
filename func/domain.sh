@@ -112,6 +112,9 @@ prepare_web_backend() {
 	# Accept first function argument as backend template otherwise fallback to $template global variable
 	local backend_template=${1:-$template}
 
+	# Never keep the listener of a previously prepared domain
+	backend_lsnr=''
+
 	pool=$(find -L /etc/php/ -name "$domain.conf" -exec dirname {} \;)
 	# Check if multiple-PHP installed
 	regex="socket-(\d+)_(\d+)"
@@ -243,8 +246,27 @@ prepare_web_domain_values() {
 	fi
 }
 
+# Set WEBTPL_LOCATION to the folder of template $2 for web system $1 and fail if
+# the template needs a PHP-FPM listener while the domain has no pool. An empty
+# %backend_lsnr% is a syntax error that keeps the whole web server from starting.
+check_web_backend() {
+	WEBTPL_LOCATION="$WEBTPL/$1"
+	if [ "$1" != "$PROXY_SYSTEM" ] && [ -n "$WEB_BACKEND" ] && [ -d "$WEBTPL_LOCATION/$WEB_BACKEND" ]; then
+		if [ -f "$WEBTPL_LOCATION/$WEB_BACKEND/$2" ]; then
+			# check for backend specific template
+			WEBTPL_LOCATION="$WEBTPL/$1/$WEB_BACKEND"
+		fi
+	fi
+
+	if [ -z "$backend_lsnr" ] && grep -qs '%backend_lsnr%' "$WEBTPL_LOCATION/$2"; then
+		check_result "$E_NOTEXIST" "php-fpm pool for $domain doesn't exist"
+	fi
+}
+
 # Add web config
 add_web_config() {
+	check_web_backend "$1" "$2"
+
 	# Check if folder already exists
 	if [ ! -d "$HOMEDIR/$user/conf/web/$domain" ]; then
 		mkdir -p "$HOMEDIR/$user/conf/web/$domain/"
@@ -257,14 +279,6 @@ add_web_config() {
 
 	domain_idn=$domain
 	format_domain_idn
-
-	WEBTPL_LOCATION="$WEBTPL/$1"
-	if [ "$1" != "$PROXY_SYSTEM" ] && [ -n "$WEB_BACKEND" ] && [ -d "$WEBTPL_LOCATION/$WEB_BACKEND" ]; then
-		if [ -f "$WEBTPL_LOCATION/$WEB_BACKEND/$2" ]; then
-			# check for backend specific template
-			WEBTPL_LOCATION="$WEBTPL/$1/$WEB_BACKEND"
-		fi
-	fi
 
 	# Note: Removing or renaming template variables will lead to broken custom templates.
 	#   -If possible custom templates should be automatically upgraded to use the new format
@@ -499,53 +513,55 @@ is_dns_domain_new() {
 	fi
 }
 
-# Safely parse KEY='value' pairs from dns.conf lines without using eval
-parse_dns_record_line() {
-	local line="$1"
-	local json
-
-	json=$(
-		$HESTIA_PHP -- "$line" << 'EOPHP'
+# Safely parse KEY='value' pairs of all records in a dns.conf file without
+# using eval. One PHP call for the whole file: prints RECORD, TYPE, PRIORITY,
+# VALUE, SUSPENDED, TIME, DATE and TTL of every record, each field terminated
+# by a NUL byte.
+parse_dns_records_file() {
+	$HESTIA_PHP -- "$1" << 'EOPHP'
 <?php
-$line = $argv[1];
+$file = $argv[1];
 $allowed_keys = array('ID','RECORD','TYPE','PRIORITY','VALUE','SUSPENDED','TIME','DATE','TTL');
+$fields = array('RECORD','TYPE','PRIORITY','VALUE','SUSPENDED','TIME','DATE','TTL');
 $pattern = "/([A-Za-z](?:[A-Za-z0-9_]{0,64}[A-Za-z])?)='([^']*)'/";
 
-$matches = [];
-if (!preg_match_all($pattern, $line, $matches, PREG_SET_ORDER)) {
-	fwrite(STDERR, "no key/value pairs");
+$lines = file($file, FILE_IGNORE_NEW_LINES);
+if ($lines === false) {
+	fwrite(STDERR, "could not read $file");
 	exit(1);
 }
 
-$remainder = trim(preg_replace($pattern, '', $line));
-if ($remainder !== '') {
-	fwrite(STDERR, "leftover content");
-	exit(1);
-}
-
-$result = [];
-foreach ($matches as $match) {
-	[, $key, $value] = $match;
-	if (!in_array($key, $allowed_keys, true)) {
-		fwrite(STDERR, "invalid key $key");
+$output = '';
+foreach ($lines as $line) {
+	$matches = [];
+	if (strpos($line, "\0") !== false || !preg_match_all($pattern, $line, $matches, PREG_SET_ORDER)) {
+		fwrite(STDERR, "no key/value pairs in line: $line");
 		exit(1);
 	}
-	$result[$key] = $value;
+
+	$remainder = trim(preg_replace($pattern, '', $line));
+	if ($remainder !== '') {
+		fwrite(STDERR, "leftover content in line: $line");
+		exit(1);
+	}
+
+	$result = [];
+	foreach ($matches as $match) {
+		[, $key, $value] = $match;
+		if (!in_array($key, $allowed_keys, true)) {
+			fwrite(STDERR, "invalid key $key in line: $line");
+			exit(1);
+		}
+		$result[$key] = $value;
+	}
+
+	foreach ($fields as $field) {
+		$output .= ($result[$field] ?? '') . "\0";
+	}
 }
 
-echo json_encode($result, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+echo $output;
 EOPHP
-	)
-	check_result $? "invalid dns record format in $USER_DATA/dns/$domain.conf line: $line" $E_INVALID
-
-	RECORD=$(jq -r '.RECORD // empty' <<< "$json")
-	TYPE=$(jq -r '.TYPE // empty' <<< "$json")
-	PRIORITY=$(jq -r '.PRIORITY // empty' <<< "$json")
-	VALUE=$(jq -r '.VALUE // empty' <<< "$json")
-	SUSPENDED=$(jq -r '.SUSPENDED // empty' <<< "$json")
-	TIME=$(jq -r '.TIME // empty' <<< "$json")
-	DATE=$(jq -r '.DATE // empty' <<< "$json")
-	TTL=$(jq -r '.TTL // empty' <<< "$json")
 }
 
 # Update domain zone
@@ -586,9 +602,17 @@ update_domain_zone() {
                                             3600 )
 " > "$zn_conf"
 
-	while IFS= read -r line; do
-		unset TTL RECORD TYPE PRIORITY VALUE SUSPENDED TIME DATE
-		parse_dns_record_line "$line"
+	local records_tmp
+	records_tmp=$(mktemp)
+	if ! parse_dns_records_file "$USER_DATA/dns/$domain.conf" > "$records_tmp"; then
+		rm -f "$records_tmp"
+		check_result "$E_INVALID" "invalid dns record format in $USER_DATA/dns/$domain.conf"
+	fi
+
+	while IFS= read -r -d '' RECORD && IFS= read -r -d '' TYPE \
+		&& IFS= read -r -d '' PRIORITY && IFS= read -r -d '' VALUE \
+		&& IFS= read -r -d '' SUSPENDED && IFS= read -r -d '' TIME \
+		&& IFS= read -r -d '' DATE && IFS= read -r -d '' TTL; do
 
 		# inherit zone TTL if record lacks explicit TTL value
 		[ -z "$TTL" ] && TTL="$zone_ttl"
@@ -631,7 +655,8 @@ update_domain_zone() {
 			value_for_zone=${VALUE//%quote%/\'}
 			printf "%s\t%s\tIN\t%s\t%s\t%s\n" "$RECORD" "$TTL" "$TYPE" "$PRIORITY" "$value_for_zone" >> "$zn_conf"
 		fi
-	done < "$USER_DATA/dns/$domain.conf"
+	done < "$records_tmp"
+	rm -f "$records_tmp"
 }
 
 # Update zone serial
@@ -921,6 +946,49 @@ del_mail_ssl_certificates() {
 	rm -f $HOMEDIR/$user/conf/mail/$domain/ssl/*
 }
 
+# Set owner and permissions of the exim configuration directory of a mail domain
+# ($HOMEDIR/$user/conf/mail/$domain). Only root may add files to it: the web server
+# includes the webmail configuration from this directory as root, and dovecot runs
+# the mail processes of every user with group mail. exim, dovecot and the mail
+# processes only read here.
+# Mode 751 and not 750: a dovecot configuration without "extra_groups = mail" opens
+# passwd as its owner and only passes through the directory.
+set_mail_domain_conf_permissions() {
+	local mail_user="$MAIL_USER" owner
+	local -a owners=(-user root)
+	if [ -z "$mail_user" ]; then
+		mail_user='exim'
+		if [ "$MAIL_SYSTEM" = 'exim4' ]; then
+			mail_user='Debian-exim'
+		fi
+	fi
+	# find stops with an error on a user name that doesn't exist
+	for owner in "$mail_user" dovecot; do
+		if id -u "$owner" > /dev/null 2>&1; then
+			owners+=(-o -user "$owner")
+		fi
+	done
+
+	(
+		# Work in the directory itself, so nothing here follows a link
+		cd_user_dir "$user" "conf/mail/$domain" || exit $?
+		chown root:mail . || exit 1
+		chmod 751 . || exit 1
+		# Files of any other owner were not created by Hestia and are left as
+		# they are
+		find . -maxdepth 1 -type f ! -name '*.conf*' \( "${owners[@]}" \) \
+			-exec chown -h "$mail_user:mail" {} + -exec chmod 640 {} +
+		# The webmail configuration (*.conf*) is read by the web server only.
+		# Older versions gave custom files (*.conf_*) to the mail user on a
+		# rebuild, writable by group mail.
+		find . -maxdepth 1 -type f -name '*.conf*' \( "${owners[@]}" \) \
+			-exec chown -h root {} + -exec chmod go-w {} +
+		if [ "$IMAP_SYSTEM" = 'dovecot' ] && [ -f ./passwd ] && [ ! -L ./passwd ]; then
+			chown -h dovecot:mail ./passwd
+		fi
+	)
+}
+
 # Add webmail config
 add_webmail_config() {
 	mkdir -p "$HOMEDIR/$user/conf/mail/$domain"
@@ -1203,14 +1271,14 @@ process_http2_directive() {
 				sed -i "s/$old_param/$new_param/" "$1"
 			done < <(grep -E "listen.*(\bssl\b(\s|.+){1,}\bhttp2\b|\bhttp2\b(\s|.+){1,}\bssl\b).*;" "$1")
 		else
-			listen_ssl="$(grep -E "listen.*\s\bssl\b(?:\s)*.*;" "$1")"
+			listen_ssl="$(grep -E "listen.*\s\bssl\b\s*.*;" "$1")"
 			listen_http2="$(grep -E "listen.*(\bssl\b(\s|.+){1,}\bhttp2\b|\bhttp2\b(\s|.+){1,}\bssl\b).*;" "$1")"
 
 			if [ -n "$listen_ssl" ] && [ -z "$listen_http2" ]; then
 				while IFS= read -r old_param; do
 					new_param="$(echo "$old_param" | sed 's/\sssl/ ssl http2/')"
 					sed -i "s/$old_param/$new_param/" "$1"
-				done < <(grep -E "listen.*\s\bssl\b(?:\s)*.*;" "$1")
+				done < <(grep -E "listen.*\s\bssl\b\s*.*;" "$1")
 			fi
 		fi
 	fi

@@ -2,6 +2,89 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.10.11] - Service Release
+
+### Security
+
+- Isolate PHP-FPM pools from each other: OPcache is separated per pool, sockets belong to `www-data`, and Apache2 keeps PHP handlers set in `.htaccess` on the domain's own pool (Apache2 2.4.63 or newer). The `www` pool used by phpMyAdmin, phpPgAdmin and webmail is restricted with `open_basedir`, private temporary and session folders and OPcache turned off. On servers with nginx, these tools are now served by nginx only. The upgrade rebuilds all users and rotates the phpMyAdmin SSO keys and the phpMyAdmin, Roundcube and SnappyMail secrets. It warns when Apache2 is older than 2.4.63 or when custom templates lack the new isolation
+- Fail when a web template needs a PHP-FPM pool that the domain doesn't have, instead of reusing the socket of the previously processed domain. Suspending and unsuspending a domain recreates a missing pool first
+- Make the mail domain configuration folder (`conf/mail/<domain>`) writable by root only. The upgrade fixes the permissions of existing mail domains and moves web server configuration files with another owner to the upgrade backup
+- Refuse line breaks and tabs in access key and firewall rule comments, and only read `KEY=value` lines from configuration files, so a comment can no longer add settings. The upgrade warns about access keys with a comment of several lines
+- Write the web statistics password files as the user, so a symlink in the `stats` folder can no longer redirect a write by root
+- Deny direct Apache access to files and URL paths beginning with `.env`; nginx already blocks them on the public ports, but the Apache backend could expose them when reached directly
+- Restrict the permissions of the Restic staging folder and configuration files, which hold password hashes, private keys and database dumps
+- Validate the backup file name in `v-restore-user`, `v-schedule-user-restore` and the backup download page #5967
+- Validate the access key ID and IP address before writing them to `auth.log`, so failed logins can no longer add lines to the log
+- Pass the MySQL root password through a configuration file instead of the command line when restoring databases
+- Don't follow redirects when the quick installers download files
+- Verify the SHA-512 checksum of WP-CLI in `v-add-user-wp-cli`, and never run the WP-CLI installer as root #6092
+- Write `.bash_aliases` and create the Composer folder as the user in `v-add-user-wp-cli`, `v-add-user-composer` and `v-change-user-php-cli`, falling back to root only when the home folder belongs to root #6095 #6103
+- Disable the legacy API on new installations. The upgrade warns servers in a DNS cluster that user/password and `v-generate-api-key` authentication will be removed in 1.11 #6149
+- Update hestia-nginx to 1.30.9 #6146
+- Update OpenSSL to 3.5.10 in hestia-nginx #6105
+
+### Features
+
+- Add `v-list-sys-inventory`: lists all users with their package, suspension status and disk usage, and their web, mail and DNS domains and databases in one call #6152
+- Add `v-list-sys-mail-queue` to list the mail queue. `v-delete-sys-mail-queue` now also deletes single messages, frozen bounces (`bounces`) or the whole queue (`all`) #6153
+- Add sorting and search to the backup and incremental backup lists, deletion of single snapshots, and a snapshot counter in the top menu #5970
+- Email the administrator when Let's Encrypt certificates fail to renew, with one summary per run #6124
+- Add an optional layout (`data/templates/email/layout.html`) that is put around every email Hestia sends #6114
+- Allow DNSSEC without a DNS cluster #6084
+- Build sodium, pgsql, bz2, zlib and gd into hestia-php #6137
+- Offer Arabic in the WordPress quick installer #6100
+- Upgrade rclone during the Hestia upgrade #6083
+- Add per-package revision numbers to the package build scripts #6020
+
+### Changes
+
+- Answer `503` with a `Retry-After` header for suspended web domains #6160
+- Use HTML as the default compose mode in Roundcube #6151
+- Spread the daily Hestia automatic update between 01:00 and 06:55 instead of running it at 04:41 on every server. The upgrade only moves jobs that still use the old default time #6067
+- Reload nginx instead of restarting it when web domains are added or deleted, so the panel no longer disconnects #6061
+- Reload bind instead of restarting it on DNS cluster secondaries #6026
+- Speed up writing DNS zones and listing DNS records, which took several seconds on large zones #6086
+- Don't send auto-replies to bounces, mailing lists, bulk mail, spam and other auto-replies (RFC 3834), and reply at most once a day per sender #6109
+- Skip the Exim HELO and DNS checks for local submissions and relay hosts, so applications that send mail through `sendmail -bs` or `127.0.0.1` are no longer rejected #6112
+- Update PHP in hestia-php to 8.5.14 #6173
+- Update PCRE2 in hestia-nginx to 10.50 #6173
+- Update SnappyMail to 3.3.3 #6096 #6104 #6148 #6173
+- Update PHPMailer to 7.5.0 #6097 #6132
+- Update all non-major dependencies #6093 #6094 #6106
+
+### Bug fixes
+
+- Reject web domain redirects that contain characters with a special meaning in the nginx config, such as `;`, `{`, `}` and `$`. They were written to the config as is and prevented nginx from restarting. Use percent-encoding (for example `%3B`) instead #6169
+- Only accept the redirect status codes 301, 302, 303, 307 and 308 in `v-add-web-domain-redirect`. Any number was accepted before, including codes that do not redirect or that prevented nginx from restarting #6169
+- Move spam to the Spam folder and skip auto-replies when a message brings its own `X-Spam-Status: No` header. Only the first header was checked. The upgrade updates existing Exim configurations #6115
+- Use the punycode domain for mailbox paths in Dovecot 2.4, so mail for IDN domains is delivered again. The upgrade rebuilds mail domains #6157
+- Import database dumps with `--binary-mode` and report failed imports in `v-restore-user` #6164
+- Convert relative paths to absolute paths in the `v-*-fs-*` commands #6058 #6088
+- Create the database before downloading the files in the quick installers, so a database name that is too long no longer leaves a half-installed app #6128
+- Restart the web server in `v-delete-mail-domain-ssl`, and remove the SSL certificate before the mail configuration when deleting a mail domain, so nginx no longer fails to restart #6122
+- Don't add the `www` alias when the alias is set to `0` #6163
+- Fix a grep warning when adding a web domain on nginx older than 1.25.1 #6172
+- Reload PHP-FPM in `v-add-domain`, `v-delete-domain`, `v-delete-web-domains`, `v-unsuspend-domain` and `v-unsuspend-web-domains`, so new pools no longer answer `503` until a manual reload #6071 #6076
+- Keep `SSL_KEY_ALGO` when restoring web domains #6144
+- Keep `U_MAIL_SSL` when the package of a user changes, recount it, and show it in the JSON output of `v-list-user` and `v-list-users` #6108 #6111
+- Reset the Let's Encrypt renewal fail counter after a successful renewal of web domains, and reset the counter of the mail domain instead of the web domain #6117
+- Show the number of cron jobs instead of web domains in the tooltip of the Cron menu #6110
+- Use https for the webmail link in the mail account settings when the mail domain has SSL, and hide it when webmail is disabled #6127
+- Use the `ftp_credentials` email template when sending FTP credentials #6116
+- Make the API checks in `v-add-sys-pma-sso` work #6120
+- Fix `v-add-sys-snappymail` on MySQL 8 #6167
+- Install `php-yaml`, required by ThirtyBees 1.7.0 #6098
+- Fix the Roundcube upgrade when PHP functions such as `system()` are disabled #6070
+- Override `ProtectHome` of the Sury Apache2 service, so users can upload and change files again #6080
+- Fix the FTP backup download and AppArmor rules on Ubuntu 26.04 #6085
+- Preserve arguments with spaces in `v-run-cli-cmd` #5749 #5856
+- Install Node.js 24 and make sure npm is available in `v-update-sys-hestia-git` #6134
+- Fix the tar warning when backing up a user without mail accounts #6079 #6087
+- Fix the incremental backup list toolbar, an error when the list is empty, and the escaping of the backup type #5968
+- Repair MySQL database grants on servers with `partial_revokes` enabled #6063
+- Fix the PostgreSQL configuration backup during upgrades #6057
+- Correct the native names of Arabic, Croatian and Lao in the language list #6099
+
 ## [1.10.10] - Service Release
 
 ### Security

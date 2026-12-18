@@ -368,8 +368,8 @@ r'
     assert_success
 }
 
-@test "is_extention_format_valid test" {
-     run is_extention_format_valid 'c
+@test "is_extension_format_valid test" {
+     run is_extension_format_valid 'c
 1eshutdown
 r' "key"
     assert_failure $E_INVALID

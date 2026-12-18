@@ -74,21 +74,7 @@ else
 		sed -i "/\"hestia_port\":/c\\        \"hestia_port\": $PORT" /var/lib/snappymail/data/_data_/_default_/configs/plugin-change-password.json
 	fi
 
-	# hestia-nginx updates reset the port in nginx.conf and run this script to restore it.
-	# The firewall already uses the right port then, so only update it for a new port.
-	# The port in rules6.conf is updated by v-update-firewall-ipv6
-	if [ "$BACKEND_PORT" != "$PORT" ]; then
-		if [ -f "$HESTIA/data/firewall/rules.conf" ]; then
-			# Only change the port, keep the IP address, action and state set by the admin
-			sed -i "/COMMENT='HESTIA'/s/ PORT='[^']*'/ PORT='$PORT'/" "$HESTIA/data/firewall/rules.conf"
-		fi
-
-		if [ -f "$HESTIA/data/firewall/chains.conf" ]; then
-			sed -i "/CHAIN='HESTIA'/c\CHAIN='HESTIA' PORT='$PORT' PROTOCOL='TCP'" "$HESTIA/data/firewall/chains.conf"
-		fi
-	fi
-
-	# Restart services
+	# Restart services, v-update-firewall takes the new port from nginx.conf
 	if [ -n "$FIREWALL_SYSTEM" ] && [ "$FIREWALL_SYSTEM" != no ]; then
 		"$BIN/v-restart-service" iptables
 	fi

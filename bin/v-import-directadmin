@@ -202,7 +202,7 @@ function run_da_db() {
 				grep -vE '^/\*!(999999\\-)' "backup/${database_name}.sql" > "backup/${database_name}_processed.sql" 2> /dev/null
 
 				# Import the preprocessed SQL file with --force to ignore errors and continue
-				mysql --force "${db}" < "backup/${database_name}_processed.sql"
+				mysql --binary-mode --force "${db}" < "backup/${database_name}_processed.sql"
 
 				if [ $? -ne 0 ]; then
 					tput setaf 1

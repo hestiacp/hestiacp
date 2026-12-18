@@ -114,8 +114,9 @@ if [ "$UPDATE" == "no" ]; then
 	else
 		mysql -e "CREATE DATABASE snappymail" 2>&1
 		r=$(generate_password)
-		mysql -e "GRANT ALL ON snappymail.*
-                 TO snappymail@localhost IDENTIFIED BY '$r'"
+		# MySQL 8 and later no longer support GRANT ... IDENTIFIED BY
+		mysql -e "CREATE USER snappymail@localhost IDENTIFIED BY '$r'"
+		mysql -e "GRANT ALL ON snappymail.* TO snappymail@localhost"
 	fi
 	# Temporarily set the permissions to www-data
 	chown -R www-data:www-data $SM_INSTALL_DIR/

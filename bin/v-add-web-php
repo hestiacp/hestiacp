@@ -149,6 +149,9 @@ sed -i "s/;opcache.enable=1/opcache.enable=1/g" /etc/php/$version/fpm/php.ini
 sed -i "s/;opcache.memory_consumption=128/opcache.memory_consumption=512/g" /etc/php/$version/fpm/php.ini
 sed -i "s/;opcache.max_accelerated_files=10000/opcache.max_accelerated_files=100000/g" /etc/php/$version/fpm/php.ini
 
+# Isolate opcache between pools and restrict the opcache API
+cp -f $HESTIA_INSTALL_DIR/php-fpm/99-hestia-opcache-isolation.ini /etc/php/$version/fpm/conf.d/99-hestia-opcache-isolation.ini
+
 # Install backend template
 cp -f $HESTIA_INSTALL_DIR/php-fpm/multiphp.tpl \
 	$HESTIA/data/templates/web/php-fpm/PHP-${version/\./_}.tpl

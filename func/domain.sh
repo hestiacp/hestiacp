@@ -112,6 +112,9 @@ prepare_web_backend() {
 	# Accept first function argument as backend template otherwise fallback to $template global variable
 	local backend_template=${1:-$template}
 
+	# Never keep the listener of a previously prepared domain
+	backend_lsnr=''
+
 	pool=$(find -L /etc/php/ -name "$domain.conf" -exec dirname {} \;)
 	# Check if multiple-PHP installed
 	regex="socket-(\d+)_(\d+)"
@@ -273,8 +276,27 @@ add_web_config_ipv6_listen() {
 	sed -i -E "s/^([[:space:]]*listen[[:space:]]+)${ipv4}:([0-9]+)(.*)$/&\n\1[${ipv6}]:\2\3/" "$conf"
 }
 
+# Set WEBTPL_LOCATION to the folder of template $2 for web system $1 and fail if
+# the template needs a PHP-FPM listener while the domain has no pool. An empty
+# %backend_lsnr% is a syntax error that keeps the whole web server from starting.
+check_web_backend() {
+	WEBTPL_LOCATION="$WEBTPL/$1"
+	if [ "$1" != "$PROXY_SYSTEM" ] && [ -n "$WEB_BACKEND" ] && [ -d "$WEBTPL_LOCATION/$WEB_BACKEND" ]; then
+		if [ -f "$WEBTPL_LOCATION/$WEB_BACKEND/$2" ]; then
+			# check for backend specific template
+			WEBTPL_LOCATION="$WEBTPL/$1/$WEB_BACKEND"
+		fi
+	fi
+
+	if [ -z "$backend_lsnr" ] && grep -qs '%backend_lsnr%' "$WEBTPL_LOCATION/$2"; then
+		check_result "$E_NOTEXIST" "php-fpm pool for $domain doesn't exist"
+	fi
+}
+
 # Add web config
 add_web_config() {
+	check_web_backend "$1" "$2"
+
 	# Check if folder already exists
 	if [ ! -d "$HOMEDIR/$user/conf/web/$domain" ]; then
 		mkdir -p "$HOMEDIR/$user/conf/web/$domain/"
@@ -287,14 +309,6 @@ add_web_config() {
 
 	domain_idn=$domain
 	format_domain_idn
-
-	WEBTPL_LOCATION="$WEBTPL/$1"
-	if [ "$1" != "$PROXY_SYSTEM" ] && [ -n "$WEB_BACKEND" ] && [ -d "$WEBTPL_LOCATION/$WEB_BACKEND" ]; then
-		if [ -f "$WEBTPL_LOCATION/$WEB_BACKEND/$2" ]; then
-			# check for backend specific template
-			WEBTPL_LOCATION="$WEBTPL/$1/$WEB_BACKEND"
-		fi
-	fi
 
 	# Note: Removing or renaming template variables will lead to broken custom templates.
 	#   -If possible custom templates should be automatically upgraded to use the new format
@@ -1043,6 +1057,49 @@ del_mail_ssl_certificates() {
 	rm -f $HOMEDIR/$user/conf/mail/$domain/ssl/*
 }
 
+# Set owner and permissions of the exim configuration directory of a mail domain
+# ($HOMEDIR/$user/conf/mail/$domain). Only root may add files to it: the web server
+# includes the webmail configuration from this directory as root, and dovecot runs
+# the mail processes of every user with group mail. exim, dovecot and the mail
+# processes only read here.
+# Mode 751 and not 750: a dovecot configuration without "extra_groups = mail" opens
+# passwd as its owner and only passes through the directory.
+set_mail_domain_conf_permissions() {
+	local mail_user="$MAIL_USER" owner
+	local -a owners=(-user root)
+	if [ -z "$mail_user" ]; then
+		mail_user='exim'
+		if [ "$MAIL_SYSTEM" = 'exim4' ]; then
+			mail_user='Debian-exim'
+		fi
+	fi
+	# find stops with an error on a user name that doesn't exist
+	for owner in "$mail_user" dovecot; do
+		if id -u "$owner" > /dev/null 2>&1; then
+			owners+=(-o -user "$owner")
+		fi
+	done
+
+	(
+		# Work in the directory itself, so nothing here follows a link
+		cd_user_dir "$user" "conf/mail/$domain" || exit $?
+		chown root:mail . || exit 1
+		chmod 751 . || exit 1
+		# Files of any other owner were not created by Hestia and are left as
+		# they are
+		find . -maxdepth 1 -type f ! -name '*.conf*' \( "${owners[@]}" \) \
+			-exec chown -h "$mail_user:mail" {} + -exec chmod 640 {} +
+		# The webmail configuration (*.conf*) is read by the web server only.
+		# Older versions gave custom files (*.conf_*) to the mail user on a
+		# rebuild, writable by group mail.
+		find . -maxdepth 1 -type f -name '*.conf*' \( "${owners[@]}" \) \
+			-exec chown -h root {} + -exec chmod go-w {} +
+		if [ "$IMAP_SYSTEM" = 'dovecot' ] && [ -f ./passwd ] && [ ! -L ./passwd ]; then
+			chown -h dovecot:mail ./passwd
+		fi
+	)
+}
+
 # Add webmail config
 add_webmail_config() {
 	mkdir -p "$HOMEDIR/$user/conf/mail/$domain"
@@ -1342,7 +1399,7 @@ process_http2_directive() {
 
 			sed -i -E "/$http2_listen/ s/\shttp2//" "$1"
 		else
-			listen_ssl="$(grep -E "listen.*\s\bssl\b(?:\s)*.*;" "$1")"
+			listen_ssl="$(grep -E "listen.*\s\bssl\b\s*.*;" "$1")"
 			listen_http2="$(grep -E "$http2_listen" "$1")"
 
 			if [ -n "$listen_ssl" ] && [ -z "$listen_http2" ]; then

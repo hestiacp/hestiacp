@@ -51,6 +51,14 @@ check_hestia_demo_mode
 get_domain_values 'mail'
 accounts=$(wc -l "$USER_DATA/mail/$domain.conf" | cut -f 1 -d ' ')
 
+# Delete SSL certificates and configuration
+# Must run before the mail config directory is removed, as it contains the
+# certificate. Services are restarted once, after all configuration is removed
+if [ "$SSL" = 'yes' ] || [ -e "$HOMEDIR/$user/conf/mail/$domain/ssl/$domain.crt" ]; then
+	$BIN/v-delete-mail-domain-ssl "$user" "$domain" 'no'
+	restart_mail='yes'
+fi
+
 # Deleting exim configuration files
 if [[ "$MAIL_SYSTEM" =~ exim ]]; then
 	rm -f /etc/$MAIL_SYSTEM/domains/$domain_idn
@@ -72,12 +80,7 @@ if [ "$DKIM" = 'yes' ] && [ -e "$USER_DATA/dns/$domain.conf" ]; then
 	done
 fi
 
-# Delete SSL certificates and configuration
-if [ "$SSL" = 'yes' ] || [ -e "$HOMEDIR/$user/conf/mail/$domain/ssl/$domain.crt" ]; then
-	$BIN/v-delete-mail-domain-ssl "$user" "$domain"
-fi
-
-# Delete webmail configuration if it exists
+# Delete webmail configuration if it exists, this also restarts web and proxy
 if [ -n "$WEB_SYSTEM" ] || [ -n "$PROXY_SYSTEM" ]; then
 	if [ -n "$IMAP_SYSTEM" ]; then
 		$BIN/v-delete-mail-domain-webmail "$user" "$domain" 'yes'
@@ -113,6 +116,12 @@ if [ -n "$SUSPENDED" ]; then
 	if [ "$SUSPENDED" == "yes" ]; then
 		decrease_user_value "$user" '$SUSPENDED_MAIL'
 	fi
+fi
+
+# Restarting mail server
+if [ "$restart_mail" = 'yes' ]; then
+	$BIN/v-restart-mail
+	check_result $? "Mail restart failed" > /dev/null
 fi
 
 # Logging

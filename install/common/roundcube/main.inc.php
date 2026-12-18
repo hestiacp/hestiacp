@@ -91,6 +91,9 @@ $config["des_key"] = "%des_key%";
 // Default: 0 (no limit)
 $config["max_recipients"] = 100;
 
+// Compose HTML messages by default, except when replying to plain text messages
+$config["htmleditor"] = 4;
+
 // List of active plugins (in plugins/ directory)
 $config["plugins"] = ["password", "newmail_notifier", "zipdownload", "archive"];
 

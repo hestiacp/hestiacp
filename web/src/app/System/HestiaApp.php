@@ -187,9 +187,8 @@ class HestiaApp
     public function sendPostRequest($url, array $formData, array $headers = [], string $resolve = ''): void
     {
         $ch = curl_init($url);
-
-        curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
-        curl_setopt($ch, CURLOPT_MAXREDIRS, 3);
+        # Do not follow redirects automatically
+        curl_setopt($ch, CURLOPT_FOLLOWLOCATION, false);
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
         curl_setopt($ch, CURLOPT_POST, true);
         curl_setopt($ch, CURLOPT_POSTFIELDS, http_build_query($formData));
@@ -311,6 +310,18 @@ class HestiaApp
             if (file_exists($passwordFile)) {
                 unlink($passwordFile);
             }
+        }
+    }
+
+    /**
+     * @param string $name Full database name, including the user prefix
+     */
+    public function databaseDelete(string $name): void
+    {
+        try {
+            $this->runUser('v-delete-database', [$name]);
+        } catch (ProcessFailedException) {
+            throw new RuntimeException(sprintf('Failed to delete database "%s"', $name));
         }
     }
 

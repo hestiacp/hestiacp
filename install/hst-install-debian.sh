@@ -1722,6 +1722,7 @@ if [ "$apache" = 'yes' ]; then
 
 	# Copy configuration files
 	cp -f $HESTIA_INSTALL_DIR/apache2/apache2.conf /etc/apache2/
+	cp -f $HESTIA_INSTALL_DIR/apache2/hestia-dotenv.conf /etc/apache2/conf.d/
 	cp -f $HESTIA_INSTALL_DIR/apache2/status.conf /etc/apache2/mods-available/hestia-status.conf
 	cp -f /etc/apache2/mods-available/status.load /etc/apache2/mods-available/hestia-status.load
 	cp -f $HESTIA_INSTALL_DIR/logrotate/apache2 /etc/logrotate.d/
@@ -1790,6 +1791,10 @@ if [ "$phpfpm" = "yes" ]; then
 	echo "[ * ] Configuring PHP-FPM $fpm_v..."
 	# Create www.conf for webmail and php(*)admin
 	cp -f $HESTIA_INSTALL_DIR/php-fpm/www.conf /etc/php/$fpm_v/fpm/pool.d/www.conf
+	# Private temp and session folders for the www pool (see open_basedir in www.conf)
+	mkdir -p /var/lib/hestiamail/tmp /var/lib/hestiamail/sessions
+	chown -R hestiamail:hestiamail /var/lib/hestiamail
+	chmod 700 /var/lib/hestiamail /var/lib/hestiamail/tmp /var/lib/hestiamail/sessions
 	update-rc.d php$fpm_v-fpm defaults > /dev/null 2>&1
 	systemctl start php$fpm_v-fpm >> $LOG
 	check_result $? "php-fpm start failed"
@@ -1966,11 +1971,6 @@ if [ "$mysql" = 'yes' ] || [ "$mysql8" = 'yes' ]; then
 	mkdir -p /etc/phpmyadmin/conf.d/
 	mkdir /usr/share/phpmyadmin/tmp
 
-	# Configuring Apache2 for PHPMYADMIN
-	if [ "$apache" = 'yes' ]; then
-		touch /etc/apache2/conf.d/phpmyadmin.inc
-	fi
-
 	# Overwrite old files
 	cp -rf phpMyAdmin-$pma_v-all-languages/* /usr/share/phpmyadmin
 
@@ -2027,11 +2027,6 @@ if [ "$postgresql" = 'yes' ]; then
 	cp -f $HESTIA_INSTALL_DIR/pga/config.inc.php /etc/phppgadmin/
 
 	ln -s /etc/phppgadmin/config.inc.php /usr/share/phppgadmin/conf/
-
-	# Configuring phpPgAdmin
-	if [ "$apache" = 'yes' ]; then
-		cp -f $HESTIA_INSTALL_DIR/pga/phppgadmin.conf /etc/apache2/conf.d/phppgadmin.inc
-	fi
 
 	rm phppgadmin-v$pga_v.tar.gz
 	write_config_value "DB_PGA_ALIAS" "phppgadmin"
@@ -2381,8 +2376,8 @@ fi
 #----------------------------------------------------------#
 
 if [ "$api" = "yes" ]; then
-	# Keep legacy api enabled until transition is complete
-	write_config_value "API" "yes"
+	# Disable legacy API on default installation even if API is set to yes
+	write_config_value "API" "no"
 	write_config_value "API_SYSTEM" "1"
 	write_config_value "API_ALLOWED_IP" ""
 else

@@ -32,6 +32,31 @@ source $HESTIA/func/syshealth.sh
 # load config file
 source_conf "$HESTIA/conf/hestia.conf"
 
+# Check that the DB and DBUSER read from a snapshot belong to $user
+# Usage: is_snapshot_db_owned <requested_database>
+is_snapshot_db_owned() {
+	local prefix="${user}_" conf
+	# PostgreSQL names are always lower case
+	if [ "$TYPE" = 'pgsql' ]; then
+		prefix="${prefix,,}"
+	fi
+
+	[ "$DB" = "$1" ] || return 1
+	[[ "$DB" == "$prefix"?* && "$DBUSER" == "$prefix"?* ]] || return 1
+	(is_dbuser_format_valid "$DBUSER" 'dbuser') > /dev/null || return 1
+
+	# User names can contain underscores, so bob_x_db can belong to bob_x
+	for conf in "$HESTIA"/data/users/*/db.conf; do
+		if [ ! -f "$conf" ] || [ "$conf" = "$HESTIA/data/users/$user/db.conf" ]; then
+			continue
+		fi
+		if grep -qF -e "DB='$DB'" -e "DBUSER='$DBUSER'" "$conf"; then
+			return 1
+		fi
+	done
+	return 0
+}
+
 #----------------------------------------------------------#
 #                    Verifications                         #
 #----------------------------------------------------------#
@@ -63,6 +88,7 @@ IFS=',' read -a databases <<< "$DB"
 # backup.conf comes from the user's home, never use its names as paths unchecked
 is_backup_list_valid database "${databases[@]}"
 
+failed_databases=""
 for db in "${databases[@]}"; do
 	if [[ ",$database," == *",$db,"* || "$database" = '*' ]]; then
 		check_config=$(grep "DB='$db'" $USER_DATA/db.conf)
@@ -81,6 +107,11 @@ for db in "${databases[@]}"; do
 				U_DISK || exit $?
 			if [ "$TYPE" != 'mysql' ] && [ "$TYPE" != 'pgsql' ]; then
 				check_result "$E_INVALID" "invalid database type :: $TYPE"
+			fi
+			if ! is_snapshot_db_owned "$db"; then
+				echo "Error: database $db in snapshot does not belong to $user"
+				failed_databases="$failed_databases $db"
+				continue
 			fi
 			# @todo add support for renaming user
 			str="DB='$DB' DBUSER='$DBUSER' MD5='$MD5' HOST='$HOST'"
@@ -109,22 +140,35 @@ for db in "${databases[@]}"; do
 			fi
 			gzip -d "$tmpdir/$db.$TYPE.sql.gz"
 		fi
+		# Never drop the current database without a usable dump
+		if [ "$?" -ne 0 ]; then
+			echo "Error: unable to decompress dump of $db"
+			failed_databases="$failed_databases $db"
+			continue
+		fi
 
 		# Restore and rebuild
 		echo "- Restore database: $db (Type: $TYPE)"
 		database_dump="$tmpdir/$db.$TYPE.sql"
+		# $database can be a list or *, so pass the current name to the delete
+		# functions. The name comes from the snapshot, only drop databases that
+		# are already registered to this user.
 		case $TYPE in
 			mysql)
-				delete_mysql_database
+				[ -n "$check_config" ] && database="$db" delete_mysql_database
 				rebuild_mysql_database
 				import_mysql_database $database_dump
 				;;
 			pgsql)
-				delete_pgsql_database
+				[ -n "$check_config" ] && database="$db" delete_pgsql_database
 				rebuild_pgsql_database
 				import_pgsql_database $database_dump
 				;;
 		esac
+		if [ "$?" -ne 0 ]; then
+			echo "Error: import of $db failed"
+			failed_databases="$failed_databases $db"
+		fi
 	fi
 done
 
@@ -141,6 +185,11 @@ $BIN/v-update-sys-ip-counters
 sed -i "/v-restore-database-restic '$user' '$snapshot' '$database' /d" $HESTIA/data/queue/backup.pipe
 
 # Logging
+if [ -n "$failed_databases" ]; then
+	$BIN/v-log-action "system" "Error" "Backup" "Database restore failed (User: $user, Snapshot: $snapshot, Databases:$failed_databases)."
+	$BIN/v-log-action "$user" "Error" "Backup" "Database restore failed (User: $user, Snapshot: $snapshot, Databases:$failed_databases)."
+	check_result "$E_DB" "Restore failed for databases:$failed_databases"
+fi
 $BIN/v-log-action "system" "Info" "Backup" "Database successfully restored (User: $user, Snapshot: $snapshot, Databse: $database)."
 $BIN/v-log-action "$user" "Info" "Backup" "Database successfully restored (User: $user, Snapshot: $snapshot, Databse: $database)."
 log_event "$OK" "$ARGUMENTS"

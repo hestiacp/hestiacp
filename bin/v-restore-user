@@ -649,13 +649,6 @@ if [ "$mail" != 'no' ] && [ -n "$MAIL_SYSTEM" ]; then
 		domains=$(echo "$backup_domains" | egrep -x -f $tmpdir/selected.txt)
 	fi
 
-	# Checking exim username for later chowning
-	exim_user="exim"
-	check_exim_username=$(grep -c '^Debian-exim:' /etc/passwd)
-	if [ "$check_exim_username" -eq 1 ]; then
-		exim_user="Debian-exim"
-	fi
-
 	# Names come from the backup archive, never use them as paths unchecked
 	while IFS= read -r domain; do
 		[ -z "$domain" ] && continue
@@ -834,12 +827,7 @@ if [ "$mail" != 'no' ] && [ -n "$MAIL_SYSTEM" ]; then
 			# Chowning as owner needs to be user:mail instead of user:user
 			chown_user_dir_files "$user" "mail/$domain_idn" "$user:mail" -user "$user"
 		fi
-		# Chowning mail conf files to exim user
-		if [ -d "$HOMEDIR/$user/conf/mail/$domain" ]; then
-			find "$HOMEDIR/$user/conf/mail/$domain" -user root \
-				-exec chown "$exim_user" {} \;
-		fi
-
+		# Sets the owner and permissions of the mail configuration files as well
 		"$BIN"/v-rebuild-mail-domain "$user" "$domain"
 
 	done
@@ -869,6 +857,7 @@ if [ "$db" != 'no' ] && [ -n "$DB_SYSTEM" ]; then
 	fi
 
 	# Restoring database
+	failed_databases=""
 	for database in $databases; do
 		echo -e "$(date "+%F %T") $database" | tee -a $tmpdir/restore.log
 
@@ -888,6 +877,19 @@ if [ "$db" != 'no' ] && [ -n "$DB_SYSTEM" ]; then
 			check_result "$E_PARSING" "$error"
 		fi
 
+		# Unzipping database dump
+		if [ $backup_mode = 'zstd' ]; then
+			pzstd -d $tmpdir/db/$database/$database.*.sql.zst
+		else
+			gzip -d $tmpdir/db/$database/$database.*.sql.gz
+		fi
+		# Never drop the current database without a usable dump
+		if [ "$?" -ne 0 ]; then
+			echo -e "$(date "+%F %T") Error: unable to decompress dump of $database" | tee -a $tmpdir/restore.log
+			failed_databases="$failed_databases $database"
+			continue
+		fi
+
 		# Restore database config
 		if [ -z "$check_config" ]; then
 			parse_untrusted_conf_file "$tmpdir/db/$database/$backup_system/db.conf" \
@@ -899,44 +901,56 @@ if [ "$db" != 'no' ] && [ -n "$DB_SYSTEM" ]; then
 				TYPE \
 				U_DISK || exit $?
 
-			if [ -z "$MD5" ]; then
-				echo "Warning!: Database ${DB} backup does not contain a password for user ${DBUSER}."
-				echo "- Please use the web interface to set a password after the restore process finishes."
-			fi
-
 			DB=$(echo "$DB" | sed -e "s/${old_user}_//")
 			DB="${user}_${DB}"
 			DBUSER=$(echo "$DBUSER" | sed -e "s/${old_user}_//")
 			DBUSER="${user}_${DBUSER}"
-			str="DB='$DB' DBUSER='$DBUSER' MD5='$MD5' HOST='$HOST'"
-			str="$str TYPE='$TYPE' CHARSET='$CHARSET' U_DISK='$U_DISK'"
-			str="$str SUSPENDED='no' TIME='$(date +%T)' DATE='$(date +%F)'"
-			echo $str >> $USER_DATA/db.conf
+
+			# The database can already be registered under its new name
+			check_config=$(grep -F "DB='$DB'" $USER_DATA/db.conf)
+			if [ -n "$check_config" ]; then
+				parse_object_kv_list $check_config
+			else
+				if [ -z "$MD5" ]; then
+					echo "Warning!: Database ${DB} backup does not contain a password for user ${DBUSER}."
+					echo "- Please use the web interface to set a password after the restore process finishes."
+				fi
+
+				str="DB='$DB' DBUSER='$DBUSER' MD5='$MD5' HOST='$HOST'"
+				str="$str TYPE='$TYPE' CHARSET='$CHARSET' U_DISK='$U_DISK'"
+				str="$str SUSPENDED='no' TIME='$(date +%T)' DATE='$(date +%F)'"
+				echo $str >> $USER_DATA/db.conf
+			fi
 		else
 			parse_object_kv_list $(grep "DB='$database'" $USER_DATA/db.conf)
 		fi
 
-		# Unzipping database dump
-		if [ $backup_mode = 'zstd' ]; then
-			pzstd -d $tmpdir/db/$database/$database.*.sql.zst
-		else
-			gzip -d $tmpdir/db/$database/$database.*.sql.gz
-		fi
-
 		# Importing database dump
 		database_dump="$tmpdir/db/$database/$database.$TYPE.sql"
+		if [ ! -f "$database_dump" ]; then
+			echo -e "$(date "+%F %T") Error: no $TYPE dump found for $database" | tee -a $tmpdir/restore.log
+			failed_databases="$failed_databases $database"
+			continue
+		fi
+		# $database is the name in the backup and can belong to another user when
+		# restoring under a new name, so pass the new name to the delete functions
+		# and only drop databases registered to this user.
 		case $TYPE in
 			mysql)
-				delete_mysql_database
+				[ -n "$check_config" ] && database="$DB" delete_mysql_database
 				rebuild_mysql_database
 				import_mysql_database $database_dump
 				;;
 			pgsql)
-				delete_pgsql_database
+				[ -n "$check_config" ] && database="$DB" delete_pgsql_database
 				rebuild_pgsql_database
 				import_pgsql_database $database_dump
 				;;
 		esac
+		if [ "$?" -ne 0 ]; then
+			echo -e "$(date "+%F %T") Error: import of $DB failed" | tee -a $tmpdir/restore.log
+			failed_databases="$failed_databases $DB"
+		fi
 	done
 fi
 
@@ -1052,11 +1066,19 @@ user_exec chmod 700 "$HOMEDIR/$user/tmp"
 user_exec rm -f "$HOMEDIR/$user/.ssh/hst-filemanager-key"
 
 # Sending mail notification
-subj="$user → restore has been completed"
+if [ -n "$failed_databases" ]; then
+	subj="$user → restore completed with errors"
+else
+	subj="$user → restore has been completed"
+fi
 cat $tmpdir/restore.log | $SENDMAIL -s "$subj" $email $notify
 
 # Send notification to panel
-$BIN/v-add-user-notification "$user" "Backup restored successfully" "<p><span class='u-text-bold'>Archive:</span> <code>$backup</code></p>"
+if [ -n "$failed_databases" ]; then
+	$BIN/v-add-user-notification "$user" "Backup restored with errors" "<p><span class='u-text-bold'>Archive:</span> <code>$backup</code></p><p><span class='u-text-bold'>Failed databases:</span> <code>${failed_databases# }</code></p>"
+else
+	$BIN/v-add-user-notification "$user" "Backup restored successfully" "<p><span class='u-text-bold'>Archive:</span> <code>$backup</code></p>"
+fi
 
 # Deleting temporary data
 rm -rf "$tmpdir"
@@ -1074,6 +1096,11 @@ $BIN/v-update-user-counters "$ROOT_USER"
 $BIN/v-update-sys-ip-counters
 
 # Logging
+if [ -n "$failed_databases" ]; then
+	$BIN/v-log-action "system" "Error" "Backup" "Restored backup with failed databases (User: $user, Archive: $backup, Databases:$failed_databases)."
+	$BIN/v-log-action "$user" "Error" "Backup" "Restored backup with failed databases (Archive: $backup, Databases:$failed_databases)."
+	check_result "$E_DB" "Restore failed for databases:$failed_databases"
+fi
 $BIN/v-log-action "system" "Info" "Backup" "Restored backup contents (User: $user, Archive: $backup)."
 $BIN/v-log-action "$user" "Info" "Backup" "Restored backup contents (Archive: $backup)."
 log_event "$OK" "$ARGUMENTS"

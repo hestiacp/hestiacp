@@ -18,6 +18,7 @@ All notable changes to this project will be documented in this file.
 
 ### Bugfixes
 
+- Keep the IP address, action and state of the `HESTIA` firewall rule in `v-change-sys-port`. The rule was replaced with one that accepts connections from `0.0.0.0/0`, so `hestia-nginx` updates opened the panel to everyone on servers with a custom backend port. Check the rule if you restricted access to the panel
 - Open UDP port 443 in the firewall when HTTP/3 is used. Only TCP was open, so QUIC packets were dropped and browsers showed QUIC errors before falling back to HTTP/2. Rebuilding a web or mail domain with HTTP/3 enabled adds the rule again if it was deleted
 - Set the nginx `quic reuseport` option once per IP address instead of in the first HTTP/3 domain, so HTTP/3 connections no longer stall when several domains share an IP or that domain is removed. nginx now listens on UDP 443 on every IP when it supports HTTP/3; browsers only use it on domains with HTTP/3 enabled #6021
 - Fix misaligned columns in the `plain` and `csv` output of `v-list-mail-domains` and the `csv` output of `v-list-mail-domain`

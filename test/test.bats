@@ -1641,6 +1641,8 @@ function stats_ordinary_login() {
     run v-add-fastcgi-cache $user $domain '1m' yes
     assert_success
     refute_output
+    run stat -c '%U %a' /var/cache/nginx/micro/$domain
+    assert_output "www-data 700"
 
     echo -e "<?php\necho 'Hestia Test:'.(4*3);" > $HOMEDIR/$user/web/$domain/public_html/php-test.php
     run validate_headers_domain $user $domain "Miss"

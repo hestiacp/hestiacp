@@ -2387,6 +2387,17 @@ is_restart_format_valid() {
 	fi
 }
 
+# Remove the calling v-restart-* script from the restart queue.
+# Call this right before the restart is attempted, not after it succeeded:
+# a failing entry that stays queued is retried, and mailed to the admin, on
+# every queue run. It also keeps requests that are queued during the restart.
+clear_restart_queue() {
+	local queue="$HESTIA/data/queue/restart.pipe"
+	if [ -e "$queue" ]; then
+		sed -i -E "/\/$SCRIPT (now|ssl)$/d" "$queue"
+	fi
+}
+
 check_backup_conditions() {
 	# Checking load average
 	la=$(awk -F'[. ]' '{print $1}' /proc/loadavg)

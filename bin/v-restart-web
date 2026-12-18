@@ -74,6 +74,9 @@ if [ "$1" = "updatessl" ]; then
 	exit
 fi
 
+# Each queued request gets one attempt: a failure is reported, not retried
+clear_restart_queue
+
 if [ $WEB_SYSTEM = 'nginx' ]; then
 	if [ "$1" = "ssl" ]; then
 		restart="ssl"
@@ -106,12 +109,6 @@ $BIN/v-restart-service "$WEB_SYSTEM" "$restart"
 if [ $? -ne 0 ]; then
 	send_email_report "DO_RESTART"
 	check_result "$E_RESTART" "$WEB_SYSTEM restart failed"
-fi
-
-# Update restart queue
-if [ -e "$HESTIA/data/queue/restart.pipe" ]; then
-	sed -i "/\/$SCRIPT now/d" $HESTIA/data/queue/restart.pipe
-	sed -i "/\/$SCRIPT ssl/d" $HESTIA/data/queue/restart.pipe
 fi
 
 #----------------------------------------------------------#

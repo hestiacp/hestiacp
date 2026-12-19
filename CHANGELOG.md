@@ -24,6 +24,7 @@ All notable changes to this project will be documented in this file.
 - Match complete IP addresses when counting the domains on an IP address. `10.0.0.1` was also counted for domains on `10.0.0.10`, so the counters were wrong and an address could be reported as still in use #5808
 - Remove the blank line in front of the address in `/etc/network/interfaces` in `v-delete-sys-ip`. Every time an address was added and deleted, one more blank line was left behind #5808
 - Don't print a `sed` error in `v-delete-firewall-chain` when no IP address has been banned yet #5808
+- Restore the phpMyAdmin access restriction (`PMA_RESTRICT_ACCESS`) in `v-add-sys-pma-sso`. Disabling and enabling Single Sign-On again, as upgrades do, removed the restriction while it was still shown as enabled
 
 ## [1.10.11] - Service Release
 

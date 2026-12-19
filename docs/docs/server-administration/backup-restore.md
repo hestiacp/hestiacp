@@ -23,7 +23,11 @@ and HestiaCP.
    v-restore-user username username.2020-01-01_00-00-00.tar
    ```
 
-User accounts that do not exist will be created.
+4. Custom templates are not restored but included to allow the user to restore them manually.
+
+
+5. User accounts that do not exist will be created.
+
 
 ::: warning
 `v-restore-user` only accepts backup files named `user.YYYY-MM-DD.tar` or `user.YYYY-MM-DD_HH-MM-SS.tar`, for example `username.2020-01-01.tar` or `username.2020-01-01_00-00-00.tar`. Any other name is rejected with an `invalid backup format` error. If you renamed the file, rename it back before restoring.

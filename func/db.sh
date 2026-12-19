@@ -411,28 +411,36 @@ add_mysql_database() {
 	mysql_query "$query"
 	check_result $? "Unable to create database $database"
 
+	local query_failed=0
 	if [ "$mysql_fork" = "mysql" ] && [ "$mysql_ver_sub" -ge 8 ]; then
 		query="CREATE USER \`$dbuser\`@\`%\`
             IDENTIFIED BY '$dbpass_esc'"
-		mysql_query "$query" > /dev/null
+		mysql_query "$query" > /dev/null || query_failed=1
 
 		query="CREATE USER \`$dbuser\`@localhost
             IDENTIFIED BY '$dbpass_esc'"
-		mysql_query "$query" > /dev/null
+		mysql_query "$query" > /dev/null || query_failed=1
 
 		query="GRANT ALL ON \`$db_grant\`.* TO \`$dbuser\`@\`%\`"
-		mysql_query "$query" > /dev/null
+		mysql_query "$query" > /dev/null || query_failed=1
 
 		query="GRANT ALL ON \`$db_grant\`.* TO \`$dbuser\`@localhost"
-		mysql_query "$query" > /dev/null
+		mysql_query "$query" > /dev/null || query_failed=1
 	else
 		query="GRANT ALL ON \`$db_grant\`.* TO \`$dbuser\`@\`%\`
             IDENTIFIED BY '$dbpass_esc'"
-		mysql_query "$query" > /dev/null
+		mysql_query "$query" > /dev/null || query_failed=1
 
 		query="GRANT ALL ON \`$db_grant\`.* TO \`$dbuser\`@localhost
             IDENTIFIED BY '$dbpass_esc'"
-		mysql_query "$query" > /dev/null
+		mysql_query "$query" > /dev/null || query_failed=1
+	fi
+
+	# Don't leave a database without its user, and don't report success,
+	# when the server refuses the user (for example its password policy)
+	if [ "$query_failed" -ne 0 ]; then
+		mysql_query "DROP DATABASE \`$database\`" > /dev/null
+		check_result "$E_DB" "Unable to create database user $dbuser: the database server refused it (check its password policy)"
 	fi
 
 	if [ "$mysql_fork" = "mysql" ]; then
@@ -559,34 +567,41 @@ change_mysql_password() {
 	mysql_ver_sub_sub=$(echo $mysql_ver | cut -d '.' -f2)
 
 	dbpass_esc=$(mysql_sql_escape "$dbpass")
+	local query_failed=0
 
 	if [ "$mysql_fork" = "mysql" ]; then
 		# mysql
 		if [ "$mysql_ver_sub" -ge 8 ]; then
 			# mysql >= 8
 			query="SET PASSWORD FOR \`$DBUSER\`@\`%\` = '$dbpass_esc'"
-			mysql_query "$query" > /dev/null
+			mysql_query "$query" > /dev/null || query_failed=1
 			query="SET PASSWORD FOR \`$DBUSER\`@localhost = '$dbpass_esc'"
-			mysql_query "$query" > /dev/null
+			mysql_query "$query" > /dev/null || query_failed=1
 		else
 			# mysql < 8
 			query="GRANT ALL ON \`$db_grant\`.* TO \`$DBUSER\`@\`%\`
                   IDENTIFIED BY '$dbpass_esc'"
-			mysql_query "$query" > /dev/null
+			mysql_query "$query" > /dev/null || query_failed=1
 
 			query="GRANT ALL ON \`$db_grant\`.* TO \`$DBUSER\`@localhost
                   IDENTIFIED BY '$dbpass_esc'"
-			mysql_query "$query" > /dev/null
+			mysql_query "$query" > /dev/null || query_failed=1
 		fi
 	else
 		# mariadb
 		query="GRANT ALL ON \`$db_grant\`.* TO \`$DBUSER\`@\`%\`
               IDENTIFIED BY '$dbpass_esc'"
-		mysql_query "$query" > /dev/null
+		mysql_query "$query" > /dev/null || query_failed=1
 
 		query="GRANT ALL ON \`$db_grant\`.* TO \`$DBUSER\`@localhost
               IDENTIFIED BY '$dbpass_esc'"
-		mysql_query "$query" > /dev/null
+		mysql_query "$query" > /dev/null || query_failed=1
+	fi
+
+	# The server can refuse the new password (for example its password
+	# policy): then the old one is still in use, so don't report success
+	if [ "$query_failed" -ne 0 ]; then
+		check_result "$E_DB" "Unable to change the password of $DBUSER: the database server refused it (check its password policy)"
 	fi
 
 	if [ "$mysql_fork" = "mysql" ]; then

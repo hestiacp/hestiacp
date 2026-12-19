@@ -11,6 +11,12 @@ if ($read_only === true) {
 	exit();
 }
 
+// The Delete button is hidden when the policy is off; refuse direct requests too
+if ($_SESSION["userContext"] !== "admin" && ($_SESSION["POLICY_USER_DELETE_LOGS"] ?? "") === "no") {
+	header("Location: /list/log/");
+	exit();
+}
+
 // Check if administrator is viewing system log (currently 'admin' user)
 if ($_SESSION["userContext"] === "admin" && !empty($_GET["user"])) {
 	$user = quoteshellarg($_GET["user"]);

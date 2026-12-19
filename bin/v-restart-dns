@@ -62,6 +62,9 @@ if [ "$1" = 'scheduled' ] || [ -z "$1" -a "$SCHEDULED_RESTART" = 'yes' ]; then
 	exit
 fi
 
+# Each queued request gets one attempt: a failure is reported, not retried
+clear_restart_queue
+
 if [ -e '/etc/named.conf' ]; then
 	dns_conf='/etc/named.conf'
 else
@@ -83,11 +86,6 @@ $BIN/v-restart-service "$DNS_SYSTEM" "$1" > /dev/null 2>&1
 if [ $? -ne 0 ]; then
 	send_email_report "DO_RESTART"
 	check_result "$E_RESTART" "$DNS_SYSTEM restart failed"
-fi
-
-# Update restart queue
-if [ -e "$HESTIA/data/queue/restart.pipe" ]; then
-	sed -i "/\/$SCRIPT now/d" $HESTIA/data/queue/restart.pipe
 fi
 
 #----------------------------------------------------------#

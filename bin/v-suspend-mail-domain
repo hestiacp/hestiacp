@@ -1,8 +1,8 @@
 #!/bin/bash
 # info: suspend mail domain
-# options: USER DOMAIN
+# options: USER DOMAIN [RESTART]
 #
-# example: v-suspend-mail-domain admin domain.com
+# example: v-suspend-mail-domain admin domain.com yes
 #
 # This function suspends mail domain.
 
@@ -14,6 +14,7 @@
 user=$1
 domain=$2
 domain_idn=$2
+restart=$3
 
 # Includes
 # shellcheck source=/etc/hestiacp/hestia.conf
@@ -34,8 +35,8 @@ format_domain_idn
 #                    Verifications                         #
 #----------------------------------------------------------#
 
-check_args '2' "$#" 'USER DOMAIN'
-is_format_valid 'user' 'domain'
+check_args '2' "$#" 'USER DOMAIN' 'RESTART'
+is_format_valid 'user' 'domain' 'restart'
 is_system_enabled "$MAIL_SYSTEM" 'MAIL_SYSTEM'
 is_object_valid 'user' 'USER' "$user"
 is_object_valid 'mail' 'DOMAIN' "$domain"
@@ -54,7 +55,7 @@ if [[ "$MAIL_SYSTEM" =~ exim ]]; then
 fi
 
 # Removing webmail configuration
-$BIN/v-delete-mail-domain-webmail $user $domain 'yes'
+$BIN/v-delete-mail-domain-webmail $user $domain "$restart"
 
 #----------------------------------------------------------#
 #                       Hestia                             #

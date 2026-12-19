@@ -1,0 +1,82 @@
+#!/bin/bash
+# info: delete a passkey of a user
+# options: USER ID
+#
+# example: v-delete-user-passkey admin 1
+# example: v-delete-user-passkey admin all
+#
+# This function deletes a passkey of a user, or all passkeys of the user with
+# ID "all". The passkey can no longer be used to log in to the Control Panel.
+
+#----------------------------------------------------------#
+#                Variables & Functions                     #
+#----------------------------------------------------------#
+
+# Argument definition
+user=$1
+id=$2
+
+# Includes
+# shellcheck source=/etc/hestiacp/hestia.conf
+source /etc/hestiacp/hestia.conf
+# shellcheck source=/usr/local/hestia/func/main.sh
+source $HESTIA/func/main.sh
+# load config file
+source_conf "$HESTIA/conf/hestia.conf"
+
+#----------------------------------------------------------#
+#                    Verifications                         #
+#----------------------------------------------------------#
+
+check_args '2' "$#" 'USER ID'
+if [ "$id" = "all" ]; then
+	is_format_valid 'user'
+else
+	is_format_valid 'user' 'id'
+fi
+is_object_valid 'user' 'USER' "$user"
+
+conf="$USER_DATA/passkeys.conf"
+if [ -L "$conf" ]; then
+	check_result "$E_FORBIDEN" "$conf is a symlink"
+fi
+
+if [ "$id" = "all" ]; then
+	if [ ! -s "$conf" ]; then
+		check_result "$E_NOTEXIST" "user $user has no passkeys"
+	fi
+else
+	name=$(grep "^ID='$id' " "$conf" 2> /dev/null | grep -o " NAME='[^']*'" | cut -f 2 -d \')
+	if ! grep -q "^ID='$id' " "$conf" 2> /dev/null; then
+		check_result "$E_NOTEXIST" "passkey $id doesn't exist"
+	fi
+fi
+
+# Perform verification if read-only mode is enabled
+check_hestia_demo_mode
+
+#----------------------------------------------------------#
+#                       Action                             #
+#----------------------------------------------------------#
+
+if [ "$id" = "all" ]; then
+	rm -f "$conf"
+else
+	sed -i "/^ID='$id' /d" "$conf"
+fi
+
+#----------------------------------------------------------#
+#                       Hestia                             #
+#----------------------------------------------------------#
+
+# Logging
+if [ "$id" = "all" ]; then
+	$BIN/v-log-action "system" "Warning" "Security" "All passkeys deleted (User: $user)."
+	$BIN/v-log-action "$user" "Warning" "Security" "All passkeys deleted."
+else
+	$BIN/v-log-action "system" "Warning" "Security" "Passkey deleted (User: $user, Name: $name)."
+	$BIN/v-log-action "$user" "Warning" "Security" "Passkey deleted (Name: $name)."
+fi
+log_event "$OK" "$ARGUMENTS"
+
+exit

@@ -5,6 +5,7 @@ define("NO_AUTH_REQUIRED", true);
 // Main include
 
 include $_SERVER["DOCUMENT_ROOT"] . "/inc/main.php";
+require_once $_SERVER["DOCUMENT_ROOT"] . "/inc/login.php";
 
 $TAB = "LOGIN";
 
@@ -226,50 +227,8 @@ function authenticate_user($user, $password, $twofa = "") {
 				exec(HESTIA_CMD . "v-list-user " . $v_user . " json", $output, $return_var);
 				$data = json_decode(implode("", $output), true);
 				unset($output);
-				if ($data[$user]["LOGIN_DISABLED"] === "yes") {
-					sleep(2);
-					$error = _("Invalid username or password");
-					$v_session_id = quoteshellarg($_POST["token"]);
-					exec(
-						HESTIA_CMD .
-							"v-log-user-login " .
-							$v_user .
-							" " .
-							$v_ip .
-							" failed " .
-							$v_session_id .
-							" " .
-							$v_user_agent .
-							' yes "Login disabled for this user"',
-						$output,
-						$return_var,
-					);
-					return $error;
-				}
-
-				if ($data[$user]["LOGIN_USE_IPLIST"] === "yes") {
-					$v_login_user_allowed_ips = explode(",", $data[$user]["LOGIN_ALLOW_IPS"]);
-					$v_login_user_allowed_ips = array_map("trim", $v_login_user_allowed_ips);
-					if (!in_array($ip, $v_login_user_allowed_ips, true)) {
-						sleep(2);
-						$error = _("Invalid username or password");
-						$v_session_id = quoteshellarg($_POST["token"]);
-						exec(
-							HESTIA_CMD .
-								"v-log-user-login " .
-								$v_user .
-								" " .
-								$v_ip .
-								" failed " .
-								$v_session_id .
-								" " .
-								$v_user_agent .
-								' yes "IP address not in allowed list"',
-							$output,
-							$return_var,
-						);
-						return $error;
-					}
+				if (!is_login_allowed($user, $data[$user], $ip, $_POST["token"])) {
+					return _("Invalid username or password");
 				}
 
 				if ($data[$user]["TWOFA"] != "") {
@@ -328,78 +287,9 @@ function authenticate_user($user, $password, $twofa = "") {
 					}
 				}
 
-				// Define session user
-				$_SESSION["user"] = key($data);
-				$v_user = $_SESSION["user"];
-				//log successfull login attempt
-				$v_session_id = quoteshellarg($_POST["token"]);
-				exec(
-					HESTIA_CMD .
-						"v-log-user-login " .
-						$v_user .
-						" " .
-						$v_ip .
-						" success " .
-						$v_session_id .
-						" " .
-						$v_user_agent,
-					$output,
-					$return_var,
-				);
-
-				$_SESSION["LAST_ACTIVITY"] = time();
-
-				// Define user role / context
-				$_SESSION["userContext"] = $data[$user]["ROLE"];
-
-				// Set active user theme on login
-				$_SESSION["userTheme"] = $data[$user]["THEME"];
-				if ($_SESSION["POLICY_USER_CHANGE_THEME"] !== "yes") {
-					unset($_SESSION["userTheme"]);
-				}
-
-				$_SESSION["userSortOrder"] = !empty($data[$user]["PREF_UI_SORT"])
-					? $data[$user]["PREF_UI_SORT"]
-					: "name";
-
-				// Define language
-				$output = "";
-				exec(HESTIA_CMD . "v-list-sys-languages json", $output, $return_var);
-				$languages = json_decode(implode("", $output), true);
-				$_SESSION["language"] = in_array($data[$v_user]["LANGUAGE"], $languages)
-					? $data[$user]["LANGUAGE"]
-					: "en";
-
-				// Regenerate session id to prevent session fixation
-				session_regenerate_id(true);
-
-				// Redirect request to control panel interface
-				if (!empty($_SESSION["request_uri"])) {
-					header("Location: " . $_SESSION["request_uri"]);
-					unset($_SESSION["request_uri"]);
-					exit();
-				} else {
-					if ($_SESSION["userContext"] === "admin") {
-						header("Location: /list/user/");
-					} else {
-						if ($data[$user]["WEB_DOMAINS"] != "0") {
-							header("Location: /list/web/");
-						} elseif ($data[$user]["DNS_DOMAINS"] != "0") {
-							header("Location: /list/dns/");
-						} elseif ($data[$user]["MAIL_DOMAINS"] != "0") {
-							header("Location: /list/mail/");
-						} elseif ($data[$user]["DATABASES"] != "0") {
-							header("Location: /list/db/");
-						} elseif ($data[$user]["CRON_JOBS"] != "0") {
-							header("Location: /list/cron/");
-						} elseif ($data[$user]["BACKUPS"] != "0") {
-							header("Location: /list/backup/");
-						} else {
-							header("Location: /error/");
-						}
-					}
-					exit();
-				}
+				// Start the session and redirect request to control panel interface
+				header("Location: " . start_user_session($data, $ip, $_POST["token"]));
+				exit();
 			}
 		}
 	} else {
@@ -457,6 +347,10 @@ if (empty($_SESSION["language"])) {
 // Generate CSRF token
 $token = bin2hex(random_bytes(16));
 $_SESSION["token"] = $token;
+
+// Passkeys need the domain name of the Control Panel, they don't work with an IP address
+require_once $_SERVER["DOCUMENT_ROOT"] . "/inc/passkeys.php";
+$passkeys_available = passkey_relying_party() !== null;
 
 require_once "../templates/header.php";
 if (!empty($_SESSION["login"]["password"])) {

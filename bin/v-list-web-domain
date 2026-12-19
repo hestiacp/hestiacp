@@ -44,6 +44,7 @@ json_list() {
         "SSL_KEY_ALGO": "'$SSL_KEY_ALGO'",
         "LETSENCRYPT_FAIL_COUNT": "'$LETSENCRYPT_FAIL_COUNT'",
         "LETSENCRYPT": "'$LETSENCRYPT'",
+        "LETSENCRYPT_CHALLENGE": "'$LETSENCRYPT_CHALLENGE'",
         "FTP_USER": "'$FTP_USER'",
         "FTP_PATH": "'$FTP_PATH'",
         "AUTH_USER": "'$AUTH_USER'",
@@ -75,6 +76,7 @@ shell_list() {
 		echo "SSL:              $SSL / $SSL_HOME"
 		if [ -n "$LETSENCRYPT" ] && [ "$LETSENCRYPT" != 'no' ]; then
 			echo "LETSENCRYPT:      $LETSENCRYPT"
+			echo "LE_CHALLENGE:     $LETSENCRYPT_CHALLENGE"
 		fi
 		if [ -n "$SSL_FORCE" ]; then
 			echo "SSL_FORCE:        $SSL_FORCE"
@@ -129,7 +131,7 @@ shell_list() {
 
 # PLAIN list function
 plain_list() {
-	printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+	printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
 		"$DOMAIN" \
 		"$IP" \
 		"$IP6" \
@@ -156,16 +158,17 @@ plain_list() {
 		"$SUSPENDED" \
 		"$TIME" \
 		"$DATE" \
-		"$SSL_HTTP3"
+		"$SSL_HTTP3" \
+		"$LETSENCRYPT_CHALLENGE"
 }
 
 # CSV list function
 csv_list() {
 	printf '%s\n' \
-		"DOMAIN,IP,IP6,DOCROOT,U_DISK,U_BANDWIDTH,TPL,ALIAS,STATS,STATS_USER,SSL,SSL_FORCE,SSL_HSTS,SSL_HOME,SSL_KEY_ALGO,LETSENCRYPT,LETSENCRYPT_FAIL_COUNT,FTP_USER,FTP_PATH,AUTH_USER,BACKEND,PROXY,PROXY_EXT,SUSPENDED,TIME,DATE,SSL_HTTP3"
+		"DOMAIN,IP,IP6,DOCROOT,U_DISK,U_BANDWIDTH,TPL,ALIAS,STATS,STATS_USER,SSL,SSL_FORCE,SSL_HSTS,SSL_HOME,SSL_KEY_ALGO,LETSENCRYPT,LETSENCRYPT_FAIL_COUNT,FTP_USER,FTP_PATH,AUTH_USER,BACKEND,PROXY,PROXY_EXT,SUSPENDED,TIME,DATE,SSL_HTTP3,LETSENCRYPT_CHALLENGE"
 
 	printf '%s\n' \
-		"$DOMAIN,$IP,$IP6,$DOCROOT,$U_DISK,$U_BANDWIDTH,$TPL,$ALIAS,$STATS,$STATS_USER,$SSL,$SSL_FORCE,$SSL_HSTS,$SSL_HOME,$SSL_KEY_ALGO,$LETSENCRYPT,$LETSENCRYPT_FAIL_COUNT,$FTP_USER,$FTP_PATH,$AUTH_USER,$BACKEND,$PROXY,$PROXY_EXT,$SUSPENDED,$TIME,$DATE,$SSL_HTTP3"
+		"$DOMAIN,$IP,$IP6,$DOCROOT,$U_DISK,$U_BANDWIDTH,$TPL,$ALIAS,$STATS,$STATS_USER,$SSL,$SSL_FORCE,$SSL_HSTS,$SSL_HOME,$SSL_KEY_ALGO,$LETSENCRYPT,$LETSENCRYPT_FAIL_COUNT,$FTP_USER,$FTP_PATH,$AUTH_USER,$BACKEND,$PROXY,$PROXY_EXT,$SUSPENDED,$TIME,$DATE,$SSL_HTTP3,$LETSENCRYPT_CHALLENGE"
 }
 
 #----------------------------------------------------------#
@@ -186,6 +189,8 @@ parse_object_kv_list $(grep "DOMAIN='$domain'" $USER_DATA/web.conf)
 
 # Web domains without the key have never had HTTP/3 enabled
 SSL_HTTP3="${SSL_HTTP3:-no}"
+# Domains without the key use the HTTP challenge
+LETSENCRYPT_CHALLENGE="${LETSENCRYPT_CHALLENGE:-http}"
 
 if [ -n "$CUSTOM_DOCROOT" ]; then
 	DOCROOT="$CUSTOM_DOCROOT"

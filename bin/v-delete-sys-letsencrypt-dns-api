@@ -1,0 +1,51 @@
+#!/bin/bash
+# info: delete the server's DNS API credentials for Let's Encrypt
+# options: NONE
+#
+# example: v-delete-sys-letsencrypt-dns-api
+#
+# This function deletes the server-wide DNS provider API token. Domains that
+# use DNS validation and have no token of their user's own can't be renewed
+# until a token is added again or they are switched back to HTTP validation.
+
+#----------------------------------------------------------#
+#                Variables & Functions                     #
+#----------------------------------------------------------#
+
+# Includes
+# shellcheck source=/etc/hestiacp/hestia.conf
+source /etc/hestiacp/hestia.conf
+# shellcheck source=/usr/local/hestia/func/main.sh
+source $HESTIA/func/main.sh
+# shellcheck source=/usr/local/hestia/func/dns-api.sh
+source $HESTIA/func/dns-api.sh
+# load config file
+source_conf "$HESTIA/conf/hestia.conf"
+
+#----------------------------------------------------------#
+#                    Verifications                         #
+#----------------------------------------------------------#
+
+conf=$(dns_api_conf_path)
+if [ ! -f "$conf" ]; then
+	check_result "$E_NOTEXIST" "Server DNS API token doesn't exist"
+fi
+
+# Perform verification if read-only mode is enabled
+check_hestia_demo_mode
+
+#----------------------------------------------------------#
+#                       Action                             #
+#----------------------------------------------------------#
+
+rm -f "$conf"
+
+#----------------------------------------------------------#
+#                       Hestia                             #
+#----------------------------------------------------------#
+
+# Logging
+$BIN/v-log-action "system" "Info" "System" "Server DNS API token for Let's Encrypt deleted."
+log_event "$OK" "$ARGUMENTS"
+
+exit

@@ -89,6 +89,18 @@ if (empty($v_ssl_key_algo) || !in_array($v_ssl_key_algo, ["ecdsa-256", "ecdsa-38
 	$v_ssl_key_algo = $v_ssl == "yes" ? "rsa" : "ecdsa-256";
 }
 
+// Let's Encrypt validation: http (web server) or DNS through the Cloudflare API
+$v_le_challenge = strtolower($data[$v_domain]["LETSENCRYPT_CHALLENGE"] ?? "");
+if (!in_array($v_le_challenge, ["http", "cloudflare"], true)) {
+	$v_le_challenge = "http";
+}
+exec(HESTIA_CMD . "v-list-letsencrypt-dns-api " . $user . " json", $output, $return_var);
+$le_dns_api = json_decode(implode("", $output), true);
+unset($output);
+$le_dns_api = is_array($le_dns_api) ? reset($le_dns_api) : [];
+$v_le_dns_api_available =
+	($le_dns_api["CONFIGURED"] ?? "") == "yes" && ($le_dns_api["PROVIDER"] ?? "") == "cloudflare";
+
 $v_ssl_home = $data[$v_domain]["SSL_HOME"] ?? "";
 $v_backend_template = $data[$v_domain]["BACKEND"] ?? "";
 $v_nginx_cache = $data[$v_domain]["FASTCGI_CACHE"] ?? "";
@@ -228,6 +240,11 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 		if (in_array($v_ssl_key_algo_candidate, ["ecdsa-256", "ecdsa-384", "rsa"], true)) {
 			$v_ssl_key_algo_post = $v_ssl_key_algo_candidate;
 		}
+	}
+
+	$v_le_challenge_post = "http";
+	if (($_POST["v_le_challenge"] ?? "") == "cloudflare") {
+		$v_le_challenge_post = "cloudflare";
 	}
 
 	// Prevent saving with no IP at all (both IPv4 and IPv6 None)
@@ -708,9 +725,10 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 			if (
 				array_diff($valiases, $aliases) ||
 				array_diff($aliases, $valiases) ||
-				$v_ssl_key_algo_post != $v_ssl_key_algo
+				$v_ssl_key_algo_post != $v_ssl_key_algo ||
+				$v_le_challenge_post != $v_le_challenge
 			) {
-				// Add certificate with new aliases / key algorithm
+				// Add certificate with new aliases / key algorithm / validation
 				$l_aliases = str_replace("\n", ",", $v_aliases);
 				exec(
 					HESTIA_CMD .
@@ -721,7 +739,9 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 						" " .
 						quoteshellarg($l_aliases) .
 						" '' " .
-						quoteshellarg($v_ssl_key_algo_post),
+						quoteshellarg($v_ssl_key_algo_post) .
+						" " .
+						quoteshellarg($v_le_challenge_post),
 					$output,
 					$return_var,
 				);
@@ -730,6 +750,9 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 				$v_letsencrypt = "yes";
 				$v_ssl = "yes";
 				$v_ssl_key_algo = $v_ssl_key_algo_post;
+				if ($return_var == 0) {
+					$v_le_challenge = $v_le_challenge_post;
+				}
 				$restart_web = "yes";
 				$restart_proxy = "yes";
 
@@ -947,7 +970,9 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 				" " .
 				quoteshellarg($l_aliases) .
 				" '' " .
-				quoteshellarg($v_ssl_key_algo_post),
+				quoteshellarg($v_ssl_key_algo_post) .
+				" " .
+				quoteshellarg($v_le_challenge_post),
 			$output,
 			$return_var,
 		);
@@ -958,6 +983,7 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 		} else {
 			$v_letsencrypt = "yes";
 			$v_ssl_key_algo = $v_ssl_key_algo_post;
+			$v_le_challenge = $v_le_challenge_post;
 		}
 		$v_ssl = "yes";
 		if ($_POST["v_ssl_forcessl"] == "on") {

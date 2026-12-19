@@ -52,7 +52,7 @@ function syshealth_update_web_config_format() {
 	# WEB DOMAINS
 	# Create array of known keys in configuration file
 	system="web"
-	known_keys="DOMAIN IP IP6 CUSTOM_DOCROOT CUSTOM_PHPROOT FASTCGI_CACHE FASTCGI_DURATION ALIAS TPL SSL SSL_FORCE SSL_HSTS SSL_HOME SSL_HTTP3 LETSENCRYPT FTP_USER FTP_MD5 FTP_PATH BACKEND PROXY PROXY_EXT STATS STATS_USER STATS_CRYPT REDIRECT REDIRECT_CODE AUTH_USER AUTH_HASH SUSPENDED TIME DATE"
+	known_keys="DOMAIN IP IP6 CUSTOM_DOCROOT CUSTOM_PHPROOT FASTCGI_CACHE FASTCGI_DURATION ALIAS TPL SSL SSL_FORCE SSL_HSTS SSL_HOME SSL_HTTP3 LETSENCRYPT LETSENCRYPT_CHALLENGE FTP_USER FTP_MD5 FTP_PATH BACKEND PROXY PROXY_EXT STATS STATS_USER STATS_CRYPT REDIRECT REDIRECT_CODE AUTH_USER AUTH_HASH SUSPENDED TIME DATE"
 	write_kv_config_file
 	unset system
 	unset known_keys
@@ -83,7 +83,7 @@ function syshealth_update_mail_config_format() {
 	# MAIL DOMAINS
 	# Create array of known keys in configuration file
 	system="mail"
-	known_keys="DOMAIN ANTIVIRUS ANTISPAM DKIM DKIM_SELECTOR WEBMAIL SSL SSL_HTTP3 LETSENCRYPT CATCHALL ACCOUNTS RATE_LIMIT REJECT U_DISK SUSPENDED TIME DATE"
+	known_keys="DOMAIN ANTIVIRUS ANTISPAM DKIM DKIM_SELECTOR WEBMAIL SSL SSL_HTTP3 LETSENCRYPT LETSENCRYPT_CHALLENGE CATCHALL ACCOUNTS RATE_LIMIT REJECT U_DISK SUSPENDED TIME DATE"
 	write_kv_config_file
 	unset system
 	unset known_keys
@@ -567,6 +567,11 @@ function syshealth_repair_system_config() {
 	if [[ -z $(check_key_exists 'DOMAINDIR_WRITABLE') ]]; then
 		echo "[ ! ] Adding missing variable to hestia.conf: DOMAINDIR_WRITABLE ('no')"
 		$BIN/v-change-sys-config-value "DOMAINDIR_WRITABLE" "no"
+	fi
+	# Let's Encrypt DNS validation: may users other than admins use the server's DNS API token?
+	if [[ -z $(check_key_exists 'LE_DNS_API_SHARED') ]]; then
+		echo "[ ! ] Adding missing variable to hestia.conf: LE_DNS_API_SHARED ('no')"
+		$BIN/v-change-sys-config-value "LE_DNS_API_SHARED" "no"
 	fi
 
 	: > "$HESTIA/conf/hestia.conf.new"

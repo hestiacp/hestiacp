@@ -1,0 +1,69 @@
+#!/bin/bash
+# info: add the server's DNS API credentials for Let's Encrypt DNS validation
+# options: PROVIDER [TOKEN]
+#
+# example: v-add-sys-letsencrypt-dns-api cloudflare
+# example: echo "$CF_TOKEN" | v-add-sys-letsencrypt-dns-api cloudflare
+#
+# This function stores the server-wide API token of a DNS provider for Let's
+# Encrypt DNS validation. Users with a token of their own use theirs. Admins
+# can always use the server token; other users only when LE_DNS_API_SHARED is
+# set to "yes" (v-change-sys-config-value LE_DNS_API_SHARED yes), because the
+# token gives access to every zone it is allowed to edit. Only "cloudflare" is
+# supported. When TOKEN is omitted it is read from stdin. The token is checked
+# against the API before it is saved and is never shown again.
+
+#----------------------------------------------------------#
+#                Variables & Functions                     #
+#----------------------------------------------------------#
+
+# Argument definition
+provider=$1
+token=$2
+HIDE=2
+
+# Includes
+# shellcheck source=/etc/hestiacp/hestia.conf
+source /etc/hestiacp/hestia.conf
+# shellcheck source=/usr/local/hestia/func/main.sh
+source $HESTIA/func/main.sh
+# shellcheck source=/usr/local/hestia/func/dns-api.sh
+source $HESTIA/func/dns-api.sh
+# load config file
+source_conf "$HESTIA/conf/hestia.conf"
+
+#----------------------------------------------------------#
+#                    Verifications                         #
+#----------------------------------------------------------#
+
+check_args '1' "$#" 'PROVIDER [TOKEN]'
+is_dns_api_provider_valid "$provider"
+
+dns_api_read_token
+is_dns_api_token_format_valid "$token"
+
+# Perform verification if read-only mode is enabled
+check_hestia_demo_mode
+
+#----------------------------------------------------------#
+#                       Action                             #
+#----------------------------------------------------------#
+
+DNS_API_PROVIDER=$provider
+DNS_API_TOKEN=$token
+if ! dns_api_verify; then
+	check_result "$E_CONNECT" "$DNS_API_ERROR"
+fi
+
+dns_api_write_conf '' "$provider" "$token"
+check_result $? "Unable to save the API token"
+
+#----------------------------------------------------------#
+#                       Hestia                             #
+#----------------------------------------------------------#
+
+# Logging
+$BIN/v-log-action "system" "Info" "System" "Server DNS API token for Let's Encrypt saved (Provider: $provider)."
+log_event "$OK" "$ARGUMENTS"
+
+exit

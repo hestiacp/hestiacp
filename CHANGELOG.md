@@ -8,6 +8,9 @@ All notable changes to this project will be documented in this file.
 
 - Add IPv6 support: web domains can listen on IPv4 and IPv6 (dual-stack) or on IPv6 only, DNS zones get AAAA records for the IPv6 address of the domain, and an IPv6 firewall (ip6tables) runs next to the IPv4 one, with fail2ban bans for both. IPv6 bans block the whole /64 network of the address (`FIREWALL_IPV6_BAN_PREFIX`). IPv6 addresses can be added in the panel and with `v-add-sys-ip`, and set per domain with `v-change-web-domain-ipv6` and `v-change-dns-domain-ipv6`. The installer registers the primary IPv6 address of the server, and `install/upgrade/manual/add_ipv6.sh` adds IPv6 to existing servers. Servers without IPv4 need NAT64 to download from GitHub #5808
 - Add `v-list-network` to list the network interfaces with their IPv4 and IPv6 addresses #5808
+- Add web domain applications: run Node.js, Python or custom-command apps per web domain as systemd services under the domain owner, proxied by nginx (new `app` template), with PM2-style start/stop/restart, live CPU/memory/uptime/restarts, logs, `.env` editor and dependency install from the panel (`v-*-web-domain-app*`)
+- Add `v-add-sys-nodejs`, `v-delete-sys-nodejs` and `v-list-sys-nodejs` to install additional Node.js versions for web domain applications
+- Include web domain applications (settings and environment) in user and restic backups and restore them
 - Add an HTTP/3 (QUIC) option for web domains with SSL (`v-add-web-domain-ssl-http3`, `v-delete-web-domain-ssl-http3`, and a checkbox in the web domain settings). It works with every nginx web and proxy template, including custom ones, and on the IPv4 and IPv6 address of the domain
 - Add an HTTP/3 (QUIC) option for webmail of mail domains with SSL (`v-add-mail-domain-ssl-http3`, `v-delete-mail-domain-ssl-http3`, and a checkbox in the mail domain settings). It works with every webmail client
 - Show whether HTTP/3 is enabled (`SSL_HTTP3`) in `v-list-web-domain`, `v-list-web-domains`, `v-list-mail-domain` and `v-list-mail-domains`
@@ -18,6 +21,7 @@ All notable changes to this project will be documented in this file.
 
 ### Bugfixes
 
+- Restart the web server and proxy after `v-restore-web-domain-restic` so restored domains are served right away
 - Open UDP port 443 in the firewall when HTTP/3 is used. Only TCP was open, so QUIC packets were dropped and browsers showed QUIC errors before falling back to HTTP/2. Rebuilding a web or mail domain with HTTP/3 enabled adds the rule again if it was deleted
 - Set the nginx `quic reuseport` option once per IP address instead of in the first HTTP/3 domain, so HTTP/3 connections no longer stall when several domains share an IP or that domain is removed. nginx now listens on UDP 443 on every IP when it supports HTTP/3; browsers only use it on domains with HTTP/3 enabled #6021
 - Fix misaligned columns in the `plain` and `csv` output of `v-list-mail-domains` and the `csv` output of `v-list-mail-domain`

@@ -948,6 +948,136 @@ function check_ip_not_banned(){
   assert_failure $E_PASSWORD
 }
 
+# Writes the token of a login link URL to a temporary file and prints the file name
+function login_link_token_file() {
+  local file
+  file=$(mktemp)
+  echo "${1##*login_token=}" > "$file"
+  echo "$file"
+}
+
+@test "Login link: Generate login link" {
+  run v-generate-login-link $user 120 json
+  assert_success
+  echo "$output" | jq -e '.URL | test("^https://[^/]+:[0-9]+/login/\\?login_token=[0-9a-f]{64}$")'
+
+  # Only the hash of the token is stored, root only
+  token=$(echo "$output" | jq -r '.URL' | sed 's/.*login_token=//')
+  hash=$(printf '%s' "$token" | sha256sum | cut -d ' ' -f 1)
+  assert_file_exist "$HESTIA/data/login-links/$hash"
+  refute grep -rqF "$token" "$HESTIA/data/login-links/"
+  run stat -c '%a %U' "$HESTIA/data/login-links" "$HESTIA/data/login-links/$hash"
+  assert_output "700 root
+600 root"
+}
+
+@test "Login link: Log in once" {
+  url=$(v-generate-login-link $user)
+  file=$(login_link_token_file "$url")
+  run v-check-user-login-link "$file" 198.18.0.1
+  assert_success
+  assert_output "$user"
+  assert_file_contains "$HESTIA/log/auth.log" "$user 198.18.0.1 successfully logged in (login link)"
+
+  # The second use is refused
+  run v-check-user-login-link "$file" 198.18.0.1
+  assert_failure $E_PASSWORD
+  rm -f "$file"
+}
+
+@test "Login link: IP allow list" {
+  url=$(v-generate-login-link $user)
+  file=$(login_link_token_file "$url")
+  v-change-user-config-value $user LOGIN_USE_IPLIST yes
+  v-change-user-config-value $user LOGIN_ALLOW_IPS "198.18.0.1,198.18.0.2"
+
+  # Refused and not logged as a successful login, the link is used up
+  run v-check-user-login-link "$file" 198.18.0.3
+  assert_failure $E_FORBIDEN
+  assert_file_contains "$HESTIA/log/auth.log" "$user 198.18.0.3 failed to login (IP address not in allowed list)"
+  refute grep -qF "$user 198.18.0.3 successfully logged in" "$HESTIA/log/auth.log"
+  run v-check-user-login-link "$file" 198.18.0.2
+  assert_failure $E_PASSWORD
+
+  url=$(v-generate-login-link $user)
+  echo "${url##*login_token=}" > "$file"
+  run v-check-user-login-link "$file" 198.18.0.2
+  assert_success
+  assert_output "$user"
+
+  v-change-user-config-value $user LOGIN_USE_IPLIST no
+  v-change-user-config-value $user LOGIN_ALLOW_IPS ""
+  rm -f "$file"
+}
+
+@test "Login link: Login disabled" {
+  url=$(v-generate-login-link $user)
+  file=$(login_link_token_file "$url")
+  v-change-user-config-value $user LOGIN_DISABLED yes
+
+  run v-generate-login-link $user
+  assert_failure $E_DISABLED
+
+  # A link created before can't be used either
+  run v-check-user-login-link "$file" 198.18.0.4
+  assert_failure $E_FORBIDEN
+  assert_file_contains "$HESTIA/log/auth.log" "$user 198.18.0.4 failed to login (Login disabled for this user)"
+  refute grep -qF "$user 198.18.0.4 successfully logged in" "$HESTIA/log/auth.log"
+
+  v-change-user-config-value $user LOGIN_DISABLED no
+  rm -f "$file"
+}
+
+@test "Login link: Refused for administrators" {
+  v-change-user-role $user admin
+  run v-generate-login-link $user
+  v-change-user-role $user user
+  assert_failure $E_FORBIDEN
+}
+
+@test "Login link: Expired login link" {
+  url=$(v-generate-login-link $user 10)
+  token=${url##*login_token=}
+  hash=$(printf '%s' "$token" | sha256sum | cut -d ' ' -f 1)
+  sed -i "s/EXPIRES='[0-9]*'/EXPIRES='$(($(date +%s) - 1))'/" "$HESTIA/data/login-links/$hash"
+
+  file=$(login_link_token_file "$url")
+  run v-check-user-login-link "$file" 198.18.0.1
+  assert_failure $E_PASSWORD
+  assert_file_not_exist "$HESTIA/data/login-links/$hash"
+  rm -f "$file"
+}
+
+@test "Login link: Invalid token" {
+  file=$(login_link_token_file "login_token=$(openssl rand -hex 32)")
+  run v-check-user-login-link "$file" 198.18.0.1
+  assert_failure $E_PASSWORD
+  assert_file_contains "$HESTIA/log/auth.log" "unknown 198.18.0.1 failed to login (login link)"
+
+  echo 'not-a-token' > "$file"
+  run v-check-user-login-link "$file" 198.18.0.1
+  assert_failure $E_PASSWORD
+  rm -f "$file"
+
+  # Only temporary files are accepted
+  run v-check-user-login-link /etc/passwd 198.18.0.1
+  assert_failure $E_INVALID
+}
+
+@test "Login link: Invalid TTL" {
+  run v-generate-login-link $user 5
+  assert_failure $E_INVALID
+  run v-generate-login-link $user 601
+  assert_failure $E_INVALID
+  run v-generate-login-link $user 1m
+  assert_failure $E_INVALID
+}
+
+@test "Login link: User does not exist" {
+  run v-generate-login-link nonexistent-user-5285
+  assert_failure $E_NOTEXIST
+}
+
 @test "User: Check user password and salt with sha-512 rounds parameter" {
   orig_shadow=$(awk -v user="$user" -F : 'user == $1 {print $2}' /etc/shadow)
   rounds_hash=$(perl -e 'print crypt($ARGV[0], $ARGV[1])' "$userpass2" '$6$rounds=24000$g7cdSalt12345678$')
@@ -4614,6 +4744,21 @@ EVIL='x'" > /tmp/backup_exclusions_unknownkey
     run v-list-web-domain $user $domain
     assert_success
     assert_output --regexp "SUSPENDED:[[:space:]]+yes"
+}
+
+@test "Suspend: Login link refused" {
+    run v-generate-login-link $user
+    assert_failure $E_SUSPENDED
+
+    # A link created before the suspension can't be used either
+    token=$(openssl rand -hex 32)
+    hash=$(printf '%s' "$token" | sha256sum | cut -d ' ' -f 1)
+    echo "USER='$user' EXPIRES='$(($(date +%s) + 60))'" > "$HESTIA/data/login-links/$hash"
+    file=$(mktemp)
+    echo "$token" > "$file"
+    run v-check-user-login-link "$file" 198.18.0.1
+    assert_failure $E_SUSPENDED
+    rm -f "$file"
 }
 
 @test "Suspend: Check if mail domain is disabled" {

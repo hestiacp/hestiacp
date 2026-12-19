@@ -5,6 +5,7 @@ define("NO_AUTH_REQUIRED", true);
 // Main include
 
 include $_SERVER["DOCUMENT_ROOT"] . "/inc/main.php";
+require_once $_SERVER["DOCUMENT_ROOT"] . "/inc/login.php";
 
 $TAB = "LOGIN";
 
@@ -14,6 +15,124 @@ if (isset($_GET["logout"])) {
 	session_destroy();
 	header("Location: /login/");
 }
+
+/**
+ * Logs the user in with a one-time login link created by v-generate-login-link. The token is
+ * checked and deleted by v-check-user-login-link, it is passed in a temporary file like the
+ * password hash. The link replaces password and 2FA, a disabled login and the IP allow list
+ * still apply.
+ *
+ * The request has no CSRF token: who can make a browser send it can also make it open the
+ * link, which does the same. Requests from other sites are refused by prevent_csrf.php.
+ *
+ * @param string $token token of the link
+ * @return string error message, the function doesn't return if the login succeeds
+ */
+function authenticate_login_link($token) {
+	unset($_SESSION["login"]);
+
+	// A login link replaces the session that is open in the browser, also if the link turns
+	// out to be invalid
+	if (isset($_SESSION["user"])) {
+		exec(
+			HESTIA_CMD .
+				"v-log-user-logout " .
+				quoteshellarg($_SESSION["user"]) .
+				" " .
+				quoteshellarg($_SESSION["token"]),
+			$output,
+			$return_var,
+		);
+		unset($output);
+		destroy_sessions();
+		load_hestia_config();
+	}
+	if (empty($_SESSION["token"])) {
+		$_SESSION["token"] = bin2hex(random_bytes(16));
+	}
+
+	if (!preg_match('/^[0-9a-f]{64}$/', $token)) {
+		sleep(2);
+		return _("Invalid or expired login link");
+	}
+	$ip = get_real_user_ip();
+
+	$fp = tmpfile();
+	fwrite($fp, $token . "\n");
+	exec(
+		HESTIA_CMD .
+			"v-check-user-login-link " .
+			quoteshellarg(stream_get_meta_data($fp)["uri"]) .
+			" " .
+			quoteshellarg($ip),
+		$output,
+		$return_var,
+	);
+	fclose($fp);
+	if ($return_var !== 0) {
+		sleep(2);
+		return $return_var === E_SUSPENDED
+			? _("Account has been suspended")
+			: _("Invalid or expired login link");
+	}
+	$user = trim($output[0] ?? "");
+	unset($output);
+
+	exec(HESTIA_CMD . "v-list-user " . quoteshellarg($user) . " json", $output, $return_var);
+	$data = json_decode(implode("", $output), true);
+	unset($output);
+	if ($return_var !== 0 || !isset($data[$user])) {
+		return _("Invalid or expired login link");
+	}
+
+	if (!is_login_allowed($user, $data[$user], $ip, $_SESSION["token"])) {
+		return _("Invalid or expired login link");
+	}
+
+	header("Location: " . start_user_session($data, $ip, $_SESSION["token"]));
+	exit();
+}
+
+// One-time login link: opening the link only shows a form that is sent automatically. Link
+// previews don't use up the token this way, and the login is a request from this site, so
+// the browser sends the SameSite=Strict session cookie also when the link was opened from
+// another site and a session that is open in the browser can be logged out. The token is
+// taken out of the address first, so going back in the browser doesn't send it again.
+$login_token = $_POST["login_token"] ?? ($_GET["login_token"] ?? "");
+if (is_string($login_token) && $login_token !== "") {
+	if ($_SERVER["REQUEST_METHOD"] === "POST") {
+		$error = authenticate_login_link($login_token);
+		unset($_POST);
+	} elseif (preg_match('/^[0-9a-f]{64}$/', $login_token)) {
+		$app_name = $_SESSION["APP_NAME"];
+		// Opened from another site, the request comes without the session cookie and main.php
+		// has started a new session. Its cookie would replace the one of a session that is
+		// open in the browser, which then could not be logged out anymore: drop the new
+		// session and don't send its cookie.
+		if (!isset($_COOKIE[session_name()])) {
+			session_destroy();
+			header_remove("Set-Cookie");
+		}
+		header("Content-Type: text/html; charset=utf-8");
+		// Not no-referrer: the browser would send the form with "Origin: null", which
+		// prevent_csrf.php refuses
+		header("Referrer-Policy: same-origin");
+		echo '<!doctype html><html><head><meta charset="utf-8"><meta name="robots" content="noindex">' .
+			"<title>" .
+			tohtml($app_name) .
+			'</title></head><body><form method="post" action="/login/">' .
+			'<input type="hidden" name="login_token" value="' .
+			tohtml($login_token) .
+			'"><button type="submit">' .
+			tohtml(_("Log in")) .
+			'</button></form><script>history.replaceState(null, "", "/login/");' .
+			"document.forms[0].submit();</script></body></html>";
+		exit();
+	} else {
+		$error = _("Invalid or expired login link");
+	}
+}
+unset($login_token);
 
 /* ACTIONS FOR CURRENT USER SESSION */
 if (isset($_SESSION["user"])) {

@@ -156,7 +156,7 @@ r' "key"
 
 @test "is_domain_format_valid hestiacp.com." {
      run is_domain_format_valid 'mx.hestiacp.com.' "key"
-    assert_success
+    assert_failure $E_INVALID
 }
 
 @test "is_domain_format_valid LF." {
@@ -368,8 +368,8 @@ r'
     assert_success
 }
 
-@test "is_extention_format_valid test" {
-     run is_extention_format_valid 'c
+@test "is_extension_format_valid test" {
+     run is_extension_format_valid 'c
 1eshutdown
 r' "key"
     assert_failure $E_INVALID

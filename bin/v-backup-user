@@ -533,6 +533,20 @@ if [ -n "$MAIL_SYSTEM" ] && [ "$MAIL" != '*' ]; then
 					| tee -a $BACKUP/$user.log
 			fi
 		done
+		if [[ "${WEBMAIL_SYSTEM:-}" == roundcube && ${#accounts[@]} -gt 0 ]]; then
+			webmail_args=()
+			for account in "${accounts[@]}"; do
+				webmail_args+=("--account=$account")
+			done
+			if ! "$BIN/v-webmail-data" export "$domain" "$tmpdir/mail/$domain/hestia/webmail.json" --owner="$user" "${webmail_args[@]}"; then
+				cd /
+				rm -rf -- "$tmpdir"
+				sed -i "/v-backup-user $user /d" "$HESTIA/data/queue/backup.pipe"
+				check_result "$E_PARSING" "Webmail export failed for $domain"
+				exit 1
+			fi
+		fi
+
 		# Compress archive
 		if [ ${#accounts[@]} -gt 0 ]; then
 			if [ "$BACKUP_MODE" = 'zstd' ]; then

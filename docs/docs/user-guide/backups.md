@@ -48,6 +48,24 @@ domain.tld:public_html/wp-content/uploads:public_html/cache
 
 This will exclude both `public_html/wp-content/uploads/` and `public_html/cache/` from that domain.
 
+To exclude files by name pattern inside a folder that is otherwise backed up, use a glob in the path:
+
+```bash
+domain.tld:public_html/img/p/*-*.jpg
+```
+
+This will exclude every file in `public_html/img/p/` whose name ends in `-*.jpg`, which is useful for generated thumbnails that the application can recreate.
+
+The following wildcards are supported:
+
+- `*` matches any sequence of characters
+- `?` matches a single character
+- `[...]` matches any one of the characters listed between the brackets, for example `[0-9]` matches a digit
+
+The pattern is matched relative to the domain folder, and `*` also matches `/`, so `public_html/img/*` excludes everything under `public_html/img/`.
+
+A path that names an existing folder still excludes the contents of that folder, as shown above.
+
 To exclude all domains, use `*`.
 
 ### Excluding a mail domain

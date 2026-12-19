@@ -138,3 +138,15 @@ if [ -n "$MAIL_SYSTEM" ]; then
 		done
 	done
 fi
+
+# Update the www pool (phpMyAdmin, phpPgAdmin, webmail): its session folder only works
+# with the "files" session handler, so do not use another one set in the global php.ini.
+# PHP-FPM is restarted at the end of the upgrade by upgrade_restart_services
+if [ "$WEB_BACKEND" = "php-fpm" ]; then
+	for www_conf in /etc/php/*/fpm/pool.d/www.conf; do
+		[ -f "$www_conf" ] || continue
+		echo "[ * ] Updating $www_conf"
+		cp -f "$HESTIA_INSTALL_DIR/php-fpm/www.conf" "$www_conf"
+	done
+	unset www_conf
+fi

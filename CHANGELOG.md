@@ -8,6 +8,10 @@ All notable changes to this project will be documented in this file.
 
 - Use ECDSA P-384 (`ecdsa-384`) as the recommended and default key type for new Let's Encrypt and self-signed certificates, instead of ECDSA P-256. Existing certificates keep their key type when they are renewed or reissued
 
+### Bug fixes
+
+- Adapt the listen ports of `hestia-nginx` before restarting Hestia in the `hestia-php` package. On servers without IPv6, updates stopped with an error when `hestia-php` was configured before `hestia-nginx`
+
 ## [1.10.11] - Service Release
 
 ### Security

@@ -37,6 +37,14 @@ source /usr/local/hestia/func/upgrade.sh
 source /usr/local/hestia/conf/hestia.conf
 source /usr/local/hestia/install/upgrade/upgrade.conf
 
+# Adapt the listen ports of hestia-nginx before the restart. When hestia-nginx is
+# updated too, its new nginx.conf may not have been adapted yet, and hestia can't
+# start with an IPv6 listen port on servers without IPv6
+source /usr/local/hestia/func/syshealth.sh
+if [ -f "$HESTIA/nginx/conf/nginx.conf" ] && declare -f syshealth_adapt_hestia_nginx_listen_ports > /dev/null; then
+	syshealth_adapt_hestia_nginx_listen_ports
+fi
+
 # Restart hestia service
 if [ -f "/etc/init.d/hestia" ]; then
 	systemctl restart hestia > /dev/null 2>&1

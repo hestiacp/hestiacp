@@ -49,7 +49,8 @@ apikey=$(grep -Po 'define\("API_KEY", "\K[^"]*' /usr/share/phpmyadmin/hestia-sso
 
 if [ -n "$apikey" ]; then
 	if [ -z "$(echo "$apikey" | grep ":")" ]; then
-		$BIN/v-revoke-api-key "$apikey"
+		# Key from before access keys: remove the old API key file
+		rm -f "$HESTIA/data/keys/$(basename -- "$apikey")"
 	else
 		$BIN/v-delete-access-key "$(echo "$apikey" | cut -d ":" -f1)"
 	fi

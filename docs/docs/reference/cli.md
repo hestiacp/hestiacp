@@ -702,13 +702,14 @@ add new remote dns host
 **Examples**:
 
 ```bash
+v-add-remote-dns-host slave.your_host.com 8083 'accesskey:secretkey' ''
 v-add-remote-dns-host slave.your_host.com 8083 admin your_passw0rd
-v-add-remote-dns-host slave.your_host.com 8083 api_key ''
 ```
 
 This function adds remote dns server to the dns cluster.
-As alternative api_key generated on the slave server.
-See v-generate-api-key can be used to connect the remote dns server
+Use an access key generated on the slave server with v-add-access-key.
+A user and password (or an API key) only works with slaves that do not
+support access keys, such as Vesta / myVesta servers.
 
 ## v-add-remote-dns-record
 
@@ -1823,9 +1824,7 @@ Enable / Disable API access
 **Examples**:
 
 ```bash
-v-change-sys-api enable legacy
-# Enable legacy api currently default on most of api based systems
-example: v-change-sys-api enable api
+v-change-sys-api enable api
 # Enable api
 v-change-sys-api disable
 # Disable API
@@ -2560,22 +2559,6 @@ v-check-access-key key_id secret v-purge-nginx-cache 127.0.0.1 json
 - Checks if the secret belongs to the key;
 - Checks if the key user is suspended;
 - Checks if the key has permission to run the command.
-
-## v-check-api-key
-
-[Source](https://github.com/hestiacp/hestiacp/blob/release/bin/v-check-api-key)
-
-check api key
-
-**Options**: `KEY` `[IP]`
-
-**Examples**:
-
-```bash
-v-check-api-key random_key 127.0.0.1
-```
-
-This function checks a key file in $HESTIA/data/keys/
 
 ## v-check-fs-permission
 
@@ -4180,16 +4163,6 @@ v-extract-fs-archive admin latest.tar.gz /home/admin
 ```
 
 This function extracts archive into directory on the file system
-
-## v-generate-api-key
-
-[Source](https://github.com/hestiacp/hestiacp/blob/release/bin/v-generate-api-key)
-
-generate api key
-
-**Options**: –
-
-This function creates a key file in $HESTIA/data/keys/
 
 ## v-generate-password-hash
 
@@ -6471,22 +6444,6 @@ example: v-restore-web-domain-restic user snapsho '*'
 ```
 
 This function for restoring database from restic snapshot.
-
-## v-revoke-api-key
-
-[Source](https://github.com/hestiacp/hestiacp/blob/release/bin/v-revoke-api-key)
-
-revokes api key
-
-**Options**: `[HASH]`
-
-**Examples**:
-
-```bash
-v-revoke-api-key mykey
-```
-
-This function removes a key from in $HESTIA/data/keys/
 
 ## v-run-cli-cmd
 

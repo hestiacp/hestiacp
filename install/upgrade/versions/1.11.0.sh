@@ -150,3 +150,23 @@ if [ "$WEB_BACKEND" = "php-fpm" ]; then
 	done
 	unset www_conf
 fi
+
+# The legacy API (admin user/password and keys from v-generate-api-key) has been
+# removed: drop its setting and the old key store.
+# phpMyAdmin SSO set up before access keys existed uses an old key and stops working.
+if [ -s /usr/share/phpmyadmin/hestia-sso.php ] \
+	&& ! grep -qP 'define\("API_KEY", "[^"]*:' /usr/share/phpmyadmin/hestia-sso.php; then
+	echo "[ ! ] phpMyAdmin SSO uses a legacy API key that no longer works"
+	add_upgrade_message "Warning: phpMyAdmin single sign-on uses a legacy API key, which no longer works. Disable and enable phpMyAdmin SSO in Server settings to create a new access key."
+fi
+for legacy_api_conf in "$HESTIA/conf/hestia.conf" "$HESTIA/conf/defaults/hestia.conf"; do
+	if [ -f "$legacy_api_conf" ] && grep -q "^API=" "$legacy_api_conf"; then
+		echo "[ * ] Removing the legacy API setting from $legacy_api_conf"
+		sed -i "/^API=/d" "$legacy_api_conf"
+	fi
+done
+unset legacy_api_conf
+if [ -d "$HESTIA/data/keys" ]; then
+	echo "[ * ] Removing legacy API keys"
+	rm -rf "$HESTIA/data/keys"
+fi

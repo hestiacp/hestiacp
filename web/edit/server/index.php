@@ -1583,21 +1583,15 @@ if (!empty($_POST["save"])) {
 
 	if (
 		$_POST["v_api_system"] != $_SESSION["API_SYSTEM"] ||
-		$_POST["v_api"] != $_SESSION["API"] ||
 		$_POST["v_api_allowed_ip"] != $_SESSION["API_ALLOWED_IP"]
 	) {
 		if (empty($_SESSION["error_msg"])) {
-			if ($_POST["v_api"] == "no" && $_POST["v_api_system"] === 0) {
+			if ($_POST["v_api_system"] === 0) {
 				exec(HESTIA_CMD . "v-change-sys-api 'disable'", $output, $return_var);
 				check_return_code($return_var, $output);
 				unset($output);
 			}
-			if (
-				$_POST["v_api"] == "yes" ||
-				($_POST["v_api_system"] !== 0 &&
-					$_POST["v_api_system"] != $_SESSION["API_SYSTEM"]) ||
-				$_POST["v_api"] != $_SESSION["API"]
-			) {
+			if ($_POST["v_api_system"] !== 0 && $_POST["v_api_system"] != $_SESSION["API_SYSTEM"]) {
 				exec(HESTIA_CMD . "v-change-sys-api 'enable'", $output, $return_var);
 				check_return_code($return_var, $output);
 				unset($output);
@@ -1616,27 +1610,6 @@ if (!empty($_POST["save"])) {
 				unset($output);
 				if (empty($_SESSION["error_msg"])) {
 					$v_policy_user_edit_details = $_POST["v_api_system"];
-				}
-				$v_security_adv = "yes";
-			}
-		}
-
-		// Change API access
-		if (empty($_SESSION["error_msg"])) {
-			if ($_POST["v_api"] != $_SESSION["API"]) {
-				$api_status = "no";
-				if ($_POST["v_api"] == "yes") {
-					$api_status = "yes";
-				}
-				exec(
-					HESTIA_CMD . "v-change-sys-config-value API " . quoteshellarg($api_status),
-					$output,
-					$return_var,
-				);
-				check_return_code($return_var, $output);
-				unset($output);
-				if (empty($_SESSION["error_msg"])) {
-					$v_api = $_POST["v_api"];
 				}
 				$v_security_adv = "yes";
 			}

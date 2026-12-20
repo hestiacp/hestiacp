@@ -384,6 +384,13 @@ rebuild_web_domain_conf() {
 		$BIN/v-add-web-domain-ssl-force $user $domain no yes
 	fi
 
+	# Recreate the redirect files if web.conf has a redirect but they are missing
+	if [ -n "$REDIRECT" ] && [ "$ssl_refresh" = 'yes' ] \
+		&& { [ "$WEB_SYSTEM" = 'nginx' ] || [ "$PROXY_SYSTEM" = 'nginx' ]; } \
+		&& [ ! -e "$HOMEDIR/$user/conf/web/$domain/nginx.conf_redirect" ]; then
+		$BIN/v-add-web-domain-redirect "$user" "$domain" "$REDIRECT" "${REDIRECT_CODE:-301}" no
+	fi
+
 	if [ "$SSL_HSTS" = 'yes' ] && [ "$ssl_refresh" = 'yes' ]; then
 		$BIN/v-delete-web-domain-ssl-hsts $user $domain no yes
 		$BIN/v-add-web-domain-ssl-hsts $user $domain no yes

@@ -114,7 +114,7 @@ if (!empty($_GET["domain"]) && empty($_GET["account"])) {
 		empty($v_ssl_key_algo) ||
 		!in_array($v_ssl_key_algo, ["ecdsa-256", "ecdsa-384", "rsa"], true)
 	) {
-		$v_ssl_key_algo = $v_ssl == "yes" ? "rsa" : "ecdsa-256";
+		$v_ssl_key_algo = $v_ssl == "yes" ? "rsa" : "ecdsa-384";
 	}
 }
 
@@ -212,7 +212,9 @@ if (
 	// Check token
 	verify_csrf($_POST);
 
-	$v_ssl_key_algo_post = "ecdsa-256";
+	// Default for new Let's Encrypt certificates. Domains that already have one
+	// keep their current key algorithm unless the user picks another one
+	$v_ssl_key_algo_post = $v_letsencrypt == "yes" ? $v_ssl_key_algo : "ecdsa-384";
 	if (!empty($_POST["v_ssl_key_algo"])) {
 		$v_ssl_key_algo_candidate = strtolower(trim($_POST["v_ssl_key_algo"]));
 		if (in_array($v_ssl_key_algo_candidate, ["ecdsa-256", "ecdsa-384", "rsa"], true)) {

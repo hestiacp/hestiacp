@@ -59,6 +59,7 @@ is_object_unsuspended 'web' 'DOMAIN' "$domain"
 get_domain_values 'web'
 
 # Load domain data
+unset SSL_KEY_ALGO
 parse_object_kv_list $(grep "DOMAIN='$domain'" $USER_DATA/web.conf)
 
 # Set ssl installation to yes
@@ -79,8 +80,9 @@ fi
 
 # Add let's encrypt ssl if needed
 if [ "$add_ssl" = "yes" ]; then
-	# Add let's encrypt ssl
-	$BIN/v-add-letsencrypt-domain "$user" "$domain"
+	# Add let's encrypt ssl, keeping the key algorithm the domain already
+	# uses (if any) so an existing certificate is not switched to the default
+	$BIN/v-add-letsencrypt-domain "$user" "$domain" "" "" "$SSL_KEY_ALGO"
 	check_result $? "Let's Encrypt SSL creation failed" "$E_UPDATE"
 fi
 

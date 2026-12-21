@@ -87,7 +87,7 @@ if [ "$FASTCGI_CACHE" = "yes" ]; then
 fi
 
 # Deleting domain from web.conf
-sed -i "/DOMAIN='$domain'/ d" "$USER_DATA/web.conf"
+sed -i "/DOMAIN='${domain//./[.]}'/ d" "$USER_DATA/web.conf"
 
 # Deleting proxy
 if [ -n "$PROXY_SYSTEM" ]; then
@@ -96,13 +96,13 @@ if [ -n "$PROXY_SYSTEM" ]; then
 		del_web_config "$PROXY_SYSTEM" "$PROXY.stpl"
 	fi
 	if [ -e "/etc/$PROXY_SYSTEM/conf.d/01_caching_pool.conf" ]; then
-		sed -i "/=$domain:/d" "/etc/$PROXY_SYSTEM/conf.d/01_caching_pool.conf"
+		sed -i "/=${domain//./[.]}:/d" "/etc/$PROXY_SYSTEM/conf.d/01_caching_pool.conf"
 	fi
 fi
 
 # Deleting web stats
 if [ -n "$STATS" ] && [ "$STATS" != 'no' ]; then
-	sed -i "/ $domain$/d" $HESTIA/data/queue/webstats.pipe
+	sed -i "/ ${domain//./[.]}$/d" $HESTIA/data/queue/webstats.pipe
 	rm -f $HOMEDIR/$user/conf/web/$domain/$STATS.conf
 	rm -f /etc/awstats/$STATS.$domain.conf
 fi

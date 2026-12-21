@@ -67,7 +67,7 @@ if [ "$DNS_CLUSTER_SYSTEM" != "hestia-zone" ]; then
 		parse_object_kv_list "$cluster"
 
 		# Syncing serial
-		str=$(grep "DOMAIN='$domain'" $USER_DATA/dns.conf)
+		str=$(grep -F "DOMAIN='$domain'" $USER_DATA/dns.conf)
 		# Parsing domain parameters
 		parse_object_kv_list "$str"
 

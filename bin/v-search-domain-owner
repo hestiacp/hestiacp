@@ -45,7 +45,7 @@ case $type in
 	*) conf="$HESTIA/data/users/*/*.conf" ;;
 esac
 
-owner=$(grep -H "DOMAIN='$domain'" $conf | head -n 1 | cut -f7 -d '/')
+owner=$(grep -HF "DOMAIN='$domain'" $conf | head -n 1 | cut -f7 -d '/')
 if [ -z "$owner" ]; then
 	exit "$E_NOTEXIST"
 fi

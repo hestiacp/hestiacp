@@ -149,4 +149,13 @@ if [ "$WEB_BACKEND" = "php-fpm" ]; then
 		cp -f "$HESTIA_INSTALL_DIR/php-fpm/www.conf" "$www_conf"
 	done
 	unset www_conf
+
+	# Update the OPcache isolation settings, which now also disable APCu: its memory
+	# is shared by all pools of one PHP version
+	for php_fpm_dir in /etc/php/*/fpm; do
+		[ -d "$php_fpm_dir/conf.d" ] || continue
+		cp -f "$HESTIA_INSTALL_DIR/php-fpm/99-hestia-opcache-isolation.ini" \
+			"$php_fpm_dir/conf.d/99-hestia-opcache-isolation.ini"
+	done
+	unset php_fpm_dir
 fi

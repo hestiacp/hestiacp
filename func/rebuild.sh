@@ -546,7 +546,7 @@ rebuild_web_domain_conf() {
 	)
 
 	# Web domain application service (subshell: app values must not leak)
-	if [ -f "$USER_DATA/app.conf" ] && grep -q "^DOMAIN='$domain' " "$USER_DATA/app.conf"; then
+	if grep -qsF "DOMAIN='$domain' " "$USER_DATA/app.conf"; then
 		(
 			source "$HESTIA/func/app.sh"
 			sync_app_service "$user" "$domain"

@@ -57,6 +57,8 @@ is_object_unsuspended 'user' 'USER' "$user"
 is_object_valid 'web' 'DOMAIN' "$domain"
 is_object_unsuspended 'web' 'DOMAIN' "$domain"
 is_app_new "$domain"
+is_app_enabled
+is_package_full 'WEB_APPS'
 is_app_runtime_valid "$runtime"
 is_app_version_valid "$runtime" "$version"
 is_app_command_valid "$cmd" 'command'
@@ -113,7 +115,7 @@ fi
 # Proxy the domain to the app
 template_state=$(app_enable_template "$user" "$domain" "$restart")
 if [ $? -ne 0 ]; then
-	sed -i "/^DOMAIN='$domain' /d" "$USER_DATA/app.conf"
+	app_conf_delete "$USER_DATA/app.conf" "$domain"
 	check_result "$E_PARSING" "$template_state"
 fi
 update_app_value "$domain" '$TPL_TYPE' "${template_state%% *}"

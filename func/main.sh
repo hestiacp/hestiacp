@@ -280,6 +280,7 @@ is_package_full() {
 	case "$1" in
 		WEB_DOMAINS) used=$(wc -l $USER_DATA/web.conf) ;;
 		WEB_ALIASES) used=$(echo "$aliases" | tr ',' '\n' | grep -c .) ;;
+		WEB_APPS) used=$(grep -cs "^DOMAIN=" "$USER_DATA/app.conf") ;;
 		DNS_DOMAINS) used=$(wc -l $USER_DATA/dns.conf) ;;
 		DNS_RECORDS) used=$(wc -l $USER_DATA/dns/$domain.conf) ;;
 		MAIL_DOMAINS) used=$(wc -l $USER_DATA/mail.conf) ;;

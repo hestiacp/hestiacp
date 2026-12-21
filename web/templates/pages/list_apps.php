@@ -5,7 +5,7 @@
 			<a class="button button-secondary button-back js-button-back" href="/list/web/">
 				<i class="fas fa-arrow-left icon-blue"></i><?= tohtml( _("Web Domains")) ?>
 			</a>
-			<?php if ($read_only !== true) { ?>
+			<?php if ($read_only !== true && $apps_can_add) { ?>
 				<a href="/add/app/?<?= tohtml(http_build_query($user_query)) ?>" class="button button-secondary js-button-create">
 					<i class="fas fa-circle-plus icon-green"></i><?= tohtml( _("Add App")) ?>
 				</a>

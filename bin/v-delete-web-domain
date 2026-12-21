@@ -62,9 +62,7 @@ local_ipv6=$(get_real_ip "$IP6")
 
 # Deleting web domain application
 if app_exists "$user" "$domain"; then
-	delete_app_unit "$user" "$domain"
-	rm -f "$(app_env_file "$user" "$domain")"
-	sed -i "/^DOMAIN='$domain' /d" "$USER_DATA/app.conf"
+	remove_app "$user" "$domain"
 fi
 
 # Deleting ftp users

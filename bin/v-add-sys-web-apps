@@ -1,0 +1,53 @@
+#!/bin/bash
+# info: enable web domain applications
+# options: NONE
+#
+# example: v-add-sys-web-apps
+#
+# This function enables web domain applications (Node.js, Python, custom
+# commands) on this server and starts the applications that were running when
+# they were disabled. The WEB_APPS limit of a package sets how many
+# applications its users can add.
+
+#----------------------------------------------------------#
+#                Variables & Functions                     #
+#----------------------------------------------------------#
+
+# Includes
+# shellcheck source=/etc/hestiacp/hestia.conf
+source /etc/hestiacp/hestia.conf
+# shellcheck source=/usr/local/hestia/func/main.sh
+source $HESTIA/func/main.sh
+# shellcheck source=/usr/local/hestia/func/app.sh
+source $HESTIA/func/app.sh
+# load config file
+source_conf "$HESTIA/conf/hestia.conf"
+
+#----------------------------------------------------------#
+#                    Verifications                         #
+#----------------------------------------------------------#
+
+is_app_system_supported
+
+# Perform verification if read-only mode is enabled
+check_hestia_demo_mode
+
+#----------------------------------------------------------#
+#                       Action                             #
+#----------------------------------------------------------#
+
+$BIN/v-change-sys-config-value 'PLUGIN_WEB_APPS' 'true'
+check_result $? "unable to enable web domain applications"
+# shellcheck disable=SC2034 # read by sync_all_apps
+PLUGIN_WEB_APPS='true'
+sync_all_apps
+
+#----------------------------------------------------------#
+#                       Hestia                             #
+#----------------------------------------------------------#
+
+# Logging
+$BIN/v-log-action "system" "Info" "Plugins" "Web domain applications enabled."
+log_event "$OK" "$ARGUMENTS"
+
+exit

@@ -39,6 +39,7 @@ is_object_unsuspended 'user' 'USER' "$user"
 is_object_valid 'web' 'DOMAIN' "$domain"
 is_object_unsuspended 'web' 'DOMAIN' "$domain"
 is_app_valid "$domain"
+is_app_enabled
 
 # Perform verification if read-only mode is enabled
 check_hestia_demo_mode
@@ -91,7 +92,7 @@ systemctl daemon-reload
 systemd-run --quiet --wait --pipe --collect \
 	--uid="$user" --gid="$user" \
 	--slice="$(app_slice_name "$user")" \
-	--unit="hestia-app-install-${user}_${domain}-$(date +%s)" \
+	--unit="$(app_unit_name "$user" "$domain" | sed 's/^hestia-app-/hestia-app-install-/;s/\.service$//')-$(date +%s)" \
 	--property=WorkingDirectory="$appdir" \
 	--property=RuntimeMaxSec="$APP_INSTALL_TIMEOUT" \
 	--property=NoNewPrivileges=yes \

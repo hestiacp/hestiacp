@@ -150,3 +150,19 @@ if [ "$WEB_BACKEND" = "php-fpm" ]; then
 	done
 	unset www_conf
 fi
+
+# Web domain applications (Node.js, Python): packages have a new limit, WEB_APPS.
+# Existing packages and users start with 0, so no user gets the feature before the
+# administrator allows it.
+echo "[ * ] Adding the web app limit to packages and users"
+for web_apps_conf in "$HESTIA"/data/packages/*.pkg "$HESTIA"/data/users/*/user.conf; do
+	[ -f "$web_apps_conf" ] || continue
+	grep -q '^WEB_APPS=' "$web_apps_conf" && continue
+	if grep -q '^WEB_ALIASES=' "$web_apps_conf"; then
+		sed -i "/^WEB_ALIASES=/a WEB_APPS='0'" "$web_apps_conf"
+	else
+		echo "WEB_APPS='0'" >> "$web_apps_conf"
+	fi
+done
+unset web_apps_conf
+add_upgrade_message "Web apps: web domains can now run Node.js, Python and other applications. The feature is off for existing packages. To allow it, set the Web Apps limit in the package settings."

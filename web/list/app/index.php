@@ -27,6 +27,7 @@ if ($_SESSION["userSortOrder"] == "name") {
 	$data = array_reverse($data, true);
 }
 unset($output);
+$apps_can_add = $return_var == 0 && can_add_web_apps($user_plain);
 
 // Render page
 render_page($user, $TAB, "list_apps");

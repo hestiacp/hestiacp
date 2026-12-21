@@ -30,6 +30,7 @@ json_list() {
         "DNS_TEMPLATE": "'$DNS_TEMPLATE'",
         "WEB_DOMAINS": "'$WEB_DOMAINS'",
         "WEB_ALIASES": "'$WEB_ALIASES'",
+        "WEB_APPS": "'${WEB_APPS:-0}'",
         "DNS_DOMAINS": "'$DNS_DOMAINS'",
         "DNS_RECORDS": "'$DNS_RECORDS'",
         "MAIL_DOMAINS": "'$MAIL_DOMAINS'",
@@ -62,6 +63,7 @@ shell_list() {
 	echo "DNS TEMPLATE:     $DNS_TEMPLATE"
 	echo "WEB DOMAINS:      $WEB_DOMAINS"
 	echo "WEB ALIASES:      $WEB_ALIASES"
+	echo "WEB APPS:         ${WEB_APPS:-0}"
 	echo "DNS DOMAINS:      $DNS_DOMAINS"
 	echo "DNS RECORDS:      $DNS_RECORDS"
 	echo "MAIL DOMAINS:     $MAIL_DOMAINS"

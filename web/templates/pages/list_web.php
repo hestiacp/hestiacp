@@ -284,7 +284,7 @@
 										<span class="u-hide-desktop"><?= tohtml( _("Download Site")) ?></span>
 									</a>
 								</li>
-								<?php if ($apps_enabled) {
+								<?php if ($apps_can_add || isset($apps[$key])) {
 									$app_action = isset($apps[$key]) ? "edit" : "add";
 									$app_action_title = isset($apps[$key]) ? _("Edit App") : _("Add App");
 									?>

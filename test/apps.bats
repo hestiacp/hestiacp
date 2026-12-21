@@ -29,6 +29,15 @@ function request() {
 	curl -s -m 10 --resolve "$1:80:$ip" "http://$1/"
 }
 
+# Wait until unit $1 runs with another PID than $2
+function wait_for_restart() {
+	for _ in $(seq 1 50); do
+		[ "$(systemctl show -p MainPID --value $1)" != "$2" ] && return 0
+		sleep 0.2
+	done
+	return 1
+}
+
 function wait_for_app() {
 	for _ in $(seq 1 50); do
 		[ -n "$(request "$1")" ] && return 0
@@ -144,6 +153,9 @@ function wait_for_app() {
 	echo 'PORT=1' > /tmp/app-5285.env
 	run v-change-web-domain-app-env $user $domain /tmp/app-5285.env
 	assert_failure $E_INVALID
+	echo 'HOST=0.0.0.0' > /tmp/app-5285.env
+	run v-change-web-domain-app-env $user $domain /tmp/app-5285.env
+	assert_failure $E_INVALID
 	echo 'NOT VALID=1' > /tmp/app-5285.env
 	run v-change-web-domain-app-env $user $domain /tmp/app-5285.env
 	assert_failure $E_INVALID
@@ -175,23 +187,21 @@ function wait_for_app() {
 	wait_for_app $domain
 }
 
-@test "APP: Owner restarts the app by touching tmp/restart.txt" {
-	pid=$(systemctl show -p MainPID --value $unit)
-	runuser -u $user -- mkdir -p $appdir/tmp
-	runuser -u $user -- touch $appdir/tmp/restart.txt
-	for _ in $(seq 1 50); do
-		[ "$(systemctl show -p MainPID --value $unit)" != "$pid" ] && break
-		sleep 0.2
+@test "APP: Owner restarts the app by touching .restart" {
+	# The first touch creates the file, the second one changes it
+	for _ in 1 2; do
+		pid=$(systemctl show -p MainPID --value $unit)
+		runuser -u $user -- touch $appdir/.restart
+		wait_for_restart $unit $pid
+		wait_for_app $domain
 	done
-	run systemctl show -p MainPID --value $unit
-	refute_output "$pid"
 	run systemctl is-active $unit
 	assert_output 'active'
 	wait_for_app $domain
 
-	# Other files in tmp/ do not restart the app
+	# Other files in the app folder do not restart the app
 	pid=$(systemctl show -p MainPID --value $unit)
-	runuser -u $user -- touch $appdir/tmp/cache.txt
+	runuser -u $user -- touch $appdir/cache.txt
 	sleep 2
 	run systemctl show -p MainPID --value $unit
 	assert_output "$pid"
@@ -219,6 +229,176 @@ function wait_for_app() {
 	assert_output "$pid"
 }
 
+@test "APP: Domain is matched literally" {
+	# A dot must not match any character: a.b is not a-b
+	source $HESTIA/func/app.sh
+	conf=$BATS_TEST_TMPDIR/app.conf
+	printf "DOMAIN='%s' PORT='%s' \n" a-b.example 30001 a.b.example 30002 > $conf
+	run app_conf_line $conf a.b.example
+	assert_output "DOMAIN='a.b.example' PORT='30002' "
+	app_conf_delete $conf a.b.example
+	run cat $conf
+	assert_output "DOMAIN='a-b.example' PORT='30001' "
+	run app_conf_line $conf a.b.example
+	assert_failure
+}
+
+@test "APP: Internationalized domain" {
+	idn=bücher-5285.example
+	run v-add-web-domain $user $idn
+	assert_success
+	run v-add-web-domain-app $user $idn custom system 'exec python3 -m http.server "$PORT" --bind "$HOST"'
+	assert_success
+	refute_output
+	echo "idn-proof" | runuser -u $user -- tee $HOMEDIR/$user/web/$idn/app/index.html > /dev/null
+	run v-start-web-domain-app $user $idn
+	assert_success
+	refute_output
+	run systemctl is-active hestia-app-${user}_xn--bcher-5285-9db.example.service
+	assert_output 'active'
+	wait_for_app xn--bcher-5285-9db.example
+	run request xn--bcher-5285-9db.example
+	assert_output 'idn-proof'
+
+	pid=$(systemctl show -p MainPID --value hestia-app-${user}_xn--bcher-5285-9db.example.service)
+	runuser -u $user -- touch $HOMEDIR/$user/web/$idn/app/.restart
+	wait_for_restart hestia-app-${user}_xn--bcher-5285-9db.example.service $pid
+
+	run v-delete-web-domain $user $idn
+	assert_success
+	run bash -c "ls /etc/systemd/system/ | grep 5285-9db"
+	assert_output ''
+}
+
+@test "APP: Package limit" {
+	user_conf=$HESTIA/data/users/$user/user.conf
+	limit=$(grep "^WEB_APPS=" $user_conf)
+	for value in 0 1; do
+		sed -i "s/^WEB_APPS=.*/WEB_APPS='$value'/" $user_conf
+		run v-add-web-domain-app $user $domain2 custom system 'true'
+		assert_failure $E_LIMIT
+	done
+	# Existing apps keep running
+	run systemctl is-active $unit
+	assert_output 'active'
+	# No key in user.conf: not allowed
+	sed -i "/^WEB_APPS=/d" $user_conf
+	run v-add-web-domain-app $user $domain2 custom system 'true'
+	assert_failure $E_LIMIT
+	sed -i "/^WEB_ALIASES=/a $limit" $user_conf
+
+	# A package has to cover the existing apps
+	sed "s/^WEB_APPS=.*/WEB_APPS='0'/" $HESTIA/data/packages/default.pkg > /tmp/noapps-5285
+	run v-add-user-package /tmp/noapps-5285 noapps5285
+	assert_success
+	rm -f /tmp/noapps-5285
+	run v-change-user-package $user noapps5285
+	assert_failure $E_LIMIT
+	run v-delete-user-package noapps5285
+	assert_success
+}
+
+@test "APP: Disable and enable apps on the server" {
+	run v-delete-sys-web-apps
+	assert_success
+	refute_output
+	run systemctl is-active $unit
+	assert_output 'inactive'
+	run v-start-web-domain-app $user $domain
+	assert_failure $E_DISABLED
+	run v-add-web-domain-app $user $domain2 custom system 'true'
+	assert_failure $E_DISABLED
+	run v-rebuild-web-domains $user
+	assert_success
+	run systemctl is-active $unit
+	assert_output 'inactive'
+
+	run v-add-sys-web-apps
+	assert_success
+	refute_output
+	run systemctl is-active $unit
+	assert_output 'active'
+	wait_for_app $domain
+}
+
+@test "APP: Untrusted app settings can't change a restore" {
+	src=$BATS_TEST_TMPDIR/hestia
+	mkdir -p $src
+	conf=$HESTIA/data/users/$user/app.conf
+	before=$(cat $conf)
+	restore() {
+		USER_DATA=$HESTIA/data/users/$user
+		BIN=$HESTIA/bin
+		tmpdir=untouched
+		source $HESTIA/func/app.sh
+		restore_app_conf $user $domain $src
+		echo "BIN=$BIN tmpdir=$tmpdir"
+	}
+
+	# Only the keys of an app are read
+	echo "$before BIN='/tmp/evil' tmpdir='/etc' HESTIA='/tmp/evil' USER_DATA='/tmp/evil'" > $src/app.conf
+	run restore
+	assert_success
+	assert_output --partial "application of $domain restored"
+	assert_output --partial "BIN=$HESTIA/bin tmpdir=untouched"
+	run cat $conf
+	refute_output --partial 'evil'
+
+	# A malformed line and a busy lock skip the app, not the restore
+	before=$(cat $conf)
+	echo "DOMAIN='$domain' RUNTIME='custom' CMD='broken" > $src/app.conf
+	run restore
+	assert_success
+	assert_output --partial "skipping application of $domain"
+	assert_output --partial 'tmpdir=untouched'
+	run cat $conf
+	assert_output "$before"
+
+	echo "$before" > $src/app.conf
+	exec {lock}> $HESTIA/data/queue/app.lock
+	flock $lock
+	export APP_LOCK_TIMEOUT=1
+	run restore
+	flock -u $lock
+	assert_success
+	assert_output --partial 'app configuration is locked'
+	assert_output --partial 'tmpdir=untouched'
+	run cat $conf
+	assert_output "$before"
+
+	# Reserved keys are dropped, the rest of the environment is kept
+	printf 'HOST="0.0.0.0"\nGREETING="hi"\n' > $src/app.env
+	run restore
+	assert_success
+	run v-list-web-domain-app-env $user $domain plain
+	assert_output 'GREETING=hi'
+	v-rebuild-web-domain $user $domain
+	wait_for_app $domain
+}
+
+@test "APP: Restore of a backup without an app removes the app" {
+	run v-add-web-domain-app $user $domain2 custom system 'exec python3 -m http.server "$PORT" --bind "$HOST"'
+	assert_success
+	run v-start-web-domain-app $user $domain2
+	assert_success
+	mkdir -p $BATS_TEST_TMPDIR/empty
+	run bash -c "source /etc/hestiacp/hestia.conf; source $HESTIA/func/main.sh; source_conf $HESTIA/conf/hestia.conf
+		source $HESTIA/func/app.sh; USER_DATA=$HESTIA/data/users/$user
+		restore_app_conf $user $domain2 $BATS_TEST_TMPDIR/empty"
+	assert_success
+	assert_output --partial 'removed: not in the backup'
+	assert_file_not_exist "/etc/systemd/system/hestia-app-${user}_${domain2}.service"
+	run v-list-web-domain-app $user $domain2
+	assert_failure $E_NOTEXIST
+	# The template can be changed again
+	if [ -n "$PROXY_SYSTEM" ]; then
+		run v-change-web-domain-proxy-tpl $user $domain2 default
+	else
+		run v-change-web-domain-tpl $user $domain2 default
+	fi
+	assert_success
+}
+
 @test "APP: Stop app" {
 	run v-stop-web-domain-app $user $domain
 	assert_success
@@ -229,7 +409,7 @@ function wait_for_app() {
 	assert_output 'disabled'
 
 	# The restart trigger does not start a stopped app
-	runuser -u $user -- touch $appdir/tmp/restart.txt
+	runuser -u $user -- touch $appdir/.restart
 	sleep 2
 	run systemctl is-active $unit
 	assert_output 'inactive'
@@ -322,6 +502,28 @@ function wait_for_app() {
 	run v-delete-web-domain $user $domain
 	assert_success
 	assert_file_not_exist "/etc/systemd/system/$unit"
+}
+
+@test "APP: Deleting a suspended user does not start the app" {
+	run v-add-user appdel-5285 "$(generate_password)" appdel@hestiacp.com default
+	assert_success
+	run v-add-web-domain appdel-5285 appdel-5285.hestiacp.com
+	assert_success
+	run v-add-web-domain-app appdel-5285 appdel-5285.hestiacp.com custom system 'logger -t appdel-5285 started; exec sleep 600'
+	assert_success
+	run v-start-web-domain-app appdel-5285 appdel-5285.hestiacp.com
+	assert_success
+	run v-suspend-user appdel-5285
+	assert_success
+	run systemctl is-active hestia-app-appdel-5285_appdel-5285.hestiacp.com.service
+	assert_output 'inactive'
+	starts=$(journalctl -t appdel-5285 -o cat | wc -l)
+	[ "$starts" -ge 1 ]
+	run v-delete-user appdel-5285
+	assert_success
+	sleep 1
+	run bash -c "journalctl -t appdel-5285 -o cat | wc -l"
+	assert_output "$starts"
 }
 
 @test "APP: Cleanup" {

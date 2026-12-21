@@ -315,3 +315,14 @@ function save_web_app_env($user, $domain, $env, $restart = "yes") {
 	unlink($tmpfile);
 	return [$return_var, $output];
 }
+
+/**
+ * Whether $user can add web domain apps: the feature is enabled on this server
+ * and the package limit (WEB_APPS) is not 0.
+ */
+function can_add_web_apps($user) {
+	if (($_SESSION["PLUGIN_WEB_APPS"] ?? "true") === "false") {
+		return false;
+	}
+	return (get_user_data($user)[$user]["WEB_APPS"] ?? "0") !== "0";
+}

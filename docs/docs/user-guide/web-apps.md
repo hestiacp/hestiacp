@@ -55,10 +55,10 @@ The app page also shows the **logs** (everything the app writes to stdout and st
 
 ### Restart from a script
 
-To restart the app without the panel, for example at the end of a deploy script or in a Git hook, touch the file `tmp/restart.txt` in the app folder:
+To restart the app without the panel, for example at the end of a deploy script or in a Git hook, touch the hidden file `.restart` in the app folder:
 
 ```bash
-cd ~/web/example.com/app && git pull && npm ci && mkdir -p tmp && touch tmp/restart.txt
+cd ~/web/example.com/app && git pull && npm ci && touch .restart
 ```
 
 This needs no root access or SSH (uploading the file over SFTP works too). It only restarts a running app: an app you stopped, or the app of a suspended domain, stays stopped.
@@ -74,7 +74,7 @@ SECRET_KEY='keep-this-private'
 export NODE_OPTIONS=--max-old-space-size=512
 ```
 
-Values are passed to the app exactly as written: `$VAR` is not expanded. `PORT` is managed by Hestia and can’t be set. Node.js apps get `NODE_ENV=production` unless you override it.
+Values are passed to the app exactly as written: `$VAR` is not expanded. `PORT` and `HOST` are managed by Hestia and can’t be set. Node.js apps get `NODE_ENV=production` unless you override it.
 
 ## Delete an app
 
@@ -82,11 +82,19 @@ Click **Delete** on the app page. The service stops and the domain goes back to 
 
 ## Limits and notes
 
+- Your package sets how many apps you can add. Without the **Add App** button, ask your administrator to allow apps.
 - One app per web domain. Use another domain or subdomain for a second app.
 - When the server uses resource limits, apps share the CPU and memory limits of your package.
 - The domain can’t be renamed and its proxy template can’t be changed while it has an app; delete the app first.
 - Suspending the domain stops the app; unsuspending starts it again.
-- Backups include the app files, its settings and its environment variables. Restoring the domain (also from restic snapshots) registers the app again and starts it if it was running. If its Node.js version isn’t installed on the new server, the system version is used.
+- Backups include the app files, its settings and its environment variables. Restoring the domain (also from restic snapshots) registers the app again and starts it if it was running. If its Node.js version isn’t installed on the new server, the system version is used. Restoring a backup made before the app was added removes the app; its files are kept.
+
+## Allow or limit apps (administrators)
+
+- **Per package**: set **Web Apps** in the package (`WEB_APPS` in the `.pkg` file) to a number, unlimited, or `0` to not allow apps. For a single user, assign a package of their own. Lowering the limit doesn’t stop apps that already exist.
+- **For the whole server**: go to **Server settings** → **Configure** → **Plugins** → **Web Apps**, or run `v-delete-sys-web-apps`. Running apps are stopped and none can be added or started; settings and files are kept. `v-add-sys-web-apps` turns the feature on again and starts the apps that were running.
+
+After an upgrade from a version without web apps, existing packages have the limit `0`.
 
 ## Command line
 
@@ -100,6 +108,7 @@ Click **Delete** on the app page. The service stops and the domain goes back to 
 | `v-list-web-domain-app-env USER DOMAIN`, `v-change-web-domain-app-env USER DOMAIN FILE` | Environment variables                 |
 | `v-list-web-domain-app-log USER DOMAIN [LINES]`                                         | Recent log lines                      |
 | `v-update-web-domain-app-deps USER DOMAIN`                                              | Run the install command               |
+| `v-add-sys-web-apps`, `v-delete-sys-web-apps`                                           | Turn apps on or off (admin)           |
 | `v-add-sys-nodejs VERSION`, `v-delete-sys-nodejs VERSION`, `v-list-sys-nodejs`          | Manage extra Node.js versions (admin) |
 
 Administrators can install additional Node.js major versions with `v-add-sys-nodejs 22`; they are downloaded from nodejs.org, verified against the official checksums and installed in `/opt/hestia/nodejs/22`. Apps listen on ports 30000–39999 by default; set `APP_PORT_MIN` and `APP_PORT_MAX` in `hestia.conf` to change the range.

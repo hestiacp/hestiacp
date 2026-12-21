@@ -54,12 +54,8 @@ get_app_values "$domain"
 tpl_type="$TPL_TYPE"
 prev_tpl="$PREV_TPL"
 
-# Stop and remove the service
-delete_app_unit "$user" "$domain"
-rm -f "$(app_env_file "$user" "$domain")"
-
-# Remove the app before switching templates so %app_port% is no longer set
-sed -i "/^DOMAIN='$domain' /d" "$USER_DATA/app.conf"
+# Stop and remove the app before switching templates so %app_port% is no longer set
+remove_app "$user" "$domain"
 
 # Restore the previous template. A suspended domain serves the "suspended"
 # template, so only record the template it gets back when unsuspended.

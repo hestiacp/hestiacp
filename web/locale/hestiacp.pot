@@ -5305,6 +5305,19 @@ msgstr ""
 msgid "Apps"
 msgstr ""
 
+#: ../../web/add/package/index.php:57 ../../web/edit/package/index.php:171
+#: ../../web/templates/pages/add_package.php:97
+#: ../../web/templates/pages/edit_package.php:99
+#: ../../web/templates/pages/edit_server.php
+#: ../../web/templates/pages/list_packages.php:77
+msgid "Web Apps"
+msgstr ""
+
+#: ../../web/templates/pages/add_package.php:97
+#: ../../web/templates/pages/edit_package.php:99
+msgid "0 to disable"
+msgstr ""
+
 #: ../../web/templates/pages/list_apps.php:68
 msgid "Custom"
 msgstr ""

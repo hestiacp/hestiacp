@@ -55,7 +55,8 @@ check_hestia_demo_mode
 
 # Deleting web domains
 if [ -n "$WEB_SYSTEM" ] && [ "$WEB_SYSTEM" != 'no' ]; then
-	$BIN/v-unsuspend-web-domains "$user" "$restart"
+	# The apps of a suspended user must not run again before they are deleted
+	APP_NO_START='yes' $BIN/v-unsuspend-web-domains "$user" "$restart"
 	$BIN/v-delete-web-domains "$user" "$restart"
 	check_result "$?" "web domain deletion failed"
 fi

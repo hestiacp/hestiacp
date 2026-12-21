@@ -87,6 +87,13 @@ if [ -n "$WEB_SYSTEM" ] || [ -n "$PROXY_SYSTEM" ]; then
 	fi
 fi
 
+# Delete the webmail logs, written by the nginx webmail templates (kept when only
+# webmail is turned off or the domain is suspended)
+if [ -n "$WEBMAIL_ALIAS" ]; then
+	webmail_log="/var/log/nginx/domains/$WEBMAIL_ALIAS.$domain"
+	rm -f "$webmail_log".log "$webmail_log".log.[0-9]* "$webmail_log".error.log "$webmail_log".error.log.[0-9]*
+fi
+
 # Run extension trigger
 if [ -x "$HESTIA/data/extensions/delete-mail-domain.sh" ]; then
 	$HESTIA/data/extensions/delete-mail-domain.sh "$user" "$domain"

@@ -58,12 +58,15 @@ prev_tpl="$PREV_TPL"
 remove_app "$user" "$domain"
 
 # Restore the previous template. A suspended domain serves the "suspended"
-# template, so only record the template it gets back when unsuspended.
+# template, so only record the template it gets back when unsuspended. Without
+# a previous proxy template the domain had no proxy.
 web_suspended=$(get_object_value 'web' 'DOMAIN' "$domain" '$SUSPENDED')
 if [ "$web_suspended" != 'yes' ]; then
 	app_disable_template "$user" "$domain" "$restart" "$tpl_type" "$prev_tpl"
+elif [ "$tpl_type" = 'proxy' ] && [ -z "$prev_tpl" ]; then
+	$BIN/v-delete-web-domain-proxy "$user" "$domain" "$restart" > /dev/null
 elif [ "$tpl_type" = 'proxy' ]; then
-	update_object_value 'web' 'DOMAIN' "$domain" '$PROXY' "${prev_tpl:-default}"
+	update_object_value 'web' 'DOMAIN' "$domain" '$PROXY' "$prev_tpl"
 else
 	update_object_value 'web' 'DOMAIN' "$domain" '$TPL' "${prev_tpl:-default}"
 fi

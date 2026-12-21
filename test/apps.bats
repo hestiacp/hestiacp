@@ -127,6 +127,18 @@ function wait_for_app() {
 	assert_output "$user"
 }
 
+@test "APP: App shares the limits of its owner" {
+	uid=$(id -u $user)
+	run systemctl show -p ControlGroup --value $unit
+	assert_output --partial "/user-$uid.slice/user-$uid-hestiaapps.slice/$unit"
+}
+
+@test "APP: Port is not used for outgoing connections" {
+	port=$(grep "^DOMAIN='$domain' " $HESTIA/data/users/$user/app.conf | grep -o " PORT='[0-9]*'" | tr -dc '0-9')
+	[ "$port" -ge 30000 ]
+	[ "$port" -lt 32768 ]
+}
+
 @test "APP: List apps" {
 	run v-list-web-domain-apps $user json
 	assert_success
@@ -337,6 +349,14 @@ function wait_for_app() {
 	assert_success
 	run systemctl is-active $unit
 	assert_output 'inactive'
+	echo 'GREETING=off' > /tmp/app-5285.env
+	run v-change-web-domain-app-env $user $domain /tmp/app-5285.env
+	assert_success
+	rm -f /tmp/app-5285.env
+	run systemctl is-active $unit
+	assert_output 'inactive'
+	run systemctl is-enabled $unit
+	assert_output 'disabled'
 
 	run v-add-sys-web-apps
 	assert_success
@@ -422,6 +442,42 @@ function wait_for_app() {
 		run v-change-web-domain-tpl $user $domain2 default
 	fi
 	assert_success
+}
+
+@test "APP: Delete app of a suspended domain without proxy" {
+	if [ -z "$PROXY_SYSTEM" ]; then
+		skip "needs Apache behind nginx"
+	fi
+	run v-delete-web-domain-proxy $user $domain2
+	assert_success
+	run v-add-web-domain-app $user $domain2 custom system 'true'
+	assert_success
+	run v-suspend-web-domain $user $domain2
+	assert_success
+	run v-delete-web-domain-app $user $domain2
+	assert_success
+	refute_output
+	run v-unsuspend-web-domain $user $domain2
+	assert_success
+	assert_file_not_exist "$HOMEDIR/$user/conf/web/$domain2/nginx.conf"
+	run grep -o " PROXY='[^']*'" <(grep "^DOMAIN='$domain2' " $HESTIA/data/users/$user/web.conf)
+	assert_output " PROXY=''"
+	run v-add-web-domain-proxy $user $domain2
+	assert_success
+}
+
+@test "APP: Install command has the sandbox of the app" {
+	run v-add-web-domain-app $user $domain2 custom system 'true' app 'grep NoNewPrivs /proc/self/status; ls /dev/kmsg; touch suid; chmod u+s suid || echo denied; cat /proc/self/cgroup'
+	assert_success
+	run v-update-web-domain-app-deps $user $domain2
+	assert_success
+	assert_output --regexp 'NoNewPrivs:[[:space:]]+1'
+	assert_output --partial 'denied'
+	assert_output --partial "user-$(id -u $user)-hestiaapps.slice"
+	refute_line '/dev/kmsg'
+	run v-delete-web-domain-app $user $domain2
+	assert_success
+	rm -f $HOMEDIR/$user/web/$domain2/app/suid
 }
 
 @test "APP: Stop app" {

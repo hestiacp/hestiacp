@@ -87,17 +87,13 @@ fi
 
 # Run as the domain owner in a transient unit: same slice (resource limits)
 # and sandbox as the application, a clean environment and a hard timeout.
-write_app_slice "$user"
-systemctl daemon-reload
 systemd-run --quiet --wait --pipe --collect \
 	--uid="$user" --gid="$user" \
 	--slice="$(app_slice_name "$user")" \
 	--unit="$(app_unit_name "$user" "$domain" | sed 's/^hestia-app-/hestia-app-install-/;s/\.service$//')-$(date +%s)" \
 	--property=WorkingDirectory="$appdir" \
 	--property=RuntimeMaxSec="$APP_INSTALL_TIMEOUT" \
-	--property=NoNewPrivileges=yes \
-	--property=PrivateTmp=yes \
-	--property=ProtectSystem=full \
+	"${APP_SANDBOX[@]/#/--property=}" \
 	--setenv=HOME="$HOMEDIR/$user" \
 	--setenv=USER="$user" \
 	--setenv=PATH="$(app_path "$user" "$RUNTIME" "$VERSION" "$appdir")" \

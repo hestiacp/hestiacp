@@ -42,7 +42,7 @@ is_format_valid 'user' 'domain' 'restart'
 is_system_enabled "$PROXY_SYSTEM" 'WEB_SYSTEM'
 is_object_valid 'user' 'USER' "$user"
 is_object_valid 'web' 'DOMAIN' "$domain"
-if app_exists "$user" "$domain" && grep -q "^DOMAIN='$domain' .* TPL_TYPE='proxy'" "$USER_DATA/app.conf"; then
+if [[ "$(app_conf_line "$USER_DATA/app.conf" "$domain")" == *" TPL_TYPE='proxy'"* ]]; then
 	check_result "$E_INUSE" "the application of $domain needs the proxy (v-delete-web-domain-app)"
 fi
 is_object_value_exist 'web' 'DOMAIN' "$domain" '$PROXY'

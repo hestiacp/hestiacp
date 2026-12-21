@@ -60,11 +60,9 @@ mkdir -p "$USER_DATA/app"
 chmod 750 "$USER_DATA/app"
 write_app_env "$file" "$(app_env_file "$user" "$domain")"
 
-# Apply the new environment
-get_app_values "$domain"
-web_suspended=$(get_object_value 'web' 'DOMAIN' "$domain" '$SUSPENDED')
-if [ "$restart" != 'no' ] && [ "$STATUS" = 'running' ] && [ "$web_suspended" != 'yes' ]; then
-	start_app_service "$user" "$domain"
+# Apply the new environment (only starts an app that may run, see app_may_run)
+if [ "$restart" != 'no' ]; then
+	sync_app_service "$user" "$domain" 'yes'
 fi
 
 #----------------------------------------------------------#

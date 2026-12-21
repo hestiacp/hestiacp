@@ -37,7 +37,6 @@
 				"backupType" => !empty($v_backup_type) ? trim($v_backup_type, "'") : "",
 				"webmailAlias" => $_SESSION["WEBMAIL_ALIAS"] ?? "",
 				"apiSystem" => $_SESSION["API_SYSTEM"],
-				"legacyApi" => $_SESSION["API"],
 			];
 		?>
 			<form
@@ -535,7 +534,6 @@
 									class="form-select"
 									name="v_phpmyadmin_key"
 									id="v_phpmyadmin_key"
-									<?php $_SESSION["API"] != "yes" ? "disabled" : ""; ?>
 								>
 									<option value="no">
 										<?= tohtml( _("Disabled")) ?>
@@ -1128,20 +1126,7 @@
 									</option>
 								</select>
 							</div>
-							<div class="u-mb10">
-								<label for="v_api" class="form-label">
-									<?= tohtml( _("Enable legacy API access")) ?>
-								</label>
-								<select x-model="legacyApi" class="form-select" name="v_api" id="v_api">
-									<option value="yes">
-										<?= tohtml( _("Yes")) ?>
-									</option>
-									<option value="no">
-										<?= tohtml( _("No")) ?>
-									</option>
-								</select>
-							</div>
-							<div x-cloak x-show="legacyApi === 'yes' || apiSystem > 0">
+							<div x-cloak x-show="apiSystem > 0">
 								<div class="u-mb10">
 									<label for="v_api_allowed_ip" class="form-label u-side-by-side">
 										<?= tohtml( _("Allowed IP addresses for API")) ?>

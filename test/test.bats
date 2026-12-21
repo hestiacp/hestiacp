@@ -64,7 +64,6 @@ function fs_relative_cleanup() {
 
 function teardown() {
     fs_relative_cleanup
-    rm -rf "${HESTIA:-/usr/local/hestia}/data/keys/apitestkey"*
     stats_symlink_cleanup
 }
 
@@ -4727,40 +4726,4 @@ EVIL='x'" > /tmp/backup_exclusions_unknownkey
 @test 'assert()' {
   touch '/var/log/test.log'
   assert [ -e '/var/log/test.log' ]
-}
-
-@test "API: v-check-api-key accepts a regular file in the key store" {
-    mkdir -p "$HESTIA/data/keys"
-    touch "$HESTIA/data/keys/apitestkey000000000000000001"
-    run v-check-api-key "$HESTIA/data/keys/apitestkey000000000000000001"
-    assert_success
-    rm -f "$HESTIA/data/keys/apitestkey000000000000000001"
-}
-
-@test "API: v-check-api-key rejects a directory in the key store" {
-    mkdir -p "$HESTIA/data/keys/apitestkey000000000000000002"
-    run v-check-api-key "$HESTIA/data/keys/apitestkey000000000000000002"
-    assert_failure
-    rmdir "$HESTIA/data/keys/apitestkey000000000000000002"
-}
-
-@test "API: v-check-api-key rejects a symlink in the key store" {
-    touch "$HESTIA/data/keys/apitestkey000000000000000003"
-    ln -s "$HESTIA/data/keys/apitestkey000000000000000003" "$HESTIA/data/keys/apitestkey000000000000000004"
-    run v-check-api-key "$HESTIA/data/keys/apitestkey000000000000000004"
-    assert_failure
-    rm -f "$HESTIA/data/keys/apitestkey000000000000000003" "$HESTIA/data/keys/apitestkey000000000000000004"
-}
-
-@test "API: v-check-api-key rejects unsafe and over-long key names" {
-    touch "$HESTIA/data/keys/apitestkey with-space000000000001"
-    run v-check-api-key "$HESTIA/data/keys/apitestkey with-space000000000001"
-    assert_failure
-    rm -f "$HESTIA/data/keys/apitestkey with-space000000000001"
-
-    longkey="apitestkey$(printf 'a%.0s' {1..119})"
-    touch "$HESTIA/data/keys/$longkey"
-    run v-check-api-key "$HESTIA/data/keys/$longkey"
-    assert_failure
-    rm -f "$HESTIA/data/keys/$longkey"
 }

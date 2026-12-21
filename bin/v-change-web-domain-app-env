@@ -42,11 +42,17 @@ is_app_valid "$domain"
 if ! [[ "$file" =~ ^/tmp/[^/]+$ ]] || [ -L "$file" ] || [ ! -f "$file" ]; then
 	check_result "$E_INVALID" "environment file must be a regular file in /tmp"
 fi
-# Only accept files written by root, the panel or the user, so the command
-# can't be used to read other users' files in /tmp
-file_owner=$(stat -c %U "$file")
-if [ "$file_owner" != 'root' ] && [ "$file_owner" != 'hestiaweb' ] && [ "$file_owner" != "$user" ]; then
-	check_result "$E_FORBIDEN" "environment file must belong to root, hestiaweb or $user"
+# Everybody can write to /tmp and the path may point to another file at any time:
+# open it once, check the open file and only read from that. It has to be the file
+# at this path (no symlink), have no other name (no hard link) and be written by
+# root or the panel, the only ones that run this command.
+if ! { exec {env_fd}< "$file"; } 2> /dev/null; then
+	check_result "$E_NOTEXIST" "unable to open the environment file"
+fi
+env_fd_path="/proc/$$/fd/$env_fd"
+if [ "$(readlink "$env_fd_path")" != "$file" ] \
+	|| ! [[ "$(stat -L -c '%U:%h:%F' "$env_fd_path")" =~ ^(root|hestiaweb):1:regular ]]; then
+	check_result "$E_FORBIDEN" "environment file must be a regular file of root or hestiaweb"
 fi
 
 # Perform verification if read-only mode is enabled
@@ -58,7 +64,11 @@ check_hestia_demo_mode
 
 mkdir -p "$USER_DATA/app"
 chmod 750 "$USER_DATA/app"
-write_app_env "$file" "$(app_env_file "$user" "$domain")"
+env_copy=$(mktemp "$USER_DATA/app/env.XXXXXX")
+trap 'rm -f "$env_copy"' EXIT
+head -c "$((APP_MAX_ENV_SIZE + 1))" <&"$env_fd" > "$env_copy"
+exec {env_fd}<&-
+write_app_env "$env_copy" "$(app_env_file "$user" "$domain")"
 
 # Apply the new environment (only starts an app that may run, see app_may_run)
 if [ "$restart" != 'no' ]; then

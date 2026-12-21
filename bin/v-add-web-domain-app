@@ -80,8 +80,11 @@ appdir=$(app_dir_path "$user" "$domain" "$dir")
 # Create the application folder as the user
 create_app_dir "$user" "$domain" "$dir"
 
-# Allocate a port and register the app
+# Allocate a port and register the app. Check again with the lock held: another
+# command could have added an app since the checks above.
 app_lock
+is_app_new "$domain"
+is_package_full 'WEB_APPS'
 port=$(get_free_app_port)
 check_result $? "no free application port between $(app_port_min) and $(app_port_max)"
 
@@ -101,7 +104,7 @@ echo "DOMAIN='$domain' RUNTIME='$runtime' VERSION='$version'\
  DIR='$dir' CMD='$(app_conf_encode "$cmd")' INSTALL='$(app_conf_encode "$install_cmd")'\
  PORT='$port' STATUS='$app_status' TPL_TYPE='' PREV_TPL=''\
  SUSPENDED='no' TIME='$time' DATE='$date'" >> "$USER_DATA/app.conf"
-flock -u "$APP_LOCK_FD"
+app_unlock
 
 # Empty environment file
 mkdir -p "$USER_DATA/app"
@@ -115,11 +118,12 @@ fi
 # Proxy the domain to the app
 template_state=$(app_enable_template "$user" "$domain" "$restart")
 if [ $? -ne 0 ]; then
+	app_lock
 	app_conf_delete "$USER_DATA/app.conf" "$domain"
+	app_unlock
 	check_result "$E_PARSING" "$template_state"
 fi
-update_app_value "$domain" '$TPL_TYPE' "${template_state%% *}"
-update_app_value "$domain" '$PREV_TPL' "${template_state#* }"
+update_app_value "$domain" '$TPL_TYPE' "${template_state%% *}" '$PREV_TPL' "${template_state#* }"
 
 # Create and start the service
 sync_app_service "$user" "$domain"

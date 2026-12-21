@@ -176,6 +176,39 @@ function wait_for_app() {
 	rm -f /tmp/app-5285.env
 }
 
+@test "APP: Environment file has to be a file of root or the panel" {
+	secret=/tmp/app-5285-secret
+	link=/tmp/app-5285.env
+	echo 'TOP-SECRET without equals sign' > $secret
+	chmod 600 $secret
+
+	# Owned by the user
+	runuser -u $user -- bash -c "echo A=1 > $link"
+	run v-change-web-domain-app-env $user $domain $link
+	assert_failure $E_FORBIDEN
+	rm -f $link
+	# Symlink and hard link to a file of root
+	ln -s $secret $link
+	run v-change-web-domain-app-env $user $domain $link
+	assert_failure $E_INVALID
+	rm -f $link
+	ln $secret $link
+	run v-change-web-domain-app-env $user $domain $link
+	assert_failure $E_FORBIDEN
+	rm -f $link
+
+	# Errors don't show the content, and no copy is left behind
+	run v-change-web-domain-app-env $user $domain $secret
+	assert_failure $E_INVALID
+	assert_output --partial 'line 1'
+	refute_output --partial 'SECRET'
+	rm -f $secret
+	run bash -c "ls $HESTIA/data/users/$user/app"
+	assert_output "$domain.env"
+	run v-list-web-domain-app-env $user $domain plain
+	assert_output --partial 'GREETING=hello $HOME'
+}
+
 @test "APP: Proxy template can't be replaced while the app exists" {
 	if [ -n "$PROXY_SYSTEM" ]; then
 		run v-change-web-domain-proxy-tpl $user $domain default
@@ -188,6 +221,59 @@ function wait_for_app() {
 @test "APP: Rename is refused while the app exists" {
 	run v-change-web-domain-name $user $domain renamed-5285.hestiacp.com
 	assert_failure $E_INUSE
+}
+
+@test "APP: Change of owner is refused while the app exists" {
+	run v-change-domain-owner $domain admin
+	assert_failure $E_INUSE
+	run systemctl is-active $unit
+	assert_output 'active'
+	run grep -c "^DOMAIN='$domain' " $HESTIA/data/users/$user/web.conf
+	assert_output '1'
+}
+
+@test "APP: Two adds at the same time" {
+	conf=$HESTIA/data/users/$user/app.conf
+	add() {
+		local rc=0
+		v-add-web-domain-app $user $1 custom system 'true' > /dev/null || rc=$?
+		echo $rc >> $BATS_TEST_TMPDIR/$2
+	}
+	# The same domain: added once
+	for _ in 1 2 3 4; do add $domain2 same & done
+	wait
+	run bash -c "sort $BATS_TEST_TMPDIR/same | uniq -c | tr -s ' '"
+	assert_output "$(printf ' 1 0\n 3 %s' $E_EXISTS)"
+	run grep -c "^DOMAIN='$domain2' " $conf
+	assert_output '1'
+	run v-delete-web-domain-app $user $domain2
+	assert_success
+
+	# Different domains: the package limit holds and no app gets lost
+	for name in a b c; do
+		run v-add-web-domain $user $name.$domain2
+		assert_success
+	done
+	user_conf=$HESTIA/data/users/$user/user.conf
+	limit=$(grep "^WEB_APPS=" $user_conf)
+	sed -i "s/^WEB_APPS=.*/WEB_APPS='3'/" $user_conf
+	for name in a b c; do add $name.$domain2 limit & done
+	wait
+	sed -i "s/^WEB_APPS=.*/$limit/" $user_conf
+	run bash -c "sort $BATS_TEST_TMPDIR/limit | uniq -c | tr -s ' '"
+	assert_output "$(printf ' 2 0\n 1 %s' $E_LIMIT)"
+	run grep -c "^DOMAIN=" $conf
+	assert_output '3'
+	run bash -c "grep -o \" PORT='[0-9]*'\" $conf | sort -u | wc -l"
+	assert_output '3'
+	run grep -c "TPL_TYPE=''" $conf
+	assert_output '0'
+	for name in a b c; do
+		run v-delete-web-domain $user $name.$domain2
+		assert_success
+	done
+	run grep -c "^DOMAIN=" $conf
+	assert_output '1'
 }
 
 @test "APP: Crashed app is restarted" {

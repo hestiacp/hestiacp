@@ -136,7 +136,7 @@ app_conf_line() {
 	grep -s -m1 -F "DOMAIN='$2' " "$1"
 }
 
-# Remove domain $2 from the app.conf file $1
+# Remove domain $2 from the app.conf file $1. Callers must hold the lock.
 app_conf_delete() {
 	sed -i "/^DOMAIN='${2//./\\.}' /d" "$1"
 }
@@ -220,8 +220,17 @@ app_conf_encode() {
 	printf '%s' "$value"
 }
 
+# Set value $2 of the app of domain $1 to $3, more pairs may follow. Locked: sed
+# replaces the file and would drop an app that is being added at the same time.
 update_app_value() {
-	update_object_value 'app' 'DOMAIN' "$1" "$2" "$(app_conf_encode "$3")"
+	local domain="$1"
+	shift
+	app_lock
+	while [ "$#" -ge 2 ]; do
+		update_object_value 'app' 'DOMAIN' "$domain" "$1" "$(app_conf_encode "$2")"
+		shift 2
+	done
+	app_unlock
 }
 
 # Allocate the first free port in the APP_PORT_MIN-APP_PORT_MAX range.
@@ -240,6 +249,8 @@ get_free_app_port() {
 	return 1
 }
 
+# Lock app.conf of all users and the ports. Not reentrant: never lock again in a
+# function that is called with the lock held.
 # Returns 1 when the lock is not free in time
 app_try_lock() {
 	mkdir -p "$HESTIA/data/queue"
@@ -249,6 +260,11 @@ app_try_lock() {
 
 app_lock() {
 	app_try_lock || check_result "$E_DISK" "unable to lock app configuration"
+}
+
+app_unlock() {
+	flock -u "$APP_LOCK_FD"
+	exec {APP_LOCK_FD}>&-
 }
 
 #----------------------------------------------------------#
@@ -273,6 +289,7 @@ app_env_unescape() {
 
 # Parse dotenv text from file $1 and write the systemd EnvironmentFile $2.
 # Accepts blank lines, # comments, optional "export " and quoted values.
+# Errors name the line number, never the content.
 write_app_env() {
 	local src="$1" dst="$2" line key value count=0 tmp
 
@@ -283,6 +300,7 @@ write_app_env() {
 	tmp=$(mktemp "${dst}.XXXXXX")
 	chmod 600 "$tmp"
 	while IFS= read -r line || [ -n "$line" ]; do
+		count=$((count + 1))
 		line="${line%$'\r'}"
 		# Trim leading whitespace
 		line="${line#"${line%%[![:space:]]*}"}"
@@ -291,7 +309,7 @@ write_app_env() {
 		line="${line#export }"
 		if ! [[ "$line" =~ ^([A-Za-z_][A-Za-z0-9_]{0,127})[[:space:]]*=[[:space:]]*(.*)$ ]]; then
 			rm -f "$tmp"
-			check_result "$E_INVALID" "invalid environment line :: ${line:0:60}"
+			check_result "$E_INVALID" "invalid environment :: line $count is not KEY=VALUE"
 		fi
 		key="${BASH_REMATCH[1]}"
 		value="${BASH_REMATCH[2]}"
@@ -310,7 +328,6 @@ write_app_env() {
 			check_result "$E_INVALID" "invalid value for $key :: control characters are not allowed"
 		fi
 		printf '%s="%s"\n' "$key" "$(app_env_escape "$value")" >> "$tmp"
-		count=$((count + 1))
 	done < "$src"
 
 	mv -f "$tmp" "$dst"
@@ -515,9 +532,11 @@ delete_app_unit() {
 # Remove the app of $user/$domain: service, environment and settings. The app
 # files stay and the template of the domain is not changed.
 remove_app() {
+	app_lock
 	delete_app_unit "$1" "$2"
 	rm -f "$(app_env_file "$1" "$2")"
 	app_conf_delete "$HESTIA/data/users/$1/app.conf" "$2"
+	app_unlock
 }
 
 start_app_service() {
@@ -898,7 +917,10 @@ restore_app_conf() {
 		# No app when the backup was made: remove one that was added later, or its
 		# service keeps running behind the restored template
 		if app_exists "$user" "$domain"; then
-			remove_app "$user" "$domain"
+			if ! (remove_app "$user" "$domain") > /dev/null; then
+				app_restore_skip "$user" "$domain" "app configuration is locked"
+				return 0
+			fi
 			echo "$(date "+%F %T") application of $domain removed: not in the backup (its files are kept)"
 		fi
 		app_restore_reset_template "$domain"
@@ -956,7 +978,7 @@ restore_app_conf() {
 		|| { ! app_exists "$user" "$domain" && ss -Htln "sport = :$port" | grep -q .; }; then
 		port=$(get_free_app_port)
 		if [ -z "$port" ]; then
-			flock -u "$APP_LOCK_FD"
+			app_unlock
 			app_restore_skip "$user" "$domain" "no free port"
 			return 0
 		fi
@@ -984,7 +1006,7 @@ restore_app_conf() {
  DIR='$DIR' CMD='$(app_conf_encode "$CMD")' INSTALL='$(app_conf_encode "$INSTALL")'\
  PORT='$port' STATUS='$STATUS' TPL_TYPE='$tpl_type' PREV_TPL='$prev_tpl'\
  SUSPENDED='no' TIME='$(date +%T)' DATE='$(date +%F)'" >> "$USER_DATA/app.conf"
-	flock -u "$APP_LOCK_FD"
+	app_unlock
 
 	# Environment: re-parse the backup copy, fall back to an empty one
 	mkdir -p "$USER_DATA/app"

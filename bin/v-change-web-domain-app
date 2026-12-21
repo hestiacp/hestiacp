@@ -68,11 +68,8 @@ check_hestia_demo_mode
 # Create the (new) application folder as the user
 create_app_dir "$user" "$domain" "$dir"
 
-update_app_value "$domain" '$RUNTIME' "$runtime"
-update_app_value "$domain" '$VERSION' "$version"
-update_app_value "$domain" '$CMD' "$cmd"
-update_app_value "$domain" '$DIR' "$dir"
-update_app_value "$domain" '$INSTALL' "$install_cmd"
+update_app_value "$domain" '$RUNTIME' "$runtime" '$VERSION' "$version" \
+	'$CMD' "$cmd" '$DIR' "$dir" '$INSTALL' "$install_cmd"
 
 # Rewrite the unit, restart when running
 sync_app_service "$user" "$domain"

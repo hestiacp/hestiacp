@@ -85,7 +85,7 @@ Click **Delete** on the app page. The service stops and the domain goes back to 
 - Your package sets how many apps you can add. Without the **Add App** button, ask your administrator to allow apps.
 - One app per web domain. Use another domain or subdomain for a second app.
 - When the server uses resource limits, apps and your other processes together stay within the CPU and memory limits of your package.
-- The domain can’t be renamed and its proxy template can’t be changed while it has an app; delete the app first.
+- The domain can’t be renamed or moved to another user, and its proxy template can’t be changed, while it has an app; delete the app first.
 - Suspending the domain stops the app; unsuspending starts it again.
 - Backups include the app files, its settings and its environment variables. Restoring the domain (also from restic snapshots) registers the app again and starts it if it was running. If its Node.js version isn’t installed on the new server, the system version is used. Restoring a backup made before the app was added removes the app; its files are kept.
 

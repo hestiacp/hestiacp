@@ -81,7 +81,7 @@ for domain in "${domains[@]}"; do
 		unset -v DOMAIN IP IP6 ALIAS TPL SSL SSL_HOME SSL_HTTP3 LETSENCRYPT FTP_USER FTP_MD5 BACKEND PROXY PROXY_EXT STATS STATS_USER STATS_CRYPT U_DISK CUSTOM_DOCROOT CUSTOM_PHPROOT
 
 		# Checking domain existence
-		check_config=$(grep "DOMAIN='$domain'" $USER_DATA/web.conf)
+		check_config=$(grep -F "DOMAIN='$domain'" $USER_DATA/web.conf)
 		if [ -z "$check_config" ]; then
 			check_new=$(is_domain_new 'web' $domain)
 			if [ "$check_new" = 'yes' ]; then

@@ -53,7 +53,7 @@ for cluster in $(grep "SUSPENDED='no'" $HESTIA/conf/dns-cluster.conf); do
 	parse_object_kv_list "$cluster"
 
 	# Syncing TTL
-	str=$(grep "DOMAIN='$domain'" $USER_DATA/dns.conf)
+	str=$(grep -F "DOMAIN='$domain'" $USER_DATA/dns.conf)
 	if [ "$DNS_CLUSTER_SYSTEM" = "hestia-zone" ]; then
 		str=$(echo "$str" | sed "s/SLAVE='no'/SLAVE='yes'/g")
 		ip=$($BIN/v-list-sys-ips plain | cut -f1)

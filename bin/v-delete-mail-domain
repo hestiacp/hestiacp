@@ -97,7 +97,7 @@ fi
 #----------------------------------------------------------#
 
 # Delete domain config
-sed -i "/DOMAIN='$domain'/ d" $USER_DATA/mail.conf
+sed -i "/DOMAIN='${domain//./[.]}'/ d" $USER_DATA/mail.conf
 rm -f $USER_DATA/mail/$domain.conf
 rm -f $USER_DATA/mail/$domain.pem
 rm -f $USER_DATA/mail/$domain.pub

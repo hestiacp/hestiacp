@@ -119,6 +119,14 @@ if [[ -f "$_KEX_CONF" ]] && "$HESTIA/php/bin/php" -m 2> /dev/null | grep -qx 'so
 	rm -f "$_KEX_CONF"
 fi
 
+# v-add-fastcgi-cache created the FastCGI cache directory of each domain with
+# mode 0640, so nginx could not use it and the domain returned HTTP 500 after a
+# rebuild until nginx was reloaded.
+if [ -d /var/cache/nginx/micro ]; then
+	echo "[ * ] Fixing permissions of FastCGI cache directories"
+	find /var/cache/nginx/micro -mindepth 1 -maxdepth 1 -type d -exec chmod 700 {} +
+fi
+
 # The 1.10.11 upgrade gave smtp_relay.conf of every mail domain to root:mail 640.
 # The smtp transport reads it as the exim user without its supplementary groups,
 # so relayed mail was deferred with "Permission denied". Give it back to the exim

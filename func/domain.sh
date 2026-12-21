@@ -1086,13 +1086,17 @@ set_mail_domain_conf_permissions() {
 		chown root:mail . || exit 1
 		chmod 751 . || exit 1
 		# Files of any other owner were not created by Hestia and are left as
-		# they are
-		find . -maxdepth 1 -type f ! -name '*.conf*' \( "${owners[@]}" \) \
+		# they are. smtp_relay.conf is read by the smtp transport, which runs as
+		# the mail user without its supplementary groups: it must belong to the
+		# mail user, group mail alone is not enough.
+		find . -maxdepth 1 -type f \( ! -name '*.conf*' -o -name 'smtp_relay.conf' \) \
+			\( "${owners[@]}" \) \
 			-exec chown -h "$mail_user:mail" {} + -exec chmod 640 {} +
 		# The webmail configuration (*.conf*) is read by the web server only.
 		# Older versions gave custom files (*.conf_*) to the mail user on a
 		# rebuild, writable by group mail.
-		find . -maxdepth 1 -type f -name '*.conf*' \( "${owners[@]}" \) \
+		find . -maxdepth 1 -type f -name '*.conf*' ! -name 'smtp_relay.conf' \
+			\( "${owners[@]}" \) \
 			-exec chown -h root {} + -exec chmod go-w {} +
 		if [ "$IMAP_SYSTEM" = 'dovecot' ] && [ -f ./passwd ] && [ ! -L ./passwd ]; then
 			chown -h dovecot:mail ./passwd

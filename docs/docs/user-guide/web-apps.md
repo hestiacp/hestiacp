@@ -49,7 +49,7 @@ Set your own **install command** to build the app as well, for example `npm ci &
 
 ## Start, stop and monitor
 
-The **Apps** page shows every app with its state, PID, CPU and memory usage, uptime and restart count, with buttons to start, stop and restart. A crashed app is restarted automatically. A stopped app stays stopped after a reboot.
+The **Apps** page shows every app with its state, PID, CPU and memory usage, uptime and restart count, with buttons to start, stop and restart. A crashed app is restarted automatically after 3 seconds. When it crashes 5 times within 5 minutes, Hestia stops trying and shows it as **Failed**: check the logs, fix the problem and start it again. A stopped app stays stopped after a reboot.
 
 The app page also shows the **logs** (everything the app writes to stdout and stderr).
 

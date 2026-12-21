@@ -435,7 +435,7 @@ write_app_unit() {
 		After=network-online.target
 		Wants=network-online.target
 		StartLimitIntervalSec=300
-		StartLimitBurst=10
+		StartLimitBurst=5
 
 		[Service]
 		Type=simple

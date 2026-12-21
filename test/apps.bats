@@ -187,6 +187,31 @@ function wait_for_app() {
 	wait_for_app $domain
 }
 
+@test "APP: App that keeps crashing is stopped after 5 tries" {
+	crash_unit="hestia-app-${user}_${domain2}.service"
+	run v-add-web-domain-app $user $domain2 custom system 'echo try >> tries.txt; exit 1'
+	assert_success
+	run v-start-web-domain-app $user $domain2
+	assert_failure $E_RESTART
+	for _ in $(seq 1 60); do
+		[ "$(systemctl is-active $crash_unit)" = 'failed' ] && break
+		sleep 0.5
+	done
+	run systemctl is-active $crash_unit
+	assert_output 'failed'
+	run grep -c try $HOMEDIR/$user/web/$domain2/app/tries.txt
+	assert_output '5'
+
+	# Starting it again gives it new tries
+	run v-start-web-domain-app $user $domain2
+	assert_failure $E_RESTART
+	run systemctl is-active $crash_unit
+	refute_output 'failed'
+	run v-delete-web-domain-app $user $domain2
+	assert_success
+	rm -f $HOMEDIR/$user/web/$domain2/app/tries.txt
+}
+
 @test "APP: Owner restarts the app by touching .restart" {
 	# The first touch creates the file, the second one changes it
 	for _ in 1 2; do

@@ -20,7 +20,7 @@ $v_state = "California";
 $v_locality = "San Francisco";
 $v_org = "MyCompany Inc";
 $v_org_unit = "IT";
-$v_key_algo = "ecdsa-256";
+$v_key_algo = "ecdsa-384";
 
 // Back uri
 $_SESSION["back"] = "";
@@ -57,7 +57,7 @@ $v_country = $_POST["v_country"];
 $v_state = $_POST["v_state"];
 $v_locality = $_POST["v_locality"];
 $v_org = $_POST["v_org"];
-$v_key_algo = $_POST["v_key_algo"] ?? "ecdsa-256";
+$v_key_algo = $_POST["v_key_algo"] ?? "ecdsa-384";
 
 $valid_key_algos = ["ecdsa-256", "ecdsa-384", "rsa"];
 if (!in_array($v_key_algo, $valid_key_algos, true)) {
@@ -127,7 +127,7 @@ $v_country = $_POST["v_country"];
 $v_state = $_POST["v_state"];
 $v_locality = $_POST["v_locality"];
 $v_org = $_POST["v_org"];
-$v_key_algo = $_POST["v_key_algo"] ?? "ecdsa-256";
+$v_key_algo = $_POST["v_key_algo"] ?? "ecdsa-384";
 
 // Check return code
 if ($return_var != 0) {

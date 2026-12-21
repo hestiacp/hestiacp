@@ -23,8 +23,8 @@ user=$1
 domain=$2
 aliases=$3
 mail=${4// /}
-# Key algorithm: ecdsa-256 (default) | ecdsa-384 | rsa
-key_algo="${5:-ecdsa-256}"
+# Key algorithm: ecdsa-384 (default) | ecdsa-256 | rsa
+key_algo="${5:-ecdsa-384}"
 key_algo="${key_algo,,}"
 # Challenge: http | cloudflare (empty: the domain's stored value)
 challenge="${6,,}"

@@ -22,8 +22,8 @@ org=$6
 org_unit=$7
 aliases=$8
 format=${9-shell}
-# Key algorithm: ecdsa-256 (default) | ecdsa-384 | rsa
-key_algo="${10:-ecdsa-256}"
+# Key algorithm: ecdsa-384 (default) | ecdsa-256 | rsa
+key_algo="${10:-ecdsa-384}"
 key_algo="${key_algo,,}"
 
 # Set curve based on key_algo

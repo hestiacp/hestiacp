@@ -3373,6 +3373,39 @@ function delete_http3_firewall_rules() {
     refute_output
 }
 
+@test "MAIL: Delete domain removes its webmail logs" {
+    if [ "$WEB_SYSTEM" != "nginx" ] && [ "$PROXY_SYSTEM" != "nginx" ]; then
+        skip "Webmail logs are written by nginx"
+    fi
+    if [ -z "$WEBMAIL_ALIAS" ]; then
+        skip "No webmail alias"
+    fi
+
+    run v-add-mail-domain $user "logs-$domain"
+    assert_success
+    refute_output
+
+    # The logs nginx writes and the copies logrotate keeps
+    log="/var/log/nginx/domains/$WEBMAIL_ALIAS.logs-$domain"
+    assert_file_contains "$HOMEDIR/$user/conf/mail/logs-$domain/nginx.conf" "$log.log"
+    touch "$log.log" "$log.error.log" "$log.log.1" "$log.log.2.gz" "$log.error.log.1"
+    # A log of another domain whose name starts the same way
+    other="/var/log/nginx/domains/$WEBMAIL_ALIAS.logs-$domain.uk.log"
+    touch "$other"
+
+    run v-delete-mail-domain $user "logs-$domain"
+    assert_success
+    refute_output
+
+    assert_file_not_exist "$log.log"
+    assert_file_not_exist "$log.error.log"
+    assert_file_not_exist "$log.log.1"
+    assert_file_not_exist "$log.log.2.gz"
+    assert_file_not_exist "$log.error.log.1"
+    assert_file_exist "$other"
+    rm -f "$other"
+}
+
 
 #----------------------------------------------------------#
 #    Limit possibilities adding different owner domain     #

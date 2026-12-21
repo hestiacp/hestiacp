@@ -604,13 +604,13 @@ rebuild_dns_domain_conf() {
 
 	# Bind config check
 	if [ "$SUSPENDED" = 'yes' ]; then
-		rm_string=$(grep -n /etc/namedb/$domain.db $dns_conf | cut -d : -f 1)
+		rm_string=$(grep -nF "/etc/namedb/$domain.db" $dns_conf | cut -d : -f 1)
 		if [ -n "$rm_string" ]; then
 			sed -i "$rm_string d" $dns_conf
 		fi
 		suspended_dns=$((suspended_dns + 1))
 	else
-		sed -i "/dns\/$domain.db/d" $dns_conf
+		sed -i "/dns\/${domain//./[.]}[.]db/d" $dns_conf
 		if [ "$SLAVE" = "yes" ]; then
 			named="zone \"$domain_idn\" in {type slave; masters { $MASTER; }; file"
 			named="$named \"$HOMEDIR/$user/conf/dns/$domain.db\";};"
@@ -840,7 +840,7 @@ rebuild_mail_domain_conf() {
 
 	# Add missing SSL configuration flags to existing domains
 	# for per-domain SSL migration
-	sslcheck=$(grep "DOMAIN='$domain'" $USER_DATA/mail.conf | grep SSL)
+	sslcheck=$(grep -F "DOMAIN='$domain'" $USER_DATA/mail.conf | grep SSL)
 	if [ -z "$sslcheck" ]; then
 		sed -i "s|$domain'|$domain' SSL='no' LETSENCRYPT='no'|g" $USER_DATA/mail.conf
 	fi

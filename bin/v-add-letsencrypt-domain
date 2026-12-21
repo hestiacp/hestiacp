@@ -186,7 +186,7 @@ if [ -n "$mail" ]; then
 		aliases="$WEBMAIL_ALIAS.$root_domain"
 	fi
 else
-	parse_object_kv_list $(grep "DOMAIN='$domain'" $USER_DATA/web.conf)
+	parse_object_kv_list $(grep -F "DOMAIN='$domain'" $USER_DATA/web.conf)
 
 	# Redirects only get in the way of the HTTP challenge
 	domain_redirect="$REDIRECT"
@@ -224,7 +224,7 @@ domain: ${domain}
 $BIN/v-add-letsencrypt-user $user
 if [ "$?" -ne 0 ]; then
 	touch $HESTIA/data/queue/letsencrypt.pipe
-	sed -i "/ $domain /d" $HESTIA/data/queue/letsencrypt.pipe
+	sed -i "/ ${domain//./[.]} /d" $HESTIA/data/queue/letsencrypt.pipe
 	send_notice "LETSENCRYPT" "Account registration failed ($user)"
 	check_result "$E_CONNECT" "LE account registration ($user)" > /dev/null
 fi
@@ -675,7 +675,7 @@ fi
 if [ "$?" -ne '0' ]; then
 	[ -d "$ssl_dir" ] && rm -rf "$ssl_dir"
 	touch $HESTIA/data/queue/letsencrypt.pipe
-	sed -i "/ $domain /d" $HESTIA/data/queue/letsencrypt.pipe
+	sed -i "/ ${domain//./[.]} /d" $HESTIA/data/queue/letsencrypt.pipe
 	send_notice 'LETSENCRYPT' "$domain certificate installation failed ($domain)"
 	check_result $? "SSL install" > /dev/null
 fi
@@ -749,7 +749,7 @@ fi
 
 # Deleting task from queue
 touch $HESTIA/data/queue/letsencrypt.pipe
-sed -i "/ $domain /d" $HESTIA/data/queue/letsencrypt.pipe
+sed -i "/ ${domain//./[.]} /d" $HESTIA/data/queue/letsencrypt.pipe
 
 # Notifying user
 send_notice 'LETSENCRYPT' "$domain SSL has been installed successfully"

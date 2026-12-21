@@ -408,7 +408,7 @@ is_object_new() {
 			object="OK"
 		fi
 	else
-		object=$(grep "$2='$3'" $USER_DATA/$1.conf)
+		object=$(grep -F "$2='$3'" $USER_DATA/$1.conf)
 	fi
 	if [ -n "$object" ]; then
 		check_result "$E_EXISTS" "$2=$3 already exists"
@@ -429,7 +429,7 @@ is_object_valid() {
 			check_result "$E_NOTEXIST" "$1 $3 doesn't exist"
 		fi
 	else
-		object=$(grep "$2='$3'" $HESTIA/data/users/$user/$1.conf)
+		object=$(grep -F "$2='$3'" $HESTIA/data/users/$user/$1.conf)
 		if [ -z "$object" ]; then
 			arg1=$(basename $1)
 			arg2=$(echo $2 | tr '[:upper:]' '[:lower:]')
@@ -517,7 +517,7 @@ is_object_suspended() {
 	if [ "$2" = 'USER' ]; then
 		spnd=$(grep "SUSPENDED='yes'" $USER_DATA/$1.conf)
 	else
-		spnd=$(grep "$2='$3'" $USER_DATA/$1.conf | grep "SUSPENDED='yes'")
+		spnd=$(grep -F "$2='$3'" $USER_DATA/$1.conf | grep "SUSPENDED='yes'")
 	fi
 	if [ -z "$spnd" ]; then
 		check_result "$E_UNSUSPENDED" "$(basename $1) $3 is not suspended"
@@ -529,7 +529,7 @@ is_object_unsuspended() {
 	if [ $2 = 'USER' ]; then
 		spnd=$(grep "SUSPENDED='yes'" "$USER_DATA/$1.conf")
 	else
-		spnd=$(grep "$2='$3'" $USER_DATA/$1.conf | grep "SUSPENDED='yes'")
+		spnd=$(grep -F "$2='$3'" $USER_DATA/$1.conf | grep "SUSPENDED='yes'")
 	fi
 	if [ -n "$spnd" ]; then
 		check_result "$E_SUSPENDED" "$(basename $1) $3 is suspended"
@@ -538,7 +538,7 @@ is_object_unsuspended() {
 
 # Check if object value is empty
 is_object_value_empty() {
-	str=$(grep "$2='$3'" $USER_DATA/$1.conf)
+	str=$(grep -F "$2='$3'" $USER_DATA/$1.conf)
 	parse_object_kv_list "$str"
 	local varname="${4#\$}"
 	value="${!varname}"
@@ -549,7 +549,7 @@ is_object_value_empty() {
 
 # Check if object value is empty
 is_object_value_exist() {
-	str=$(grep "$2='$3'" $USER_DATA/$1.conf)
+	str=$(grep -F "$2='$3'" $USER_DATA/$1.conf)
 	parse_object_kv_list "$str"
 	local varname="${4#\$}"
 	value="${!varname}"
@@ -999,7 +999,7 @@ is_backup_list_valid() {
 
 # Get object value
 get_object_value() {
-	object=$(grep "$2='$3'" $USER_DATA/$1.conf)
+	object=$(grep -F "$2='$3'" $USER_DATA/$1.conf)
 	parse_object_kv_list "$object"
 	local varname="${4#\$}"
 	value="${!varname}"
@@ -1007,7 +1007,7 @@ get_object_value() {
 }
 
 get_object_values() {
-	parse_object_kv_list $(grep "$2='$3'" $USER_DATA/$1.conf)
+	parse_object_kv_list $(grep -F "$2='$3'" $USER_DATA/$1.conf)
 }
 
 # Update object value
@@ -1031,7 +1031,7 @@ update_object_value() {
 
 # Add object key
 add_object_key() {
-	row=$(grep -n "$2='$3'" "$USER_DATA/$1.conf")
+	row=$(grep -nF "$2='$3'" "$USER_DATA/$1.conf")
 	lnr=$(echo "$row" | cut -f 1 -d ':')
 	object=$(echo "$row" | sed "s/^$lnr://")
 
@@ -1047,7 +1047,7 @@ add_object_key() {
 	fi
 }
 
-# Search objects
+# Search objects. $3 is a pattern: callers pass "*" to match every value
 search_objects() {
 	OLD_IFS="$IFS"
 	IFS=$'\n'

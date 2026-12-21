@@ -91,7 +91,7 @@ for user in $("$BIN/v-list-users" list); do
 
 			# Parsing domain
 			unset SSL_KEY_ALGO LETSENCRYPT_CHALLENGE
-			parse_object_kv_list $(grep "DOMAIN='$domain'" $USER_DATA/web.conf)
+			parse_object_kv_list $(grep -F "DOMAIN='$domain'" $USER_DATA/web.conf)
 
 			# Map each web.conf alias in punycode to its original form
 			unset alias_map

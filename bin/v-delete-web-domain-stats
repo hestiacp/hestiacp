@@ -70,7 +70,7 @@ rm -f "$HOMEDIR/$user/conf/web/$domain/$STATS.conf"
 #----------------------------------------------------------#
 
 # Deleting pipe command
-sed -i "/ $domain$/d" $HESTIA/data/queue/webstats.pipe
+sed -i "/ ${domain//./[.]}$/d" $HESTIA/data/queue/webstats.pipe
 
 # Update config
 update_object_value 'web' 'DOMAIN' "$domain" '$STATS' ''

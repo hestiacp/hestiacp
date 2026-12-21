@@ -125,4 +125,34 @@ fi
 if [ -d /var/cache/nginx/micro ]; then
 	echo "[ * ] Fixing permissions of FastCGI cache directories"
 	find /var/cache/nginx/micro -mindepth 1 -maxdepth 1 -type d -exec chmod 700 {} +
+# The 1.10.11 upgrade gave smtp_relay.conf of every mail domain to root:mail 640.
+# The smtp transport reads it as the exim user without its supplementary groups,
+# so relayed mail was deferred with "Permission denied". Give it back to the exim
+# user.
+if [ -n "$MAIL_SYSTEM" ]; then
+	# shellcheck source=/usr/local/hestia/func/domain.sh
+	source "$HESTIA/func/domain.sh"
+	for smtp_relay_user in $("$BIN/v-list-users" list); do
+		[ -f "$HESTIA/data/users/$smtp_relay_user/mail.conf" ] || continue
+		for smtp_relay_domain in $(grep -o "^DOMAIN='[^']*'" "$HESTIA/data/users/$smtp_relay_user/mail.conf" | cut -f 2 -d \'); do
+			[ -f "$HOMEDIR/$smtp_relay_user/conf/mail/$smtp_relay_domain/smtp_relay.conf" ] || continue
+			(
+				user="$smtp_relay_user"
+				domain="$smtp_relay_domain"
+				set_mail_domain_conf_permissions
+			) || true
+		done
+	done
+fi
+
+# Update the www pool (phpMyAdmin, phpPgAdmin, webmail): its session folder only works
+# with the "files" session handler, so do not use another one set in the global php.ini.
+# PHP-FPM is restarted at the end of the upgrade by upgrade_restart_services
+if [ "$WEB_BACKEND" = "php-fpm" ]; then
+	for www_conf in /etc/php/*/fpm/pool.d/www.conf; do
+		[ -f "$www_conf" ] || continue
+		echo "[ * ] Updating $www_conf"
+		cp -f "$HESTIA_INSTALL_DIR/php-fpm/www.conf" "$www_conf"
+	done
+	unset www_conf
 fi

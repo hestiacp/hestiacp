@@ -46,7 +46,7 @@ check_hestia_demo_mode
 #----------------------------------------------------------#
 
 # Parsing domain record
-str=$(grep "DOMAIN='$domain'" $USER_DATA/dns.conf 2> /dev/null)
+str=$(grep -F "DOMAIN='$domain'" $USER_DATA/dns.conf 2> /dev/null)
 if [ -z "$str" ]; then
 	pipe="$HESTIA/data/queue/dns-cluster.pipe"
 	queue_str=$(grep -n "$SCRIPT $1 $2 " $pipe | cut -f1 -d: | head -n1)

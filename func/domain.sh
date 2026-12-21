@@ -610,7 +610,7 @@ EOPHP
 # Update domain zone
 update_domain_zone() {
 	local serial_base=3000000000
-	domain_param=$(grep "DOMAIN='$domain'" $USER_DATA/dns.conf)
+	domain_param=$(grep -F "DOMAIN='$domain'" $USER_DATA/dns.conf)
 	parse_object_kv_list "$domain_param"
 	local zone_ttl="$TTL"
 	local value_for_zone
@@ -1128,7 +1128,7 @@ add_webmail_config() {
 	# the first IPv6 address available to the user
 	webmail_ipv6="$local_ipv6"
 	if [ -z "$webmail_ipv6" ]; then
-		if [ -n "$(grep "DOMAIN='$domain'" "$USER_DATA/web.conf" 2> /dev/null)" ]; then
+		if [ -n "$(grep -F "DOMAIN='$domain'" "$USER_DATA/web.conf" 2> /dev/null)" ]; then
 			webmail_ipv6=$(get_object_value 'web' 'DOMAIN' "$domain" '$IP6')
 		elif declare -F get_user_ip6s > /dev/null; then
 			webmail_ipv6=$(get_user_ip6s | head -n1)
@@ -1271,7 +1271,7 @@ is_domain_new() {
 
 # Get domain variables
 get_domain_values() {
-	parse_object_kv_list $(grep "DOMAIN='$domain'" $USER_DATA/$1.conf)
+	parse_object_kv_list $(grep -F "DOMAIN='$domain'" $USER_DATA/$1.conf)
 }
 
 #----------------------------------------------------------#
@@ -1582,7 +1582,7 @@ write_http3_config() {
 
 # Value of SSL_HTTP3 of a domain in web.conf or mail.conf
 get_http3_value() {
-	grep "^DOMAIN='$3' " "$HESTIA/data/users/$2/$1.conf" 2> /dev/null \
+	grep -F "DOMAIN='$3' " "$HESTIA/data/users/$2/$1.conf" 2> /dev/null \
 		| grep -o "SSL_HTTP3='[a-z]*'" | cut -d \' -f 2
 }
 

@@ -57,7 +57,7 @@ is_object_valid 'user' 'USER' "$user"
 is_object_unsuspended 'user' 'USER' "$user"
 is_object_valid 'web' 'DOMAIN' "$domain"
 is_object_unsuspended 'web' 'DOMAIN' "$domain"
-check_new_domain=$(grep "DOMAIN='$new_domain'" $HESTIA/data/users/*/web.conf)
+check_new_domain=$(grep -F "DOMAIN='$new_domain'" $HESTIA/data/users/*/web.conf)
 if [ -n "$check_new_domain" ]; then
 	check_result "$E_EXISTS" "$new_domain already exists"
 fi
@@ -96,11 +96,11 @@ get_domain_values 'web'
 ) || exit $?
 
 # Changing domain in web.conf
-sed -i "s/DOMAIN='$domain'/DOMAIN='$new_domain'/" $USER_DATA/web.conf
+sed -i "s/DOMAIN='${domain//./[.]}'/DOMAIN='$new_domain'/" $USER_DATA/web.conf
 new_alias=$(echo "$ALIAS,$domain" \
 	| sed -e "s/,/\n/g" \
-	| sed -e "s/$domain/$new_domain/" \
-	| sed -e "s/^$new_domain$//g" \
+	| sed -e "s/${domain//./[.]}/$new_domain/" \
+	| sed -e "s/^${new_domain//./[.]}$//g" \
 	| sed -e "/^$/d" \
 	| sed -e ':a;N;$!ba;s/\n/,/g')
 
@@ -141,7 +141,7 @@ if [ -n "$PROXY_SYSTEM" ]; then
 		del_web_config "$PROXY_SYSTEM" "$PROXY.stpl"
 	fi
 	if [ -e "/etc/$PROXY_SYSTEM/conf.d/01_caching_pool.conf" ]; then
-		sed -i "/=$domain:/d" /etc/$PROXY_SYSTEM/conf.d/01_caching_pool.conf
+		sed -i "/=${domain//./[.]}:/d" /etc/$PROXY_SYSTEM/conf.d/01_caching_pool.conf
 	fi
 fi
 

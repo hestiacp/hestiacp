@@ -20,6 +20,9 @@ source $HESTIA/func/syshealth.sh
 # load config file
 source_conf "$HESTIA/conf/hestia.conf"
 
+# Never expand a wildcard alias (*.example.com) to file names in the current folder
+set -f
+
 # Perform verification if read-only mode is enabled
 check_hestia_demo_mode
 

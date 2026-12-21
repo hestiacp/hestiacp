@@ -43,6 +43,9 @@ source $HESTIA/func/domain.sh
 # load config file
 source_conf "$HESTIA/conf/hestia.conf"
 
+# Never expand a wildcard alias (*.example.com) to file names in the current folder
+set -f
+
 # LE API
 LE_API='https://acme-v02.api.letsencrypt.org'
 

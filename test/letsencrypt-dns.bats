@@ -248,6 +248,83 @@ function mock_records() {
 	assert_output "cloudflare"
 }
 
+# Create a web domain with a wildcard alias, go to a folder that holds a name
+# matching it, and replace curl with a stub that logs the requests to Let's
+# Encrypt and refuses the order, so nothing leaves this server
+function setup_wildcard() {
+	wild='wild-5301.hestiacp.com'
+	USER_DATA=$HESTIA/data/users/$user
+	if ! grep -qF "DOMAIN='$wild'" $USER_DATA/web.conf; then
+		v-add-web-domain $user $wild '' no "www.$wild,*.$wild"
+		openssl genrsa -out $USER_DATA/ssl/user.key 2048 2> /dev/null
+		printf "KID='test'\nTHUMB='test'\n" > $USER_DATA/ssl/le.conf
+	fi
+
+	mkdir "$BATS_TEST_TMPDIR/bin" "$BATS_TEST_TMPDIR/web" "$BATS_TEST_TMPDIR/web/shop.$wild"
+	cat > "$BATS_TEST_TMPDIR/bin/curl" <<- 'EOF'
+		#!/bin/bash
+		for arg in "$@"; do
+			[[ "$arg" == '{"protected"'* ]] && echo "$arg" >> "$ACME_LOG"
+		done
+		status=200
+		[[ "$*" == *new-order* ]] && status=400
+		printf 'HTTP/2 %s \r\nreplay-nonce: test\r\n' "$status"
+	EOF
+	chmod +x "$BATS_TEST_TMPDIR/bin/curl"
+	export ACME_LOG="$BATS_TEST_TMPDIR/acme.log"
+	export PATH="$BATS_TEST_TMPDIR/bin:$PATH"
+	cd "$BATS_TEST_TMPDIR/web"
+}
+
+# Names in the logged certificate orders, sorted, one order per line
+function ordered_names() {
+	python3 -c '
+import base64, json, sys
+for line in open(sys.argv[1]):
+    payload = json.loads(line)["payload"]
+    order = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+    print(*sorted(i["value"] for i in order["identifiers"]))
+' "$ACME_LOG"
+}
+
+@test "[ Web ] Wildcard alias is not expanded to folder names" {
+	setup_wildcard
+
+	run v-add-letsencrypt-domain $user $wild "*.$wild,www.$wild" '' '' cloudflare
+	assert_failure $E_CONNECT
+	assert_output --partial "new auth status 400"
+
+	run v-add-letsencrypt-domain $user $wild "*.$wild" '' '' cloudflare
+	assert_failure $E_CONNECT
+	assert_output --partial "new auth status 400"
+
+	run ordered_names
+	assert_line --index 0 "*.$wild $wild www.$wild"
+	assert_line --index 1 "*.$wild $wild"
+}
+
+@test "[ Web ] Renewal keeps the wildcard alias" {
+	# The renewal script goes through all users: leave real certificates alone
+	if grep -qs "LETSENCRYPT='yes'" $HESTIA/data/users/*/web.conf $HESTIA/data/users/*/mail.conf; then
+		skip "Let's Encrypt is used on this server"
+	fi
+	setup_wildcard
+
+	# Certificate that is due for renewal
+	openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=$wild" \
+		-addext "subjectAltName=DNS:*.$wild,DNS:$wild,DNS:www.$wild" \
+		-keyout $USER_DATA/ssl/$wild.key -out $USER_DATA/ssl/$wild.crt 2> /dev/null
+	add_object_key 'web' 'DOMAIN' "$wild" 'LETSENCRYPT_CHALLENGE' 'FTP_USER'
+	update_object_value 'web' 'DOMAIN' "$wild" '$LETSENCRYPT_CHALLENGE' 'cloudflare'
+	update_object_value 'web' 'DOMAIN' "$wild" '$LETSENCRYPT' 'yes'
+
+	run v-update-letsencrypt-ssl
+	assert_output --partial "new auth status 400"
+
+	run ordered_names
+	assert_output "*.$wild $wild www.$wild"
+}
+
 @test "[ DNS API ] Delete the user token" {
 	run v-delete-letsencrypt-dns-api $user
 	assert_success

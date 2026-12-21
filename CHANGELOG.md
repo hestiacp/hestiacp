@@ -29,6 +29,7 @@ All notable changes to this project will be documented in this file.
 - Don't print a `sed` error in `v-delete-firewall-chain` when no IP address has been banned yet #5808
 - Restore the phpMyAdmin access restriction (`PMA_RESTRICT_ACCESS`) in `v-add-sys-pma-sso`. Disabling and enabling Single Sign-On again, as upgrades do, removed the restriction while it was still shown as enabled
 - Match domain names literally. A dot matched any character, so deleting, renaming or moving `a.b.com` also removed or changed `a-b.com` of the same user, excluding `a-b.com` from backups also excluded `a.b.com`, and settings of the wrong domain could be read
+- Don't replace a wildcard alias (`*.example.com`) with folder names when requesting or renewing a Let's Encrypt certificate. When the command ran in a folder that contained, for example, `shop.example.com`, the request failed or the renewed certificate no longer covered the wildcard
 
 ## [1.10.11] - Service Release
 

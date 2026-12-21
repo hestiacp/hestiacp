@@ -1796,26 +1796,24 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 			}
 		}
 	}
+	// Restart even if a step failed: most commands above ran with restart "no",
+	// so changes made before the failure would otherwise not be loaded
 	// Restart web server
-	if (!empty($restart_web) && empty($_SESSION["error_msg"])) {
+	if (!empty($restart_web)) {
 		exec(HESTIA_CMD . "v-restart-web", $output, $return_var);
 		check_return_code($return_var, $output);
 		unset($output);
 	}
 
 	// Restart proxy server
-	if (
-		!empty($_SESSION["PROXY_SYSTEM"]) &&
-		!empty($restart_proxy) &&
-		empty($_SESSION["error_msg"])
-	) {
+	if (!empty($_SESSION["PROXY_SYSTEM"]) && !empty($restart_proxy)) {
 		exec(HESTIA_CMD . "v-restart-proxy", $output, $return_var);
 		check_return_code($return_var, $output);
 		unset($output);
 	}
 
 	// Restart dns server
-	if (!empty($restart_dns) && empty($_SESSION["error_msg"])) {
+	if (!empty($restart_dns)) {
 		exec(HESTIA_CMD . "v-restart-dns", $output, $return_var);
 		check_return_code($return_var, $output);
 		unset($output);

@@ -62,10 +62,11 @@ fi
 # Updating WEB configs
 if [ -n "$old" ] && [ -n "$WEB_SYSTEM" ]; then
 	for user in $("$BIN/v-list-users" list); do
-		sed -i "s/$old/$new/" $HESTIA/data/users/$user/web.conf
+		replace_website_ip "$old" "$new"
 		$BIN/v-rebuild-web-domains "$user" no
 	done
-	$BIN/v-restart-dns "$restart"
+	$BIN/v-restart-web "$restart"
+	$BIN/v-restart-proxy "$restart"
 fi
 
 # Updating DNS configs

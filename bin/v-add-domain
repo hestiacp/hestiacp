@@ -46,7 +46,17 @@ check_hestia_demo_mode
 
 # Get ip if it wasn't defined
 if [ -z "$ip" ]; then
-	get_user_ip_if_available
+	if is_ipv4_name "$domain"; then
+		ip="$domain"
+	else
+		get_user_ip_if_available
+	fi
+fi
+
+# A website named by an IP address has no DNS zone and no mail domain
+if is_ipv4_name "$domain"; then
+	DNS_SYSTEM=''
+	MAIL_SYSTEM=''
 fi
 
 # Working on web domain

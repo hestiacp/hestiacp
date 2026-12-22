@@ -298,6 +298,220 @@ is_ip_valid() {
 	fi
 }
 
+# === Websites on an IPv4 address (https://<IP>/) ===
+
+# Print the public address of IP $1 (local or NAT address), if the IP is
+# dedicated to user $2
+get_dedicated_public_ip() (
+	record="$HESTIA/data/ips/$(get_real_ip "$1")"
+	[ -f "$record" ] || exit 1
+	source_conf "$record"
+	[ "$STATUS" = 'dedicated' ] && [ "$OWNER" = "$2" ] || exit 1
+	echo "${NAT:-${record##*/}}"
+)
+
+# Print $1 as IPv4 address, if it is one. idn2 also turns other digits and dots
+# into an address
+get_ipv4_name() {
+	local name="$1"
+	[[ "$name" != *[![:ascii:]]* ]] || name=$(idn2 --quiet "$name")
+	is_ipv4_name "$name" && echo "$name"
+}
+
+# An IPv4 address can only be the name of a website, or be in its certificate, if
+# the website uses this address and it is dedicated to the user.
+# $1 = names, separated by commas, $2 = IP of the website, $3 = user
+check_ip_names() {
+	local name names
+	IFS=, read -r -a names <<< "$1"
+	for name in "${names[@]}"; do
+		[ -n "$(get_ipv4_name "$name")" ] || continue
+		if [ "${PROXY_SYSTEM:-$WEB_SYSTEM}" != 'nginx' ]; then
+			check_result "$E_DISABLED" "websites on an IP address need nginx"
+		fi
+		if [ "$name" != "$(get_dedicated_public_ip "$2" "$3")" ]; then
+			check_result "$E_FORBIDEN" "$name is not the public address of a dedicated IP used by this website"
+		fi
+	done
+}
+
+# Check if alias $1 is an IPv4 address that is dedicated to another user than $2
+is_foreign_ip_alias() (
+	record="$HESTIA/data/ips/$(get_real_ip "$(get_ipv4_name "$1")")"
+	[ -f "$record" ] || exit 1
+	source_conf "$record"
+	[ "$STATUS" = 'dedicated' ] && [ "$OWNER" != "$2" ]
+)
+
+# Refuse aliases $1, separated by commas, that are an IP address of another user
+check_ip_aliases() {
+	local name names
+	IFS=, read -r -a names <<< "$1"
+	for name in "${names[@]}"; do
+		if is_foreign_ip_alias "$name" "$2"; then
+			check_result "$E_FORBIDEN" "$name is a dedicated IP address of another user"
+		fi
+	done
+}
+
+# Remove them from $ALIAS when a website of user $1 is restored or gets a new owner
+drop_ip_aliases() {
+	local name names kept=''
+	IFS=, read -r -a names <<< "$ALIAS"
+	for name in "${names[@]}"; do
+		if is_foreign_ip_alias "$name" "$1"; then
+			echo "Removing alias $name, it is a dedicated IP address of another user"
+		else
+			kept+="${kept:+,}$name"
+		fi
+	done
+	ALIAS="$kept"
+}
+
+# Print the public address of IP $1 and the path, without extension, of the
+# certificate of the website with this address as name or alias, if there is one
+get_ip_website() (
+	source_conf "$HESTIA/data/ips/$1"
+	public_ip="${NAT:-$1}"
+	[ "$STATUS" = 'dedicated' ] || exit 1
+	site=$(grep -m1 -E "^DOMAIN='${public_ip//./[.]}'| ALIAS='([^']*,)?${public_ip//./[.]}[,']" "$HESTIA/data/users/$OWNER/web.conf") || exit 1
+	[[ "$site" =~ ^DOMAIN=\'([^\']*)\' ]] && domain="${BASH_REMATCH[1]}"
+	[[ "$site" =~ \ IP=\'([^\']*)\' ]] && [ "$(get_real_ip "${BASH_REMATCH[1]}")" = "$1" ] || exit 1
+	[[ "$site" != *" SSL='yes'"* ]] || cert="$HOMEDIR/$OWNER/conf/web/$domain/ssl/$domain"
+	echo "$public_ip $cert"
+)
+
+# Check that the certificate in file $1 covers IP $2 and belongs to the key in
+# the same file. The status is over 128 if openssl was killed, which
+# is_web_domain_cert_valid does to every openssl process
+is_ip_cert_valid() {
+	local crt key
+	crt=$(openssl x509 -in "$1" -noout -checkip "$2" -pubkey 2> /dev/null) || return $?
+	key=$(openssl pkey -in "$1" -pubout 2> /dev/null) || return $?
+	[[ "$crt" == *'does match'* && "$crt" == *"$key"* ]]
+}
+
+# Print listener config $1 with certificate $2, or with its own one if $2 is
+# empty. The own lines are kept as comments. Only the default server is changed.
+# Fails if a certificate line can't be replaced as a whole
+set_ip_conf_cert() {
+	awk -v dir="$HESTIA/ssl/ip/" -v pem="$2" '
+		index($2, dir) == 1 {next}
+		{
+			sub(/^#ip-https#/, "")
+			line[++n] = code = $0
+			sub(/#.*/, "", code)
+			if (code ~ /listen.*default_server/) is_default = 1
+			if (code ~ /ssl_certificate(_key)?[ \t]/) {
+				cert[n] = 1
+				if (code !~ /^[ \t]*ssl_certificate(_key)?[ \t]+[^;]+;[ \t]*$/) mixed = 1
+			}
+			depth += gsub(/[{]/, "", code) - gsub(/[}]/, "", code)
+			if (depth > 0) next
+
+			if (pem != "" && is_default && mixed) exit 1
+			for (i = 1; i <= n; i++) {
+				if (pem != "" && is_default && cert[i]) {
+					print "#ip-https#" line[i]
+					split(line[i], word)
+					line[i] = "\t" word[1] " " pem ";"
+				}
+				print line[i]
+			}
+			n = is_default = mixed = 0
+			split("", cert)
+		}
+		END {if (n) exit 1}' "$1"
+}
+
+# Replace the content of a config in one step
+replace_ip_conf() {
+	cp -p "$1" "$1.new" && echo "$2" > "$1.new" && mv -f "$1.new" "$1"
+}
+
+# Clients send no server name for https://<IP>/, so nginx answers with the
+# certificate of the default server in /etc/nginx/conf.d/<IP>.conf. Give it a
+# copy of the certificate of the website on this address, or its own one back.
+# All of it follows from the current user data: called before every restart, it
+# also completes a change that failed or was interrupted.
+update_ip_https() {
+	local cert_dir="$HESTIA/ssl/ip" sites
+	[ "${PROXY_SYSTEM:-$WEB_SYSTEM}" = 'nginx' ] || return 0
+	# Only the few lines with an address as name or alias, this has to be fast
+	sites=$(LC_ALL=C grep -hE "^DOMAIN='[0-9.]+'| ALIAS='([^']*,)?[0-9]+(\.[0-9]+){3}[,']" "$HESTIA"/data/users/*/web.conf)
+	[ -n "$sites" ] || [ -d "$cert_dir" ] || return 0
+	(
+		flock -w 10 9 || exit 0
+		declare -A old_conf new_conf
+		ips=$(
+			grep -lF "$cert_dir/" /etc/nginx/conf.d/*.conf | sed 's|.*/||; s|\.conf$||'
+			grep -oE "^DOMAIN='[^']*'| ALIAS='[^']*'" <<< "$sites" | tr "'," '\n\n' \
+				| while read -r name; do is_ipv4_name "$name" && get_real_ip "$name"; done
+		)
+		for ip in $(sort -u <<< "$ips"); do
+			conf="/etc/nginx/conf.d/$ip.conf"
+			[ -f "$conf" ] && [ -f "$HESTIA/data/ips/$ip" ] || continue
+			public_ip='' cert='' pem=''
+			read -r public_ip cert < <(get_ip_website "$ip")
+
+			# The default site of Apache has the address as name and would win
+			if [ -n "$public_ip" ] && [ "$WEB_SYSTEM" != 'nginx' ] && [ -f "/etc/$WEB_SYSTEM/conf.d/$ip.conf" ]; then
+				sed -i "s/^\(\s*ServerName\s\+\)${ip//./[.]}\s*$/\1ip-default.invalid/" "/etc/$WEB_SYSTEM/conf.d/$ip.conf"
+			fi
+
+			if [ -n "$cert" ]; then
+				pem="$cert_dir/$ip.pem"
+				# With the address, to check the certificate again if that changes
+				copy=$(echo "$public_ip" && cat "$cert.pem" <(echo) "$cert.key" 2> /dev/null)
+				if [ "$copy" != "$(cat "$pem" 2> /dev/null)" ]; then
+					mkdir -p "$cert_dir"
+					(umask 077 && echo "$copy" > "$pem.new")
+					is_ip_cert_valid "$pem.new" "$public_ip"
+					case $? in
+						0) mv -f "$pem.new" "$pem" ;;
+						129 | 1[3-9]?) continue ;;
+						*) pem='' ;;
+					esac
+				fi
+			fi
+
+			old=$(cat "$conf")
+			new=$(set_ip_conf_cert "$conf" "$pem") && [ -n "$new" ] && [ "$new" != "$old" ] || continue
+			old_conf[$conf]="$old"
+			new_conf[$conf]="$new"
+			replace_ip_conf "$conf" "$new"
+		done
+
+		# Undo what nginx refuses, the next call tries again. If it refuses the
+		# old files too, the error is somewhere else
+		if [ "${#new_conf[@]}" -gt 0 ] && ! nginx -t > /dev/null 2>&1; then
+			for conf in "${!old_conf[@]}"; do replace_ip_conf "$conf" "${old_conf[$conf]}"; done
+			nginx -t > /dev/null 2>&1 || new_conf=()
+			for conf in "${!new_conf[@]}"; do
+				replace_ip_conf "$conf" "${new_conf[$conf]}"
+				nginx -t > /dev/null 2>&1 || replace_ip_conf "$conf" "${old_conf[$conf]}"
+			done
+		fi
+		# Unused copies, also the .new files of a run that was killed
+		for pem in "$cert_dir"/*; do
+			grep -qF "$pem;" /etc/nginx/conf.d/*.conf || rm -f "$pem"
+		done
+		rmdir "$cert_dir" 2> /dev/null
+	) 9< /etc/nginx/conf.d
+}
+
+# The server got another address: replace the whole address $1 by $2 in the
+# websites of $user and rename the website named by it. If that fails, for
+# example because the website is suspended, it keeps its name and files.
+replace_website_ip() {
+	local conf="$HESTIA/data/users/$user/web.conf" old="${1//./[.]}"
+	local replace="s/\([^0-9A-Za-z.-]\)$old\([^0-9A-Za-z.-]\)/\1$2\2/"
+	sed -i -e "/^DOMAIN='$old' /{${replace}2g;b}" -e "${replace}g" "$conf"
+	if grep -qF "DOMAIN='$1' " "$conf"; then
+		$BIN/v-change-web-domain-name "$user" "$1" "$2" no
+	fi
+}
+
 # === IPv6 specific functions ===
 
 # Check if the given address is an IPv6 address (IPv6 always contains ":")

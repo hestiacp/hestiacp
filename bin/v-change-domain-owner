@@ -76,6 +76,7 @@ fi
 
 # Fail before anything is changed if the data can't be moved
 if grep -qF "DOMAIN='$domain'" "$HESTIA/data/users/$owner/web.conf" 2> /dev/null; then
+	check_ip_names "$domain" "$domain" "$user"
 	check_domain_data "web" "$domain" || exit $?
 fi
 if grep -qF "DOMAIN='$domain'" "$HESTIA/data/users/$owner/mail.conf" 2> /dev/null; then
@@ -128,6 +129,8 @@ if [ -n "$web_data" ]; then
 	if [ -n "$ip" ]; then
 		web_data=$(echo "$web_data" | sed "s/IP='$IP'/IP='$ip'/")
 	fi
+	drop_ip_aliases "$user"
+	web_data=$(echo "$web_data" | sed "s/ ALIAS='[^']*'/ ALIAS='$ALIAS'/")
 
 	# Change IPv6 if the address is not available to the new owner
 	old_ipv6=$IP6

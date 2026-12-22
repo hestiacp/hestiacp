@@ -77,21 +77,22 @@ if [ "$($BIN/v-list-web-domain $user $domain_idn plain | cut -f 1) " != "$domain
 else
 	is_domain_new 'web' "$domain,$aliases"
 fi
-if [ -z "$(is_ip_format_valid $domain)" ]; then
-	echo "Error: Invalid domain format. IP address detected as input."
-	exit 1
-fi
 
 is_dir_symlink "$HOMEDIR/$user/web"
 is_dir_symlink "$HOMEDIR/$user/web/$domain"
 
 is_base_domain_owner "$domain,$aliases"
 
+if [ -z "$ip" ] && is_ipv4_name "$domain"; then
+	ip="$domain"
+fi
 if [ -n "$ip" ]; then
 	is_ip_valid "$ip" "$user"
 else
 	get_user_ip_if_available
 fi
+check_ip_names "$domain" "$ip" "$user"
+check_ip_aliases "$aliases" "$user"
 
 # Without IPV6 the first IPv6 address available to the user is assigned
 if [ "$ipv6" = 'none' ]; then

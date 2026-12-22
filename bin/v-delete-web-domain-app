@@ -53,6 +53,8 @@ check_hestia_demo_mode
 get_app_values "$domain"
 tpl_type="$TPL_TYPE"
 prev_tpl="$PREV_TPL"
+# The app template only works with an app
+[ "$prev_tpl" = "$APP_TEMPLATE" ] && prev_tpl='default'
 
 # Stop and remove the app before switching templates so %app_port% is no longer set
 remove_app "$user" "$domain"

@@ -104,6 +104,7 @@ echo "DOMAIN='$domain' RUNTIME='$runtime' VERSION='$version'\
  DIR='$dir' CMD='$(app_conf_encode "$cmd")' INSTALL='$(app_conf_encode "$install_cmd")'\
  PORT='$port' STATUS='$app_status' TPL_TYPE='' PREV_TPL=''\
  SUSPENDED='no' TIME='$time' DATE='$date'" >> "$USER_DATA/app.conf"
+update_app_port_rules
 app_unlock
 
 # Empty environment file
@@ -120,6 +121,7 @@ template_state=$(app_enable_template "$user" "$domain" "$restart")
 if [ $? -ne 0 ]; then
 	app_lock
 	app_conf_delete "$USER_DATA/app.conf" "$domain"
+	update_app_port_rules
 	app_unlock
 	check_result "$E_PARSING" "$template_state"
 fi

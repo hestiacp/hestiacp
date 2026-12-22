@@ -139,6 +139,81 @@ function wait_for_app() {
 	[ "$port" -lt 32768 ]
 }
 
+@test "APP: Another user can't take over the port" {
+	port=$(grep "^DOMAIN='$domain' " $HESTIA/data/users/$user/app.conf | grep -o " PORT='[0-9]*'" | tr -dc '0-9')
+	run nft list table inet hestia_apps
+	assert_success
+	run systemctl is-enabled hestia-app-ports.service
+	assert_output 'enabled'
+
+	run v-stop-web-domain-app $user $domain
+	assert_success
+	mkdir -p $BATS_TEST_TMPDIR/www
+	echo "taken-over" > $BATS_TEST_TMPDIR/www/index.html
+	# $1: user that listens on the port, prints what a visitor of the app gets
+	answer() {
+		cp -r $BATS_TEST_TMPDIR/www /tmp/app-5285-www
+		chmod -R a+rX /tmp/app-5285-www
+		runuser -u $1 -- python3 -m http.server $port --bind 127.0.0.1 --directory /tmp/app-5285-www > /dev/null 2>&1 3>&- &
+		for _ in $(seq 1 50); do
+			ss -Htln "sport = :$port" | grep -q . && break
+			sleep 0.1
+		done
+		ss -Htln "sport = :$port" | grep -q . && echo "listening"
+		curl -s -m 2 "http://127.0.0.1:$port/" || true
+		pkill -f "http.server $port --bind 127.0.0.1 --directory /tmp/app-5285-www" || true
+		wait
+		rm -rf /tmp/app-5285-www
+	}
+	run answer nobody
+	assert_output 'listening'
+	# The owner can, so it is the rule that stops the other user
+	run answer $user
+	assert_output $'listening\ntaken-over'
+
+	run v-start-web-domain-app $user $domain
+	assert_success
+	wait_for_app $domain
+	run request $domain
+	assert_output 'hestia-app-proof'
+}
+
+@test "APP: Port can't be reached from another host" {
+	port=$(grep "^DOMAIN='$domain' " $HESTIA/data/users/$user/app.conf | grep -o " PORT='[0-9]*'" | tr -dc '0-9')
+	run v-change-web-domain-app $user $domain custom system 'exec python3 -m http.server "$PORT" --bind 0.0.0.0'
+	assert_success
+	wait_for_app $domain
+
+	# A network namespace is the other host. The firewall accepts the port, so
+	# that only the rules of the apps can stop the connection.
+	ip netns add app5285
+	ip link add app5285h type veth peer name app5285n netns app5285
+	ip addr add 192.0.2.1/30 dev app5285h
+	ip link set app5285h up
+	ip netns exec app5285 ip addr add 192.0.2.2/30 dev app5285n
+	ip netns exec app5285 ip link set app5285n up
+	iptables -I INPUT -i app5285h -j ACCEPT
+	run ip netns exec app5285 curl -s -m 2 "http://192.0.2.1:$port/"
+	blocked=$status
+	nft delete table inet hestia_apps
+	run ip netns exec app5285 curl -s -m 2 "http://192.0.2.1:$port/"
+	open=$output
+	systemctl restart hestia-app-ports.service
+	iptables -D INPUT -i app5285h -j ACCEPT
+	ip link del app5285h
+	ip netns del app5285
+
+	[ "$blocked" -ne 0 ]
+	assert_equal "$open" 'hestia-app-proof'
+	run nft list table inet hestia_apps
+	assert_success
+	run request $domain
+	assert_output 'hestia-app-proof'
+	run v-change-web-domain-app $user $domain custom system 'exec python3 -m http.server "$PORT" --bind "$HOST"'
+	assert_success
+	wait_for_app $domain
+}
+
 @test "APP: List apps" {
 	run v-list-web-domain-apps $user json
 	assert_success
@@ -654,6 +729,45 @@ function wait_for_app() {
 	assert_file_exist "$HOMEDIR/$user/web/$domain2/app/index.html"
 }
 
+@test "APP: Delete app that has the app template as previous template" {
+	# From an older version or a backup
+	run v-add-web-domain-app $user $domain2 custom system 'true'
+	assert_success
+	sed -i "/^DOMAIN='$domain2' /s/PREV_TPL='[^']*'/PREV_TPL='app'/" $HESTIA/data/users/$user/app.conf
+	run v-delete-web-domain-app $user $domain2
+	assert_success
+	refute_output
+	if [ -n "$PROXY_SYSTEM" ]; then
+		run get_object_value 'web' 'DOMAIN' "$domain2" '$PROXY'
+	else
+		run get_object_value 'web' 'DOMAIN' "$domain2" '$TPL'
+	fi
+	assert_output 'default'
+	run grep -c "hestia_app_" "$HOMEDIR/$user/conf/web/$domain2/nginx.conf"
+	assert_output '0'
+}
+
+@test "APP: App template can't be used for a new domain or proxy" {
+	conf=$HESTIA/data/users/$user/user.conf
+	if [ -n "$PROXY_SYSTEM" ]; then
+		run v-delete-web-domain-proxy $user $domain2
+		assert_success
+		run v-add-web-domain-proxy $user $domain2 app
+		assert_failure $E_INVALID
+		run v-add-web-domain-proxy $user $domain2 default
+		assert_success
+		key=PROXY_TEMPLATE
+	else
+		key=WEB_TEMPLATE
+	fi
+	old=$(grep "^$key=" $conf)
+	sed -i "s/^$key=.*/$key='app'/" $conf
+	run v-add-web-domain $user app3-5285.hestiacp.com
+	sed -i "s/^$key=.*/$old/" $conf
+	assert_failure $E_INVALID
+	assert_dir_not_exist $HOMEDIR/$user/web/app3-5285.hestiacp.com
+}
+
 @test "APP: Re-added app does not show the previous app's log" {
 	sleep 1
 	run v-add-web-domain-app $user $domain2 custom system 'true'
@@ -698,4 +812,10 @@ function wait_for_app() {
 	assert_success
 	run bash -c "ls /etc/systemd/system/hestia-app-${user}_* 2> /dev/null"
 	assert_output ''
+	# The port rules are removed with the last app
+	if ! grep -qs "^DOMAIN=" $HESTIA/data/users/*/app.conf; then
+		run nft list table inet hestia_apps
+		assert_failure
+		assert_file_not_exist /etc/systemd/system/hestia-app-ports.service
+	fi
 }

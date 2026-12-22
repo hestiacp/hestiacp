@@ -18,7 +18,7 @@ Hestia runs the application as a **systemd service under your user**, restarts i
 Upload your code to the app folder with the File Manager, SFTP or Git, then click **Install dependencies** and **Start**.
 
 ::: warning
-Your application must listen on `127.0.0.1` and the port in the `PORT` environment variable. Hestia sets `PORT` and `HOST=127.0.0.1` for you. The domain returns `502 Bad Gateway` until the app listens on that port.
+Your application must listen on `127.0.0.1` and the port in the `PORT` environment variable. Hestia sets `PORT` and `HOST=127.0.0.1` for you. The domain returns `502 Bad Gateway` until the app listens on that port. An app that listens on all addresses works too, but its port can’t be reached from outside the server.
 :::
 
 ```js
@@ -112,3 +112,5 @@ After an upgrade from a version without web apps, existing packages have the lim
 | `v-add-sys-nodejs VERSION`, `v-delete-sys-nodejs VERSION`, `v-list-sys-nodejs`          | Manage extra Node.js versions (admin) |
 
 Administrators can install additional Node.js major versions with `v-add-sys-nodejs 22`; they are downloaded from nodejs.org, verified against the official checksums and installed in `/opt/hestia/nodejs/22`. Apps listen on ports 30000–32767 by default; set `APP_PORT_MIN` and `APP_PORT_MAX` in `hestia.conf` to change the range. Keep it outside `net.ipv4.ip_local_port_range` (usually 32768–60999), or an outgoing connection can take the port of an app while it restarts.
+
+Hestia protects the port of every app with nftables rules (table `inet hestia_apps`, loaded by `hestia-app-ports.service`), also when the Hestia firewall is off: only the server itself can connect to the port, and only processes of the app’s owner can answer on it. The rules need `net.ipv4.tcp_syncookies` to be `0` or `1` (the default); with `2`, apps can’t be reached. If the rules can’t be loaded, for example in a container without nftables support, the command prints a warning and the app runs without this protection.

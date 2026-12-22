@@ -16,6 +16,8 @@ All notable changes to this project will be documented in this file.
 
 - Remove the `wordpress-http3`, `wordpress-disable-xmlrpc-http3` and `wordpress_mu_subdir-http3` templates from new installations. Use the matching template without `-http3` with the HTTP/3 option instead. Existing servers keep their copies, which are no longer updated
 - Use ECDSA P-384 (`ecdsa-384`) as the recommended and default key type for new Let's Encrypt and self-signed certificates, instead of ECDSA P-256. Existing certificates keep their key type when they are renewed or reissued
+- Warn about mailboxes with an old MD5 password, mostly set with Hestia 1.5 or older, when restoring a backup and in the Debian 13 and Ubuntu 26.04 migration scripts. Dovecot 2.4 refuses these passwords by default, so the mailboxes may not be able to log in there
+- Don't fall back to an MD5 hash for new mailbox passwords. `v-add-mail-account` and `v-change-mail-account-password` now stop with an error when `doveadm` can create neither a bcrypt nor an Argon2id hash. On servers without Dovecot, they use SHA512-CRYPT
 
 ### Bugfixes
 

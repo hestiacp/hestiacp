@@ -3111,6 +3111,27 @@ function delete_http3_firewall_rules() {
 	assert_failure $E_EXISTS
 }
 
+@test "MAIL: No weak password hash without bcrypt and Argon2id" {
+	local stub hash
+	stub=$(mktemp -d)
+	printf '#!/bin/sh\necho "MD5 MD5-CRYPT SHA512-CRYPT"\n' > "$stub/doveadm"
+	chmod +x "$stub/doveadm"
+	hash=$(grep "ACCOUNT='test'" "$HESTIA/data/users/$user/mail/$domain.conf")
+
+	PATH="$stub:$PATH" run v-add-mail-account $user $domain nohash "$userpass2"
+	assert_failure $E_NOTEXIST
+	assert_output --partial "password hash"
+	run grep "ACCOUNT='nohash'" "$HESTIA/data/users/$user/mail/$domain.conf"
+	assert_failure
+	assert_dir_not_exist "/home/$user/mail/$domain/nohash"
+
+	PATH="$stub:$PATH" run v-change-mail-account-password $user $domain test "$userpass1"
+	assert_failure $E_NOTEXIST
+	run grep "ACCOUNT='test'" "$HESTIA/data/users/$user/mail/$domain.conf"
+	assert_output "$hash"
+	rm -rf "$stub"
+}
+
 @test "MAIL: Add account 2" {
 	run v-add-mail-account $user $domain random "$userpass2"
 	assert_success

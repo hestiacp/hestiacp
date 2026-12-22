@@ -10,6 +10,10 @@ Before upgrading your operating system make sure to make a backup! We do not pro
 Make sure to verify that MariaDB is running on a supported version for the new operating system. If that is not the case, update MariaDB version to a supported version before upgrading your OS!
 :::
 
+::: info
+Mailboxes with an old MD5 password can not log in after an upgrade to Debian 13 or Ubuntu 26.04. [Find them and change their passwords](./email#mailboxes-with-an-old-md5-password) before upgrading your OS.
+:::
+
 Once a backup has been made, update Hestia to the last supported version:
 
 ```bash

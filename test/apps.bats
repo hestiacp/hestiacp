@@ -807,6 +807,65 @@ function wait_for_app() {
 	assert_output "$starts"
 }
 
+@test "APP: Failed Node.js reinstall keeps the installed version" {
+	# Version 98 doesn't exist: curl returns local builds instead of nodejs.org
+	export NODE_FAKE=$BATS_TEST_TMPDIR/node98
+	node_dir=/opt/hestia/nodejs/98
+	assert_dir_not_exist $node_dir
+	# $1: code of bin/node
+	build() {
+		local arch=x64 name
+		[ "$(uname -m)" = 'aarch64' ] && arch=arm64
+		name=node-v98.0.0-linux-$arch
+		rm -rf $NODE_FAKE
+		mkdir -p $NODE_FAKE/$name/bin
+		printf '#!/bin/sh\n%s\n' "$1" > $NODE_FAKE/$name/bin/node
+		chmod 755 $NODE_FAKE/$name/bin/node
+		tar -cJf $NODE_FAKE/$name.tar.xz -C $NODE_FAKE $name
+		(cd $NODE_FAKE && sha256sum $name.tar.xz > SHASUMS256.txt)
+	}
+	curl() {
+		local url out
+		while [ $# -gt 0 ]; do
+			case "$1" in
+				-o) out="$2" && shift ;;
+				https://nodejs.org/*) url="$1" ;;
+			esac
+			shift
+		done
+		cp "$NODE_FAKE/$(basename "$url")" "$out"
+	}
+	export -f curl
+
+	build 'echo v98.0.1'
+	run v-add-sys-nodejs 98
+	assert_success
+	run $node_dir/bin/node --version
+	assert_output 'v98.0.1'
+
+	# This build doesn't run
+	build 'exit 1'
+	run v-add-sys-nodejs 98
+	assert_failure
+	assert_output --partial 'does not run on this system'
+	run $node_dir/bin/node --version
+	assert_output 'v98.0.1'
+	run bash -c "ls -d $node_dir*"
+	assert_output "$node_dir"
+
+	build 'echo v98.0.2'
+	run v-add-sys-nodejs 98
+	assert_success
+	run $node_dir/bin/node --version
+	assert_output 'v98.0.2'
+	run bash -c "ls -d $node_dir*"
+	assert_output "$node_dir"
+
+	run v-delete-sys-nodejs 98
+	assert_success
+	assert_dir_not_exist $node_dir
+}
+
 @test "APP: Cleanup" {
 	run v-delete-user $user
 	assert_success

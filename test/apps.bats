@@ -139,6 +139,22 @@ function wait_for_app() {
 	[ "$port" -lt 32768 ]
 }
 
+@test "APP: Port range has to stay outside the local port range" {
+	read -r local_min local_max < /proc/sys/net/ipv4/ip_local_port_range
+	run env APP_PORT_MIN=$((local_min - 10)) APP_PORT_MAX=$((local_min + 10)) \
+		v-add-web-domain-app $user $domain2 custom system 'true'
+	assert_failure $E_INVALID
+	assert_output --partial 'ip_local_port_range'
+	run env APP_PORT_MIN=31000 APP_PORT_MAX=30000 \
+		v-add-web-domain-app $user $domain2 custom system 'true'
+	assert_failure $E_INVALID
+	run env APP_PORT_MIN=80 APP_PORT_MAX=1100 \
+		v-add-web-domain-app $user $domain2 custom system 'true'
+	assert_failure $E_INVALID
+	run v-list-web-domain-apps $user plain
+	refute_output --partial "$domain2"
+}
+
 @test "APP: Another user can't take over the port" {
 	port=$(grep "^DOMAIN='$domain' " $HESTIA/data/users/$user/app.conf | grep -o " PORT='[0-9]*'" | tr -dc '0-9')
 	run nft list table inet hestia_apps

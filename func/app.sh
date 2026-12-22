@@ -165,6 +165,23 @@ is_app_enabled() {
 	fi
 }
 
+# Check APP_PORT_MIN-APP_PORT_MAX: a valid range of unprivileged ports, outside
+# net.ipv4.ip_local_port_range. The port rules only let the owner of an app use
+# its port, so an outgoing connection from one of these ports would hang.
+is_app_port_range_valid() {
+	local min max local_min local_max
+	min=$(app_port_min)
+	max=$(app_port_max)
+	if ! [[ "$min" =~ ^[0-9]+$ && "$max" =~ ^[0-9]+$ ]] \
+		|| [ "$min" -lt 1024 ] || [ "$max" -gt 65535 ] || [ "$min" -gt "$max" ]; then
+		check_result "$E_INVALID" "invalid application port range $min-$max (APP_PORT_MIN, APP_PORT_MAX)"
+	fi
+	read -r local_min local_max 2> /dev/null < /proc/sys/net/ipv4/ip_local_port_range || return 0
+	if [ "$min" -le "$local_max" ] && [ "$max" -ge "$local_min" ]; then
+		check_result "$E_INVALID" "application ports $min-$max overlap net.ipv4.ip_local_port_range $local_min-$local_max"
+	fi
+}
+
 # Check whether the server can host applications behind nginx
 is_app_system_supported() {
 	if [ "$PROXY_SYSTEM" != 'nginx' ] && [ "$WEB_SYSTEM" != 'nginx' ]; then
@@ -275,7 +292,8 @@ app_unlock() {
 # Load the nftables rules that protect the ports of all apps. Independent of the
 # Hestia firewall, which may be turned off. Callers must hold the lock.
 # - Only this server can connect: an app that ignores $HOST and listens on all
-#   addresses can't be reached without nginx.
+#   addresses can't be reached without nginx. Only a new connection (SYN
+#   without ACK) is dropped, so replies to outgoing connections still arrive.
 # - Only the owner of the app can answer on its port, or another user could
 #   listen there and get the visitors of the domain while the app is stopped.
 #   Any process can bind the port, but nobody can connect to it: the kernel
@@ -321,7 +339,7 @@ update_app_port_rules() {
 			}
 			chain input {
 				type filter hook input priority -10; policy accept;
-				iifname != "lo" tcp dport @ports drop
+				iifname != "lo" tcp dport @ports tcp flags & (syn | ack) == syn drop
 			}
 			chain output {
 				type filter hook output priority -10; policy accept;
@@ -1027,6 +1045,10 @@ restore_app_conf() {
 	fi
 	if [ "$PROXY_SYSTEM" != 'nginx' ] && [ "$WEB_SYSTEM" != 'nginx' ]; then
 		app_restore_skip "$user" "$domain" "nginx is required"
+		return 0
+	fi
+	if ! (is_app_port_range_valid) > /dev/null; then
+		app_restore_skip "$user" "$domain" "invalid application port range"
 		return 0
 	fi
 	if ! app_exists "$user" "$domain" \

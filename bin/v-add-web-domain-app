@@ -59,6 +59,7 @@ is_object_unsuspended 'web' 'DOMAIN' "$domain"
 is_app_new "$domain"
 is_app_enabled
 is_package_full 'WEB_APPS'
+is_app_port_range_valid
 is_app_runtime_valid "$runtime"
 is_app_version_valid "$runtime" "$version"
 is_app_command_valid "$cmd" 'command'

@@ -46,11 +46,11 @@ if [ -n "$value" ]; then
 	if ! acme_ca_allowed "$user"; then
 		check_result "$E_FORBIDEN" "user $user may not use ACME CA $acme_ca"
 	fi
-	if [ "$ACME_CA_USER_EAB" != 'yes' ]; then
-		check_result "$E_FORBIDEN" "ACME CA $acme_ca doesn't allow own EAB credentials of users"
-	fi
 	if ! acme_user_eab_configured "$user"; then
 		check_result "$E_NOTEXIST" "user $user has no own EAB credentials for ACME CA $acme_ca"
+	fi
+	if [ "$ACME_CA_USER_EAB" != 'yes' ]; then
+		check_result "$E_FORBIDEN" "ACME CA $acme_ca doesn't allow own EAB credentials of users"
 	fi
 	if ! acme_is_safe_value "$value"; then
 		check_result "$E_INVALID" "invalid DCV record value format"

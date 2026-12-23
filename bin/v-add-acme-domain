@@ -207,6 +207,23 @@ if ! acme_account_load "$user" || ! acme_directory_load; then
 fi
 THUMB=$ACME_THUMB
 
+# A wildcard alias of the domain covers its one-level subdomains, such as
+# www: leave those out, so "www.example.com,*.example.com" is a wildcard order
+# for example.com and *.example.com. Otherwise the order holds names the
+# wildcard already covers, and is sent with http-01, which can't validate a
+# wildcard.
+if [ -z "$mail" ] && [[ ",$aliases," == *",*.$domain,"* ]]; then
+	covered='yes'
+	for alias in ${aliases//,/ }; do
+		[ "$alias" = "*.$domain" ] && continue
+		if [[ "$alias" == *".$domain" ]] && [[ "${alias%".$domain"}" != *.* ]]; then
+			continue
+		fi
+		covered='no'
+	done
+	[ "$covered" = 'yes' ] && aliases="*.$domain"
+fi
+
 # Checking wildcard alias
 if [ "$aliases" = "*.$domain" ]; then
 	wildcard='yes'

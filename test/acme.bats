@@ -319,6 +319,20 @@ function setup() {
     assert_output --partial 'issue "pebble.test"'
 }
 
+@test "[ DNS ] Aliases covered by a wildcard alias are left out of the order" {
+    run v-add-web-domain-alias $user $zone "www.$zone"
+    assert_success
+
+    run v-add-acme-domain $user $zone "www.$zone,*.$zone" '' ecdsa-256 $ca
+    assert_success
+    run openssl x509 -in $HESTIA/data/users/$user/ssl/$zone.crt -noout -ext subjectAltName
+    assert_output --partial "*.$zone"
+    refute_output --partial "www.$zone"
+
+    run v-delete-web-domain-alias $user $zone "www.$zone"
+    assert_success
+}
+
 @test "[ ACME ] Reject invalid pre-validation record" {
     run v-change-sys-acme-ca $ca DCV_TYPE A
     assert_failure $E_INVALID

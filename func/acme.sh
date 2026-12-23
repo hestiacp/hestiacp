@@ -1104,34 +1104,37 @@ acme_persist_ensure() {
 	fi
 }
 
-# Wait until every authoritative nameserver of a zone serves a TXT record, so
-# the CA doesn't look before a DNS cluster is synced or bind has reloaded.
-# Waits a fixed 5 seconds when the nameservers can't be found (or without dig).
-# Returns 1 after TIMEOUT seconds (default 90), with the nameservers that
-# still miss the record in ACME_DNS_PENDING.
+# Wait until our own DNS servers serve a TXT record, so the CA doesn't look
+# before a DNS cluster is synced or bind has reloaded. Asks every
+# authoritative nameserver of the zone, or the local DNS server when the zone
+# has no NS records in public DNS (yet). Checks right away, then every second
+# for the servers that still miss the record.
+# Returns 1 after TIMEOUT seconds (default 90), with the servers that still
+# miss the record in ACME_DNS_PENDING.
 # Usage: acme_wait_dns_txt ZONE NAME VALUE [TIMEOUT]
 acme_wait_dns_txt() {
-	local zone=$1 name=$2 value=$3 timeout=${4:-90} servers ns waited=0
+	local zone=$1 name=$2 value=$3 timeout=${4:-90} servers ns deadline
 	ACME_DNS_PENDING=''
-	if command -v dig > /dev/null; then
-		servers=$(dig +short +time=3 +tries=2 NS "$zone" 2> /dev/null | sed 's/\.$//' | grep -v '^;')
-	fi
-	if [ -z "$servers" ]; then
+	# Without dig nothing can be checked: give the DNS server a moment
+	if ! command -v dig > /dev/null; then
 		sleep 5
 		return 0
 	fi
+	deadline=$((SECONDS + timeout))
+	servers=$(dig +short +time=2 +tries=1 NS "$zone" 2> /dev/null | sed 's/\.$//' | grep -v '^;')
+	[ -z "$servers" ] && servers='127.0.0.1'
 	while :; do
 		ACME_DNS_PENDING=''
 		for ns in $servers; do
-			if ! dig +short +norecurse +time=3 +tries=1 TXT "$name" "@$ns" 2> /dev/null \
+			if ! dig +short +norecurse +time=2 +tries=1 TXT "$name" "@$ns" 2> /dev/null \
 				| sed -e 's/" *"//g' -e 's/"//g' | grep -qxF -- "$value"; then
 				ACME_DNS_PENDING+="$ns "
 			fi
 		done
 		[ -z "$ACME_DNS_PENDING" ] && return 0
-		[ "$waited" -ge "$timeout" ] && return 1
-		sleep 5
-		waited=$((waited + 5))
+		[ "$SECONDS" -ge "$deadline" ] && return 1
+		servers=$ACME_DNS_PENDING
+		sleep 1
 	done
 }
 

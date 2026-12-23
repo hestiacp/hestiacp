@@ -2430,9 +2430,17 @@ function delete_http3_firewall_rules() {
     assert_success
     refute_output
 
+    run grep -h "open_basedir" $(find -L /etc/php/ -name "$docroot1_domain.conf")
+    assert_success
+    assert_output --partial "/$docroot1_domain/public_html:"
+
     run v-change-web-domain-backend-tpl $user "$docroot1_domain" "default" "yes"
     assert_success
     refute_output
+
+    run grep -h "open_basedir" $(find -L /etc/php/ -name "$docroot1_domain.conf")
+    assert_success
+    assert_output --partial "/$docroot1_domain/public_html:"
 
     echo "parent-ok" > "$HOMEDIR/$user/web/$docroot1_domain/public_html/parent-test.txt"
     echo -e '<?php\necho "self-phproot-".$_SERVER["HTTP_HOST"]."-".trim(file_get_contents(__DIR__."/../parent-test.txt"));' > "$HOMEDIR/$user/web/$docroot1_domain/public_html/public/php-test.php"

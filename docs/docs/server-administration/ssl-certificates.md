@@ -23,6 +23,27 @@ v-list-sys-acme-ca
 
 Hestia ships with presets for `letsencrypt`, `zerossl` and `google`. In the web interface, they are managed under **Server Settings** → **Configure** → **SSL** → **ACME Certificate Authorities**. When more than one CA is enabled there, users can pick one per web or mail domain.
 
+### Free certificate authorities known to work
+
+These CAs issue free certificates and have been tested with Hestia:
+
+| CA                    | Hestia id     | Directory URL                                    | CAA domain        | EAB credentials                                                                      |
+| --------------------- | ------------- | ------------------------------------------------ | ----------------- | ------------------------------------------------------------------------------------ |
+| Let’s Encrypt         | `letsencrypt` | `https://acme-v02.api.letsencrypt.org/directory` | `letsencrypt.org` | Not needed                                                                           |
+| ZeroSSL               | `zerossl`     | `https://acme.zerossl.com/v2/DV90`               | `sectigo.com`     | Requested automatically with the user’s email address, or from the ZeroSSL dashboard |
+| Google Trust Services | `google`      | `https://dv.acme-v02.api.pki.goog/directory`     | `pki.goog`        | From a Google Cloud project: `gcloud publicca external-account-keys create`          |
+| SSL.com               | add it        | `https://acme.ssl.com/sslcom-dv-ecc`             | `ssl.com`         | From your SSL.com account                                                            |
+| Actalis               | add it        | `https://acme-api.actalis.com/acme/directory`    | `actalis.it`      | From your Actalis account                                                            |
+
+The first three are presets: set the EAB credentials when needed (see [External Account Binding](#external-account-binding-eab)) and enable them. Add SSL.com and Actalis first:
+
+```bash
+v-add-sys-acme-ca sslcom SSL.com https://acme.ssl.com/sslcom-dv-ecc ssl.com yes
+v-add-sys-acme-ca actalis Actalis https://acme-api.actalis.com/acme/directory actalis.it yes
+```
+
+SSL.com has a separate directory for RSA keys, `https://acme.ssl.com/sslcom-dv-rsa`. The free plans differ per CA, for example in wildcard support and the number of names in one certificate: check the CA’s terms. A request outside the plan is refused by the CA with an error that names the problem.
+
 ### External Account Binding (EAB)
 
 ZeroSSL, Google Trust Services and most commercial CAs require External Account Binding: a key id and an HMAC key from your account at the CA. Set them once for the server:
@@ -136,7 +157,7 @@ The record name and type stay those of the CA. The value is used for the user's 
 Some CAs, such as Actalis, can validate a domain with a TXT record that is published once and stays valid for later certificates and renewals: `_validation-persist.<domain>`, naming the CA and your ACME account ([draft-ietf-acme-dns-persist](https://datatracker.ietf.org/doc/draft-ietf-acme-dns-persist/)). Turn it on per CA with **Use persistent DNS validation** in the CA settings, or:
 
 ```bash
-v-add-sys-acme-ca actalis Actalis https://acme-api.actalis.com/acme/directory '' yes
+v-add-sys-acme-ca actalis Actalis https://acme-api.actalis.com/acme/directory actalis.it yes
 v-change-sys-acme-ca actalis EAB_KID <key id>
 v-change-sys-acme-ca actalis EAB_HMAC_KEY <hmac key>
 v-change-sys-acme-ca actalis DNS_PERSIST yes

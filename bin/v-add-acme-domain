@@ -400,6 +400,19 @@ prepare_http01() {
 	http01_nginx_ready='yes'
 }
 
+# Challenge records of earlier requests are removed once, before the first
+# challenge. The records of this order are kept side by side: a wildcard order
+# validates the domain and *.domain with two values at the same name, and a
+# CA that caches DNS answers (such as ZeroSSL) would otherwise see the value
+# of the first challenge while checking the second.
+if [ "$wildcard" = 'yes' ]; then
+	old_records=$($BIN/v-list-dns-records "$user" "$domain" plain | grep 'TXT')
+	old_records=$(echo "$old_records" | grep _acme-challenge | cut -f 1)
+	for old_record in $old_records; do
+		$BIN/v-delete-dns-record "$user" "$domain" "$old_record"
+	done
+fi
+
 # Authorizations / STEP 2 to 4
 for auth in $authz; do
 	acme_request "$auth"
@@ -476,12 +489,8 @@ for auth in $authz; do
 	elif [ "$wildcard" = 'yes' ]; then
 		record=$(printf "%s" "$token.$THUMB" \
 			| openssl dgst -sha256 -binary | acme_b64url)
-		old_records=$($BIN/v-list-dns-records "$user" "$domain" plain | grep 'TXT')
-		old_records=$(echo "$old_records" | grep _acme-challenge | cut -f 1)
-		for old_record in $old_records; do
-			$BIN/v-delete-dns-record "$user" "$domain" "$old_record"
-		done
-		$BIN/v-add-dns-record "$user" "$domain" "_acme-challenge" "TXT" "$record"
+		# Short TTL: resolvers of the CA don't keep the value for long
+		$BIN/v-add-dns-record "$user" "$domain" "_acme-challenge" "TXT" "$record" '' '' '' 60
 		check_result $? "DNS _acme-challenge record wasn't created ($domain)"
 	else
 		prepare_http01 "$token"

@@ -29,6 +29,7 @@ All notable changes to this project will be documented in this file.
 - Restore the phpMyAdmin access restriction (`PMA_RESTRICT_ACCESS`) in `v-add-sys-pma-sso`. Disabling and enabling Single Sign-On again, as upgrades do, removed the restriction while it was still shown as enabled
 - Match domain names literally. A dot matched any character, so deleting, renaming or moving `a.b.com` also removed or changed `a-b.com` of the same user, excluding `a-b.com` from backups also excluded `a.b.com`, and settings of the wrong domain could be read
 - Don't store a trailing slash in custom document and PHP roots, and remove it from existing values when generating the PHP-FPM pool. Custom document roots with a PHP root produced paths like `public_html//tmp` and `public_html/:` #6185
+- Send mail forwarded by mail accounts and catchalls through the SMTP relay. It was always delivered directly, even with a global or per-domain relay. The relay of the domain that forwards the mail is used, and on Exim 4.95 or newer the envelope sender is rewritten (SRS) as for direct delivery. The upgrade updates existing Exim configurations, unless these parts were customized #6107
 
 ## [1.10.11] - Service Release
 

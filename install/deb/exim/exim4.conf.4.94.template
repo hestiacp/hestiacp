@@ -88,7 +88,7 @@ DKIM_PRIVATE_KEY = ${if exists{DKIM_FILE}{DKIM_FILE}{0}}
 
 OUTGOING_IP = /etc/exim4/domains/${lookup{$sender_address_domain}dsearch{/etc/exim4/domains}}/ip
 
-RELAY_SENDER_DOMAIN = ${if eq{$sender_address_domain}{}{${extract{2}{@}{$authenticated_id}}}{$sender_address_domain}}
+RELAY_SENDER_DOMAIN = ${if and{{!eq{$original_domain}{}}{!eq{$local_part@$domain}{$original_local_part@$original_domain}}}{$original_domain}{${if eq{$sender_address_domain}{}{${extract{2}{@}{$authenticated_id}}}{$sender_address_domain}}}}
 RELAY_DOMAIN_DIR = /etc/exim4/domains/${lookup{RELAY_SENDER_DOMAIN}dsearch{/etc/exim4/domains}}
 SMTP_RELAY_FILE = ${if exists{RELAY_DOMAIN_DIR/smtp_relay.conf}{RELAY_DOMAIN_DIR/smtp_relay.conf}{/etc/exim4/smtp_relay.conf}}
 SMTP_RELAY_HOST = ${lookup{host}lsearch{SMTP_RELAY_FILE}}
@@ -325,7 +325,10 @@ send_via_smtp_relay:
   address_data = SMTP_RELAY_HOST:SMTP_RELAY_PORT
   domains = !+local_domains
   require_files = SMTP_RELAY_FILE
-  transport = smtp_relay_smtp
+  # forwarded mail uses the login of the domain that forwards it, use an alternate transport
+  transport = ${if eq {$local_part@$domain} \
+                      {$original_local_part@$original_domain} \
+                      {smtp_relay_smtp} {smtp_relay_forwarded_smtp}}
   route_list = * ${extract{1}{:}{$address_data}}::${extract{2}{:}{$address_data}}
   no_more
   no_verify
@@ -380,7 +383,7 @@ aliases:
   headers_add = X-redirected: yes
   data = ${extract{1}{:}{${lookup{$local_part@$domain}lsearch{/etc/exim4/domains/${lookup{$domain}dsearch{/etc/exim4/domains/}}/aliases}}}}
   require_files = /etc/exim4/domains/$domain/aliases
-  redirect_router = dnslookup
+  redirect_router = send_via_unauthenticated_smtp_relay
   pipe_transport = address_pipe
   unseen
 
@@ -405,7 +408,7 @@ catchall:
   require_files = /etc/exim4/domains/$domain/aliases
   data = ${extract{1}{:}{${lookup{*@$domain}lsearch{/etc/exim4/domains/${lookup{$domain}dsearch{/etc/exim4/domains/}}/aliases}}}}
   file_transport = local_delivery
-  redirect_router = dnslookup
+  redirect_router = send_via_unauthenticated_smtp_relay
   condition = ${lookup{$local_part@$domain}lsearch{/etc/exim4/domains/${lookup{$domain}dsearch{/etc/exim4/domains/}}/aliases}{false}{true}}
 
 terminate_alias:
@@ -422,6 +425,14 @@ smtp_relay_smtp:
   driver = smtp
   hosts_require_auth = $host_address
   hosts_require_tls = $host_address
+
+smtp_relay_forwarded_smtp:
+  driver = smtp
+  hosts_require_auth = $host_address
+  hosts_require_tls = $host_address
+  # one recipient per connection, so the login of the forwarding domain is used
+  max_rcpt = 1
+  connection_max_messages = 1
 
 remote_smtp:
   driver = smtp

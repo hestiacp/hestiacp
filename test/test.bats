@@ -1581,6 +1581,9 @@ function stats_ordinary_login() {
     assert_output --partial '503 Service'
     assert_output --partial 'Retry-After: 86400'
     assert_output --partial 'This site is currently suspended'
+
+    # Requests go to the same log as before the suspension
+    assert_file_contains "/var/log/$WEB_SYSTEM/domains/$domain.log" 'GET /some/page '
 }
 
 @test "WEB: Unsuspend web domain" {

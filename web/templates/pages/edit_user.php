@@ -277,7 +277,7 @@
 						</label>
 						<input type="password" class="form-control" name="v_acme_eab[<?= tohtml($ca_id) ?>][hmac_key]" id="v_acme_eab_<?= tohtml($ca_id) ?>_hmac_key" value="" autocomplete="new-password">
 					</div>
-					<?php if (($ca["USER_EAB_CONFIGURED"] ?? "no") == "yes" && !empty($ca["DCV_NAME"] ?? "")) { ?>
+					<?php if (($ca["USER_EAB_CONFIGURED"] ?? "no") == "yes") { ?>
 						<div class="u-mb20">
 							<label for="v_acme_eab_<?= tohtml($ca_id) ?>_dcv_value" class="form-label">
 								<?= tohtml( _("Validation Record Value")) ?>
@@ -285,7 +285,7 @@
 							</label>
 							<input type="text" class="form-control" name="v_acme_eab[<?= tohtml($ca_id) ?>][dcv_value]" id="v_acme_eab_<?= tohtml($ca_id) ?>_dcv_value" value="<?= tohtml($ca["USER_DCV_VALUE"] ?? "") ?>" placeholder="<?= tohtml($ca["DCV_VALUE"] ?? "") ?>">
 							<small class="hint u-block">
-								<?= tohtml(sprintf( _("The value of the %s %s record of your own account, which %s checks to validate your domains in advance. Leave empty to use the value of the server."), $ca["DCV_NAME"], $ca["DCV_TYPE"] ?: "CNAME", $ca["NAME"])) ?>
+								<?= tohtml(sprintf( _("The value of the %s %s record of your own account, which %s checks to validate your domains in advance. Leave empty to use the value of the server."), ($ca["DCV_NAME"] ?? "") ?: "_dnsauth", ($ca["DCV_TYPE"] ?? "") ?: "CNAME", $ca["NAME"])) ?>
 							</small>
 						</div>
 					<?php } ?>

@@ -145,6 +145,22 @@ exec(HESTIA_CMD . "v-list-sys-php json", $output, $return_var);
 $php_versions = json_decode(implode("", $output), true);
 unset($output);
 
+// ACME CAs for which the user can enter own EAB credentials
+function acme_user_eab_cas($username) {
+	$cas = [];
+	foreach (acme_ca_list($username) as $ca_id => $ca) {
+		if (
+			($ca["USER_EAB"] ?? "no") == "yes" &&
+			$ca["ENABLED"] == "yes" &&
+			($ca["ALLOWED"] ?? "no") == "yes"
+		) {
+			$cas[$ca_id] = $ca;
+		}
+	}
+	return $cas;
+}
+$v_acme_user_cas = acme_user_eab_cas($v_username);
+
 // Check POST request
 if (!empty($_POST["save"]) && $read_only !== true) {
 	// Check token
@@ -564,6 +580,115 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 				$v_ns8 = str_replace("'", "", $v_ns8);
 			}
 		}
+	}
+
+	// Own EAB credentials for ACME CAs. The HMAC key is never shown: an empty
+	// field keeps the stored credentials, both fields empty removes them. New
+	// credentials register a new account at the CA, so they are checked right
+	// away.
+	$acme_eab_changed = false;
+	$acme_eab_post = is_array($_POST["v_acme_eab"] ?? null) ? $_POST["v_acme_eab"] : [];
+	foreach ($v_acme_user_cas as $ca_id => $ca) {
+		if (!empty($_SESSION["error_msg"])) {
+			break;
+		}
+		$ca_post = is_array($acme_eab_post[$ca_id] ?? null) ? $acme_eab_post[$ca_id] : [];
+		$eab_kid = trim((string) ($ca_post["kid"] ?? ""));
+		$eab_hmac = trim((string) ($ca_post["hmac_key"] ?? ""));
+		if ($eab_hmac === "" && $eab_kid === ($ca["USER_EAB_KID"] ?? "")) {
+			continue;
+		}
+		// Both fields emptied: remove the user's credentials
+		if ($eab_kid === "" && $eab_hmac === "") {
+			exec(
+				HESTIA_CMD .
+					"v-delete-acme-user " .
+					quoteshellarg($v_username) .
+					" " .
+					quoteshellarg($ca_id),
+				$output,
+				$return_var,
+			);
+			check_return_code($return_var, $output);
+			unset($output);
+			$acme_eab_changed = true;
+			continue;
+		}
+		if ($eab_kid === "" || $eab_hmac === "") {
+			$_SESSION["error_msg"] = sprintf(
+				_("Enter both the EAB Key ID and the EAB HMAC Key for %s."),
+				$ca["NAME"],
+			);
+			break;
+		}
+		// The HMAC key is passed in a file, so it isn't in the logs
+		$eab_hmac_file = tempnam("/tmp", "vst");
+		file_put_contents($eab_hmac_file, $eab_hmac . "\n");
+		exec(
+			HESTIA_CMD .
+				"v-add-acme-user " .
+				quoteshellarg($v_username) .
+				" " .
+				quoteshellarg($ca_id) .
+				" " .
+				quoteshellarg($eab_kid) .
+				" " .
+				quoteshellarg($eab_hmac_file),
+			$output,
+			$return_var,
+		);
+		unlink($eab_hmac_file);
+		check_return_code($return_var, $output);
+		unset($output);
+		$acme_eab_changed = true;
+	}
+	$acme_refresh = function () use (&$v_acme_user_cas, $v_username) {
+		exec(
+			HESTIA_CMD . "v-list-sys-acme-ca json " . quoteshellarg($v_username),
+			$output,
+			$return_var,
+		);
+		$acme_list = json_decode(implode("", $output), true) ?: [];
+		foreach ($v_acme_user_cas as $ca_id => $ca) {
+			$v_acme_user_cas[$ca_id] = $acme_list[$ca_id] ?? $ca;
+		}
+	};
+	if ($acme_eab_changed) {
+		$acme_refresh();
+	}
+
+	// Pre-validation record value of the user's own account at the CA, which
+	// replaces the one of the server account. Only with own EAB credentials.
+	$acme_dcv_changed = false;
+	foreach ($v_acme_user_cas as $ca_id => $ca) {
+		if (!empty($_SESSION["error_msg"])) {
+			break;
+		}
+		if (($ca["USER_EAB_CONFIGURED"] ?? "no") != "yes") {
+			continue;
+		}
+		$ca_post = is_array($acme_eab_post[$ca_id] ?? null) ? $acme_eab_post[$ca_id] : [];
+		$dcv_value = trim((string) ($ca_post["dcv_value"] ?? ""));
+		if ($dcv_value === ($ca["USER_DCV_VALUE"] ?? "")) {
+			continue;
+		}
+		exec(
+			HESTIA_CMD .
+				"v-change-acme-user-dcv " .
+				quoteshellarg($v_username) .
+				" " .
+				quoteshellarg($ca_id) .
+				" " .
+				quoteshellarg($dcv_value),
+			$output,
+			$return_var,
+		);
+		check_return_code($return_var, $output);
+		unset($output);
+		$acme_dcv_changed = true;
+	}
+	if ($acme_dcv_changed) {
+		$acme_refresh();
 	}
 
 	// Set success message

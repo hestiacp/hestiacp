@@ -29,6 +29,8 @@ source $HESTIA/func/domain.sh
 source $HESTIA/func/db.sh
 # shellcheck source=/usr/local/hestia/func/ip.sh
 source $HESTIA/func/ip.sh
+# shellcheck source=/usr/local/hestia/func/acme.sh
+source $HESTIA/func/acme.sh
 # load config file
 source_conf "$HESTIA/conf/hestia.conf"
 
@@ -87,6 +89,10 @@ $BIN/v-unsuspend-user "$user"
 # Releasing user ips
 $BIN/v-delete-user-ips "$user"
 check_result "$?" "user ip release failed"
+
+# Taking the user off the user lists of ACME CAs, so a new user with the same
+# name doesn't inherit access
+acme_ca_remove_user "$user"
 
 # Deleteing user pipes
 sed -i "/ $user$/d" "$HESTIA/data/queue/disk.pipe"

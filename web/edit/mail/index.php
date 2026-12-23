@@ -109,6 +109,12 @@ if (!empty($_GET["domain"]) && empty($_GET["account"])) {
 		unset($nginx_build);
 	}
 
+	// ACME certificate authority of the domain, "" = none yet (server default)
+	$v_acme_ca = acme_domain_ca(
+		$data[$v_domain]["ACME_CA"] ?? "",
+		$data[$v_domain]["LETSENCRYPT"] ?? "",
+	);
+	$v_acme_ca_choices = acme_ca_choices($v_acme_ca, $user);
 	$v_ssl_key_algo = strtolower($data[$v_domain]["SSL_KEY_ALGO"] ?? "");
 	if (
 		empty($v_ssl_key_algo) ||
@@ -212,6 +218,7 @@ if (
 	// Check token
 	verify_csrf($_POST);
 
+	$v_acme_ca_post = acme_ca_from_post($v_acme_ca, $user);
 	// Default for new Let's Encrypt certificates. Domains that already have one
 	// keep their current key algorithm unless the user picks another one
 	$v_ssl_key_algo_post = $v_letsencrypt == "yes" ? $v_ssl_key_algo : "ecdsa-384";
@@ -602,22 +609,19 @@ if (
 		$v_letsencrypt == "yes" &&
 		!empty($_POST["v_letsencrypt"]) &&
 		empty($_SESSION["error_msg"]) &&
-		$v_ssl_key_algo_post != $v_ssl_key_algo
+		($v_ssl_key_algo_post != $v_ssl_key_algo || $v_acme_ca_post !== $v_acme_ca)
 	) {
 		exec(
-			HESTIA_CMD .
-				"v-add-letsencrypt-domain " .
-				$user .
-				" " .
-				quoteshellarg($v_domain) .
-				" ' ' 'yes' " .
-				quoteshellarg($v_ssl_key_algo_post),
+			acme_issue_command($user, $v_domain, "", "yes", $v_ssl_key_algo_post, $v_acme_ca_post),
 			$output,
 			$return_var,
 		);
 		check_return_code($return_var, $output);
 		unset($output);
 		$v_ssl_key_algo = $v_ssl_key_algo_post;
+		if ($return_var == 0) {
+			$v_acme_ca = $v_acme_ca_post;
+		}
 		$restart_mail = "yes";
 
 		exec(
@@ -644,7 +648,7 @@ if (
 		$v_ssl_issuer = $ssl_str[$v_domain]["ISSUER"];
 	}
 
-	// Delete Lets Encrypt support
+	// Delete ACME certificate support
 	if (
 		$v_letsencrypt == "yes" &&
 		(empty($_POST["v_letsencrypt"]) || empty($_POST["v_ssl"])) &&
@@ -689,7 +693,7 @@ if (
 		$restart_mail = "yes";
 	}
 
-	// Add Lets Encrypt support
+	// Add ACME certificate support
 	if (
 		!empty($_POST["v_ssl"]) &&
 		$v_letsencrypt == "no" &&
@@ -697,13 +701,7 @@ if (
 		empty($_SESSION["error_msg"])
 	) {
 		exec(
-			HESTIA_CMD .
-				"v-add-letsencrypt-domain " .
-				$user .
-				" " .
-				quoteshellarg($v_domain) .
-				" ' ' 'yes' " .
-				quoteshellarg($v_ssl_key_algo_post),
+			acme_issue_command($user, $v_domain, "", "yes", $v_ssl_key_algo_post, $v_acme_ca_post),
 			$output,
 			$return_var,
 		);
@@ -712,6 +710,9 @@ if (
 		$v_letsencrypt = "yes";
 		$v_ssl = "yes";
 		$v_ssl_key_algo = $v_ssl_key_algo_post;
+		if ($return_var == 0) {
+			$v_acme_ca = $v_acme_ca_post;
+		}
 		$restart_mail = "yes";
 
 		exec(

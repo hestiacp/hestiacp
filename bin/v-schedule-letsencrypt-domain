@@ -1,10 +1,12 @@
 #!/bin/bash
 # info: adding cronjob for letsencrypt certificate installation
-# options: USER DOMAIN [ALIASES]
+# options: USER DOMAIN [ALIASES] [CA]
 #
 # example: v-schedule-letsencrypt-domain admin example.com www.example.com
+# example: v-schedule-letsencrypt-domain admin example.com '' zerossl
 #
 # This function adds cronjob for letsencrypt ssl certificate installation
+# CA is a CA from v-list-sys-acme-ca, by default the server default CA.
 
 #----------------------------------------------------------#
 #                Variables & Functions                     #
@@ -14,6 +16,7 @@
 user=$1
 domain=$2
 aliases=$3
+acme_ca=$4
 
 # Includes
 # shellcheck source=/etc/hestiacp/hestia.conf
@@ -22,6 +25,8 @@ source /etc/hestiacp/hestia.conf
 source $HESTIA/func/main.sh
 # shellcheck source=/usr/local/hestia/func/domain.sh
 source $HESTIA/func/domain.sh
+# shellcheck source=/usr/local/hestia/func/acme.sh
+source $HESTIA/func/acme.sh
 # load config file
 source_conf "$HESTIA/conf/hestia.conf"
 
@@ -29,14 +34,17 @@ source_conf "$HESTIA/conf/hestia.conf"
 #                    Verifications                         #
 #----------------------------------------------------------#
 
-check_args '2' "$#" 'USER DOMAIN [ALIASES]'
-is_format_valid 'user' 'domain' 'aliases'
+check_args '2' "$#" 'USER DOMAIN [ALIASES] [CA]'
+is_format_valid 'user' 'domain' 'aliases' 'acme_ca'
 is_system_enabled "$WEB_SYSTEM" 'WEB_SYSTEM'
 is_system_enabled "$WEB_SSL" 'SSL_SUPPORT'
 is_object_valid 'user' 'USER' "$user"
 is_object_unsuspended 'user' 'USER' "$user"
 is_object_valid 'web' 'DOMAIN' "$domain"
 is_object_unsuspended 'web' 'DOMAIN' "$domain"
+if [ -n "$acme_ca" ] && ! acme_ca_exists "$acme_ca"; then
+	check_result "$E_NOTEXIST" "ACME CA $acme_ca doesn't exist"
+fi
 
 # Perform verification if read-only mode is enabled
 check_hestia_demo_mode
@@ -55,7 +63,8 @@ fi
 $BIN/v-add-cron-letsencrypt-job
 
 # Adding LE task
-echo "$BIN/v-add-letsencrypt-domain $user $domain '$aliases' no" \
+acme_ca=$(acme_resolve_ca "$acme_ca")
+echo "$BIN/v-add-acme-domain $user $domain '$aliases' no '' $acme_ca" \
 	>> $HESTIA/data/queue/letsencrypt.pipe
 
 #----------------------------------------------------------#

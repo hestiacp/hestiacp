@@ -1094,6 +1094,194 @@
 							<span class="values-list-value"><?= tohtml($v_ssl_issuer) ?></span>
 						</li>
 					</ul>
+					<h3 class="u-mt20 u-mb10"><?= tohtml( _("ACME Certificate Authorities")) ?></h3>
+					<p class="u-mb10">
+						<?= tohtml( _("Certificate authorities that issue automatic SSL certificates for web and mail domains. Enabled authorities can be chosen per domain.")) ?>
+					</p>
+					<div class="u-mb20">
+						<label for="v_acme_default_ca" class="form-label">
+							<?= tohtml( _("Default Certificate Authority")) ?>
+						</label>
+						<select class="form-select" name="v_acme_default_ca" id="v_acme_default_ca">
+							<?php foreach ($v_acme_cas as $ca_id => $ca) { ?>
+								<?php if (($ca["READY"] == "yes" && empty($ca["USERS"])) || $ca["DEFAULT"] == "yes") { ?>
+									<option value="<?= tohtml($ca_id) ?>" <?= $ca["DEFAULT"] == "yes" ? "selected" : "" ?>>
+										<?= tohtml($ca["NAME"]) ?>
+									</option>
+								<?php } ?>
+							<?php } ?>
+						</select>
+					</div>
+					<?php foreach ($v_acme_cas as $ca_id => $ca) { ?>
+						<details class="collapse u-mb10">
+							<summary class="collapse-header">
+								<?= tohtml($ca["NAME"]) ?>
+								<?php if ($ca["DEFAULT"] == "yes") { ?>(<?= tohtml( _("default")) ?>)<?php } ?>
+								<?php if ($ca["READY"] != "yes" && ($ca["USER_EAB"] ?? "no") == "yes") { ?>
+									– <?= tohtml( _("users enter their own EAB credentials")) ?>
+								<?php } elseif ($ca["READY"] != "yes") { ?>
+									– <?= tohtml( _("needs EAB credentials")) ?>
+								<?php } ?>
+								<?php if (!empty($ca["USERS"])) { ?>
+									– <?= tohtml( _("limited to some users")) ?>
+								<?php } ?>
+							</summary>
+							<div class="collapse-content">
+								<p class="u-mb10 u-console"><?= tohtml($ca["DIRECTORY"]) ?></p>
+								<div class="form-check u-mb10">
+									<input class="form-check-input" type="checkbox" name="v_acme[<?= tohtml($ca_id) ?>][enabled]" id="v_acme_<?= tohtml($ca_id) ?>_enabled" <?= $ca["ENABLED"] == "yes" ? "checked" : "" ?>>
+									<label for="v_acme_<?= tohtml($ca_id) ?>_enabled">
+										<?= tohtml( _("Users can choose this authority")) ?>
+									</label>
+								</div>
+								<?php if ($ca["DEFAULT"] != "yes") { ?>
+									<div class="u-mb10">
+										<label for="v_acme_<?= tohtml($ca_id) ?>_users" class="form-label">
+											<?= tohtml( _("Allowed Users")) ?>
+											<span class="optional">(<?= tohtml( _("comma separated, empty for all users")) ?>)</span>
+										</label>
+										<input type="text" class="form-control" name="v_acme[<?= tohtml($ca_id) ?>][users]" id="v_acme_<?= tohtml($ca_id) ?>_users" value="<?= tohtml($ca["USERS"] ?? "") ?>">
+									</div>
+								<?php } else { ?>
+									<input type="hidden" name="v_acme[<?= tohtml($ca_id) ?>][users]" value="">
+								<?php } ?>
+								<div class="form-check u-mb10">
+									<input class="form-check-input" type="checkbox" name="v_acme[<?= tohtml($ca_id) ?>][user_eab]" id="v_acme_<?= tohtml($ca_id) ?>_user_eab" <?= ($ca["USER_EAB"] ?? "no") == "yes" ? "checked" : "" ?>>
+									<label for="v_acme_<?= tohtml($ca_id) ?>_user_eab">
+										<?= tohtml( _("Users can enter their own EAB credentials")) ?>
+									</label>
+								</div>
+								<div class="u-mb10">
+									<label for="v_acme_<?= tohtml($ca_id) ?>_caa" class="form-label">
+										<?= tohtml( _("CAA Domain")) ?>
+										<span class="optional">(<?= tohtml( _("Optional")) ?>)</span>
+									</label>
+									<input type="text" class="form-control" name="v_acme[<?= tohtml($ca_id) ?>][caa]" id="v_acme_<?= tohtml($ca_id) ?>_caa" value="<?= tohtml($ca["CAA"] ?? "") ?>" placeholder="<?= tohtml( _("e.g. letsencrypt.org, sectigo.com, pki.goog, digicert.com")) ?>">
+									<small class="hint">
+										<?= tohtml( _("The domain that identifies this authority in DNS CAA records. Hestia adds the record \"0 issue\" with this domain to DNS zones it hosts, unless they already allow the authority. Use the exact value from the authority's documentation: a wrong value blocks the authority. Empty: Hestia doesn't add CAA records.")) ?>
+									</small>
+								</div>
+								<div class="u-mb10">
+									<label for="v_acme_<?= tohtml($ca_id) ?>_eab_kid" class="form-label">
+										<?= tohtml( _("EAB Key ID")) ?>
+										<?php if ($ca["EAB_REQUIRED"] != "yes") { ?>
+											<span class="optional">(<?= tohtml( _("Optional")) ?>)</span>
+										<?php } ?>
+									</label>
+									<input type="text" class="form-control" name="v_acme[<?= tohtml($ca_id) ?>][eab_kid]" id="v_acme_<?= tohtml($ca_id) ?>_eab_kid" value="<?= tohtml($ca["EAB_KID"]) ?>">
+								</div>
+								<div class="u-mb10">
+									<label for="v_acme_<?= tohtml($ca_id) ?>_eab_hmac_key" class="form-label">
+										<?= tohtml( _("EAB HMAC Key")) ?>
+										<?php if ($ca["EAB_CONFIGURED"] == "yes") { ?>
+											<span class="optional">(<?= tohtml( _("set, leave empty to keep")) ?>)</span>
+										<?php } ?>
+									</label>
+									<input type="password" class="form-control" name="v_acme[<?= tohtml($ca_id) ?>][eab_hmac_key]" id="v_acme_<?= tohtml($ca_id) ?>_eab_hmac_key" value="" autocomplete="new-password">
+								</div>
+								<div class="u-mb10">
+									<label for="v_acme_<?= tohtml($ca_id) ?>_preferred_chain" class="form-label">
+										<?= tohtml( _("Preferred Chain")) ?>
+										<span class="optional">(<?= tohtml( _("common name of the root")) ?>)</span>
+									</label>
+									<input type="text" class="form-control" name="v_acme[<?= tohtml($ca_id) ?>][preferred_chain]" id="v_acme_<?= tohtml($ca_id) ?>_preferred_chain" value="<?= tohtml($ca["PREFERRED_CHAIN"]) ?>">
+								</div>
+								<div class="u-mb10">
+									<label for="v_acme_<?= tohtml($ca_id) ?>_ca_bundle" class="form-label">
+										<?= tohtml( _("CA Bundle")) ?>
+										<span class="optional">(<?= tohtml( _("path to a PEM file, for internal CAs")) ?>)</span>
+									</label>
+									<input type="text" class="form-control" name="v_acme[<?= tohtml($ca_id) ?>][ca_bundle]" id="v_acme_<?= tohtml($ca_id) ?>_ca_bundle" value="<?= tohtml($ca["CA_BUNDLE"]) ?>">
+								</div>
+								<div class="form-check u-mb10">
+									<input class="form-check-input" type="checkbox" name="v_acme[<?= tohtml($ca_id) ?>][dns_persist]" id="v_acme_<?= tohtml($ca_id) ?>_dns_persist" <?= ($ca["DNS_PERSIST"] ?? "no") == "yes" ? "checked" : "" ?>>
+									<label for="v_acme_<?= tohtml($ca_id) ?>_dns_persist">
+										<?= tohtml( _("Use persistent DNS validation (dns-persist-01)")) ?>
+									</label>
+									<small class="hint u-block">
+										<?= tohtml( _("The authority checks a TXT record at _validation-persist.<domain> that names it and the ACME account, published once and kept for later certificates. Hestia adds the record to DNS zones it hosts. For other zones it must be added by hand: until then the usual HTTP validation is used and the error or log shows the record. Only for authorities that offer dns-persist-01.")) ?>
+									</small>
+								</div>
+								<p class="u-mb10">
+									<?= tohtml( _("Some authorities validate domains in advance with a DNS record that is the same for every domain of your account. Hestia adds it to DNS zones hosted on this server before requesting a certificate.")) ?>
+								</p>
+								<div class="u-mb10">
+									<label for="v_acme_<?= tohtml($ca_id) ?>_dcv_name" class="form-label">
+										<?= tohtml( _("Validation Record Name")) ?>
+										<span class="optional">(<?= tohtml( _("Optional")) ?>)</span>
+									</label>
+									<input type="text" class="form-control" name="v_acme[<?= tohtml($ca_id) ?>][dcv_name]" id="v_acme_<?= tohtml($ca_id) ?>_dcv_name" value="<?= tohtml($ca["DCV_NAME"] ?? "") ?>" placeholder="<?= tohtml( _("e.g. _dnsauth, or @ for the zone apex")) ?>">
+								</div>
+								<div class="u-mb10">
+									<label for="v_acme_<?= tohtml($ca_id) ?>_dcv_type" class="form-label">
+										<?= tohtml( _("Validation Record Type")) ?>
+									</label>
+									<select class="form-select" name="v_acme[<?= tohtml($ca_id) ?>][dcv_type]" id="v_acme_<?= tohtml($ca_id) ?>_dcv_type">
+										<?php foreach (["CNAME", "TXT"] as $dcv_type) { ?>
+											<option value="<?= $dcv_type ?>" <?= ($ca["DCV_TYPE"] ?? "CNAME") == $dcv_type ? "selected" : "" ?>><?= $dcv_type ?></option>
+										<?php } ?>
+									</select>
+								</div>
+								<div class="u-mb10">
+									<label for="v_acme_<?= tohtml($ca_id) ?>_dcv_value" class="form-label">
+										<?= tohtml( _("Validation Record Value")) ?>
+										<span class="optional">(<?= tohtml( _("Optional")) ?>)</span>
+									</label>
+									<input type="text" class="form-control" name="v_acme[<?= tohtml($ca_id) ?>][dcv_value]" id="v_acme_<?= tohtml($ca_id) ?>_dcv_value" value="<?= tohtml($ca["DCV_VALUE"] ?? "") ?>">
+								</div>
+								<?php if ($ca_id != "letsencrypt" && $ca["DEFAULT"] != "yes") { ?>
+									<div class="form-check u-mb10">
+										<input class="form-check-input" type="checkbox" name="v_acme[<?= tohtml($ca_id) ?>][delete]" id="v_acme_<?= tohtml($ca_id) ?>_delete">
+										<label for="v_acme_<?= tohtml($ca_id) ?>_delete">
+											<?= tohtml( _("Delete this authority")) ?>
+										</label>
+									</div>
+								<?php } ?>
+							</div>
+						</details>
+					<?php } ?>
+					<details class="collapse u-mb10">
+						<summary class="collapse-header">
+							<?= tohtml( _("Add Certificate Authority")) ?>
+						</summary>
+						<div class="collapse-content">
+							<div class="u-mb10">
+								<label for="v_acme_new_id" class="form-label"><?= tohtml( _("ID")) ?> <span class="optional">(a-z, 0-9, -)</span></label>
+								<input type="text" class="form-control" name="v_acme_new_id" id="v_acme_new_id" value="">
+							</div>
+							<div class="u-mb10">
+								<label for="v_acme_new_name" class="form-label"><?= tohtml( _("Name")) ?></label>
+								<input type="text" class="form-control" name="v_acme_new_name" id="v_acme_new_name" value="">
+							</div>
+							<div class="u-mb10">
+								<label for="v_acme_new_directory" class="form-label"><?= tohtml( _("ACME Directory URL")) ?></label>
+								<input type="url" class="form-control" name="v_acme_new_directory" id="v_acme_new_directory" value="" placeholder="https://">
+							</div>
+							<div class="u-mb10">
+								<label for="v_acme_new_caa" class="form-label">
+									<?= tohtml( _("CAA Domain")) ?>
+									<span class="optional">(<?= tohtml( _("Optional")) ?>)</span>
+								</label>
+								<input type="text" class="form-control" name="v_acme_new_caa" id="v_acme_new_caa" value="" placeholder="<?= tohtml( _("e.g. letsencrypt.org, sectigo.com, pki.goog, digicert.com")) ?>">
+								<small class="hint">
+									<?= tohtml( _("The domain that identifies this authority in DNS CAA records, which say which authorities may issue certificates for a domain. Before requesting a certificate, Hestia adds the record \"0 issue\" with this domain to DNS zones it hosts, unless they already allow the authority. Use the exact value from the authority's documentation: a wrong value blocks the authority. Leave it empty if unsure. This is not a validation record: authorities that validate domains in advance with a DNS record are set up in their settings after adding them.")) ?>
+								</small>
+							</div>
+							<div class="u-mb10">
+								<label for="v_acme_new_ca_bundle" class="form-label">
+									<?= tohtml( _("CA Bundle")) ?>
+									<span class="optional">(<?= tohtml( _("Optional")) ?>)</span>
+								</label>
+								<input type="text" class="form-control" name="v_acme_new_ca_bundle" id="v_acme_new_ca_bundle" value="">
+							</div>
+							<div class="form-check u-mb10">
+								<input class="form-check-input" type="checkbox" name="v_acme_new_eab_required" id="v_acme_new_eab_required">
+								<label for="v_acme_new_eab_required">
+									<?= tohtml( _("Requires External Account Binding (EAB)")) ?>
+								</label>
+							</div>
+						</div>
+					</details>
 				</div>
 			</details>
 

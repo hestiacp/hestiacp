@@ -95,6 +95,11 @@ fi
 #                       Hestia                             #
 #----------------------------------------------------------#
 
+# Forget the ACME CA of v-add-acme-domain
+if grep -F "DOMAIN='$domain'" "$USER_DATA/$object_type.conf" | grep -q " ACME_CA='"; then
+	update_object_value "$object_type" 'DOMAIN' "$domain" '$ACME_CA' ''
+fi
+
 # Logging
 log_event "$OK" "$ARGUMENTS"
 exit

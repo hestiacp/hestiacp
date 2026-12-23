@@ -1,0 +1,72 @@
+#!/bin/bash
+# info: delete the own EAB credentials of a user at an ACME CA
+# options: USER CA
+#
+# example: v-delete-acme-user bob google
+#
+# This function removes the External Account Binding credentials a user set
+# with v-add-acme-user, and the ACME account registered with them. The next
+# certificate from the CA is requested with a new account, bound to the
+# server wide EAB credentials of the CA. Without those, the CA is no longer
+# offered to the user, and renewals of domains on it use the server default
+# CA. Certificates already issued are kept.
+
+#----------------------------------------------------------#
+#                Variables & Functions                     #
+#----------------------------------------------------------#
+
+# Argument definition
+user=$1
+acme_ca=$2
+
+# Includes
+# shellcheck source=/etc/hestiacp/hestia.conf
+source /etc/hestiacp/hestia.conf
+# shellcheck source=/usr/local/hestia/func/main.sh
+source $HESTIA/func/main.sh
+# shellcheck source=/usr/local/hestia/func/acme.sh
+source $HESTIA/func/acme.sh
+# load config file
+source_conf "$HESTIA/conf/hestia.conf"
+
+#----------------------------------------------------------#
+#                    Verifications                         #
+#----------------------------------------------------------#
+
+check_args '2' "$#" 'USER CA'
+is_format_valid 'user' 'acme_ca'
+is_object_valid 'user' 'USER' "$user"
+
+account_dir=$(acme_account_dir "$user" "$acme_ca")
+if [ ! -e "$account_dir/eab.conf" ]; then
+	check_result "$E_NOTEXIST" "user $user has no own EAB credentials for ACME CA $acme_ca"
+fi
+
+# Perform verification if read-only mode is enabled
+check_hestia_demo_mode
+
+#----------------------------------------------------------#
+#                       Action                             #
+#----------------------------------------------------------#
+
+# The account belongs to the user's credentials, unless it was registered
+# with others (EAB in account.conf, stored since the user's credentials exist)
+eab=''
+if [ -e "$account_dir/account.conf" ]; then
+	eab=$(acme_kv_get "$(tr '\n' ' ' < "$account_dir/account.conf")" EAB)
+fi
+if [ -z "$eab" ] || [ "$eab" = 'user' ]; then
+	rm -f "$account_dir"/account.conf* "$account_dir"/account.key*
+fi
+# The pre-validation value belongs to the removed account
+rm -f "$account_dir/eab.conf" "$account_dir/dcv.conf"
+rmdir "$account_dir" 2> /dev/null
+
+#----------------------------------------------------------#
+#                        Hestia                            #
+#----------------------------------------------------------#
+
+# Logging
+log_event "$OK" "$ARGUMENTS"
+
+exit

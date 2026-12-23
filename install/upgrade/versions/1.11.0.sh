@@ -166,3 +166,38 @@ if [[ "$FTP_SYSTEM" =~ proftpd ]] && [ -f /etc/apparmor.d/proftpd ]; then
 		add_proftpd_apparmor_rules --restart
 	) || true
 fi
+
+# Generic ACME support: install the CA registry (Let's Encrypt, ZeroSSL, Google
+# Trust Services) used by v-add-letsencrypt-domain / v-add-acme-domain. Existing
+# accounts ($USER_DATA/ssl/le.conf) are copied to the per CA layout the first
+# time they are used; the old files are left in place.
+if [ ! -s "$HESTIA/data/ssl/acme-ca.conf" ]; then
+	echo "[ * ] Installing the ACME certificate authority registry"
+	mkdir -p $HESTIA/data/ssl
+	chmod 750 $HESTIA/data/ssl
+	cp -f $HESTIA_COMMON_DIR/acme/acme-ca.conf $HESTIA/data/ssl/acme-ca.conf
+	chmod 600 $HESTIA/data/ssl/acme-ca.conf
+fi
+
+# LE_STAGING is replaced by a Let's Encrypt staging CA that test servers add
+# and make the default. Keep test servers that used staging on it.
+if [ "$LE_STAGING" = 'yes' ]; then
+	echo "[ * ] Replacing LE_STAGING with the letsencrypt-staging ACME CA"
+	# shellcheck source=/usr/local/hestia/func/acme.sh
+	source $HESTIA/func/acme.sh
+	if ! acme_ca_exists 'letsencrypt-staging'; then
+		ACME_CA_ID='letsencrypt-staging'
+		ACME_CA_NAME='Let’s Encrypt (staging)'
+		ACME_CA_DIRECTORY='https://acme-staging-v02.api.letsencrypt.org/directory'
+		ACME_CA_CAA='letsencrypt.org'
+		ACME_CA_EAB_REQUIRED='no'
+		ACME_CA_EAB_KID=''
+		ACME_CA_EAB_HMAC_KEY=''
+		ACME_CA_CA_BUNDLE=''
+		ACME_CA_PREFERRED_CHAIN=''
+		ACME_CA_ENABLED='no'
+		acme_ca_save
+	fi
+	$BIN/v-change-sys-config-value 'ACME_DEFAULT_CA' 'letsencrypt-staging'
+fi
+sed -i "/^LE_STAGING=/d" $HESTIA/conf/hestia.conf

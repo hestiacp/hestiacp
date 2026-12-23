@@ -1,0 +1,67 @@
+#!/bin/bash
+# info: delete ACME certificate authority
+# options: ID
+#
+# example: v-delete-sys-acme-ca step-ca
+#
+# This function deletes an ACME certificate authority. The server default CA,
+# Let's Encrypt and CAs still used by a web or mail domain can't be deleted.
+
+#----------------------------------------------------------#
+#                Variables & Functions                     #
+#----------------------------------------------------------#
+
+# Argument definition
+acme_ca=$1
+
+# Includes
+# shellcheck source=/etc/hestiacp/hestia.conf
+source /etc/hestiacp/hestia.conf
+# shellcheck source=/usr/local/hestia/func/main.sh
+source $HESTIA/func/main.sh
+# shellcheck source=/usr/local/hestia/func/acme.sh
+source $HESTIA/func/acme.sh
+# load config file
+source_conf "$HESTIA/conf/hestia.conf"
+
+#----------------------------------------------------------#
+#                    Verifications                         #
+#----------------------------------------------------------#
+
+check_args '1' "$#" 'ID'
+is_format_valid 'acme_ca'
+if ! acme_ca_exists "$acme_ca"; then
+	check_result "$E_NOTEXIST" "ACME CA $acme_ca doesn't exist"
+fi
+if [ "$acme_ca" = 'letsencrypt' ]; then
+	check_result "$E_FORBIDEN" "Let's Encrypt can't be deleted"
+fi
+if [ "$acme_ca" = "$(acme_default_ca)" ]; then
+	check_result "$E_INUSE" "ACME CA $acme_ca is the server default"
+fi
+in_use=$(grep -l "ACME_CA='$acme_ca'" $HESTIA/data/users/*/web.conf $HESTIA/data/users/*/mail.conf 2> /dev/null | head -n1)
+if [ -n "$in_use" ]; then
+	check_result "$E_INUSE" "ACME CA $acme_ca is used by domains of $(basename "$(dirname "$in_use")")"
+fi
+
+# Perform verification if read-only mode is enabled
+check_hestia_demo_mode
+
+#----------------------------------------------------------#
+#                       Action                             #
+#----------------------------------------------------------#
+
+acme_ca_delete "$acme_ca"
+
+# Accounts at this CA are of no use anymore
+rm -rf $HESTIA/data/users/*/ssl/acme/"$acme_ca"
+
+#----------------------------------------------------------#
+#                       Hestia                             #
+#----------------------------------------------------------#
+
+# Logging
+$BIN/v-log-action "system" "Info" "System" "ACME CA deleted (ID: $acme_ca)."
+log_event "$OK" "$ARGUMENTS"
+
+exit

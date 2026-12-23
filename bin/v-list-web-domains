@@ -84,6 +84,7 @@ foreach ($records as $record) {
         'SSL_HOME' => $record['SSL_HOME'] ?? '',
         'SSL_HTTP3' => ($record['SSL_HTTP3'] ?? '') !== '' ? $record['SSL_HTTP3'] : 'no',
         'LETSENCRYPT' => $record['LETSENCRYPT'] ?? '',
+        'ACME_CA' => $record['ACME_CA'] ?? '',
         'FTP_USER' => $record['FTP_USER'] ?? '',
         'FTP_PATH' => $record['FTP_PATH'] ?? '',
         'AUTH_USER' => $record['AUTH_USER'] ?? '',
@@ -121,6 +122,7 @@ plain_list() {
 	IFS=$'\n'
 	while read str; do
 		SSL_HTTP3=''
+		ACME_CA=''
 		parse_object_kv_list "$str"
 		# Set correct document root path
 		if [ ! -z "$CUSTOM_DOCROOT" ]; then
@@ -131,7 +133,7 @@ plain_list() {
 		echo -ne "$DOMAIN\t$IP\t$IP6\t$DOCROOT\t$U_DISK\t$U_BANDWIDTH\t$TPL\t"
 		echo -ne "$ALIAS\t$STATS\t$STATS_USER\t$SSL\t$SSL_HOME\t$LETSENCRYPT\t"
 		echo -ne "$FTP_USER\t$FTP_PATH\t$AUTH_USER\t$BACKEND\t$PROXY\t"
-		echo -e "$PROXY_EXT\t$SUSPENDED\t$TIME\t$DATE\t${SSL_HTTP3:-no}"
+		echo -e "$PROXY_EXT\t$SUSPENDED\t$TIME\t$DATE\t${SSL_HTTP3:-no}\t$ACME_CA"
 	done < <(cat $USER_DATA/web.conf)
 }
 
@@ -140,9 +142,10 @@ csv_list() {
 	IFS=$'\n'
 	echo -n "DOMAIN,IP,IP6,DOCROOT,U_DISK,U_BANDWIDTH,TPL,ALIAS,STATS,STATS_USER,"
 	echo -n "SSL,SSL_HOME,LETSENCRYPT,FTP_USER,FTP_PATH,AUTH_USER,BACKEND,PROXY,"
-	echo "PROXY_EXT,SUSPENDED,TIME,DATE,SSL_HTTP3"
+	echo "PROXY_EXT,SUSPENDED,TIME,DATE,SSL_HTTP3,ACME_CA"
 	while read str; do
 		SSL_HTTP3=''
+		ACME_CA=''
 		parse_object_kv_list "$str"
 		# Set correct document root path
 		if [ ! -z "$CUSTOM_DOCROOT" ]; then
@@ -153,7 +156,7 @@ csv_list() {
 		echo -n "$DOMAIN,$IP,$IP6,$DOCROOT,$U_DISK,$U_BANDWIDTH,$TPL,"
 		echo -n "\"$ALIAS\",$STATS,\"$STATS_USER\",$SSL,$SSL_HOME,$LETSENCRYPT,"
 		echo -n "\"$FTP_USER\",\"$FTP_PATH\",\"$AUTH_USER\",$BACKEND,$PROXY,"
-		echo "\"$PROXY_EXT\",$SUSPENDED,$TIME,$DATE,${SSL_HTTP3:-no}"
+		echo "\"$PROXY_EXT\",$SUSPENDED,$TIME,$DATE,${SSL_HTTP3:-no},$ACME_CA"
 	done < <(cat $USER_DATA/web.conf)
 }
 

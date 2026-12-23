@@ -1,0 +1,126 @@
+#!/bin/bash
+# info: register ACME user account
+# options: USER [CA] [EAB_KID] [EAB_HMAC_KEY]
+#
+# example: v-add-acme-user bob
+# example: v-add-acme-user bob zerossl
+# example: v-add-acme-user bob google kid-1234 c2VjcmV0
+# example: v-add-acme-user bob google kid-1234 /tmp/vstAbC123
+#
+# This function creates and registers the user's ACME account at a
+# certificate authority (Let's Encrypt by default, see v-list-sys-acme-ca).
+# EAB_KID and EAB_HMAC_KEY are External Account Binding credentials for this
+# user; without them the CA's server wide credentials are used. They are
+# stored once the CA accepted them, and replace the user's account at the CA.
+# Users not in the USERS list of the CA (v-change-sys-acme-ca) are refused.
+# EAB_HMAC_KEY can be passed in a temporary file, as passwords are, so it
+# isn't visible in the process list or the sudo log. It is never logged.
+
+#----------------------------------------------------------#
+#                Variables & Functions                     #
+#----------------------------------------------------------#
+
+# Argument definition
+user=$1
+acme_ca=$2
+eab_kid=$3
+eab_hmac_key=$4
+HIDE=4
+
+# Includes
+# shellcheck source=/etc/hestiacp/hestia.conf
+source /etc/hestiacp/hestia.conf
+# shellcheck source=/usr/local/hestia/func/main.sh
+source $HESTIA/func/main.sh
+# shellcheck source=/usr/local/hestia/func/acme.sh
+source $HESTIA/func/acme.sh
+# load config file
+source_conf "$HESTIA/conf/hestia.conf"
+
+#----------------------------------------------------------#
+#                    Verifications                         #
+#----------------------------------------------------------#
+
+check_args '1' "$#" 'USER [CA] [EAB_KID] [EAB_HMAC_KEY]'
+is_format_valid 'user' 'acme_ca'
+is_object_valid 'user' 'USER' "$user"
+# HMAC key in a temporary file
+if [[ "$eab_hmac_key" == /tmp/* ]]; then
+	is_secret_file "$eab_hmac_key" || check_result "$E_INVALID" "Invalid EAB_HMAC_KEY file"
+	eab_hmac_key=$(head -n1 "$eab_hmac_key")
+fi
+if [ -n "$eab_kid" ] && ! [[ "$eab_kid" =~ ^[[:alnum:]._:/+=-]{1,256}$ ]]; then
+	check_result "$E_INVALID" "invalid EAB_KID format"
+fi
+if [ -n "$eab_hmac_key" ] && ! [[ "$eab_hmac_key" =~ ^[[:alnum:]_+/=-]{1,512}$ ]]; then
+	check_result "$E_INVALID" "invalid EAB_HMAC_KEY format"
+fi
+if [ -n "$eab_kid" ] && [ -z "$eab_hmac_key" ]; then
+	check_result "$E_ARGS" "EAB_HMAC_KEY is required with EAB_KID"
+fi
+
+acme_ca=$(acme_resolve_ca "$acme_ca")
+if ! acme_ca_load "$acme_ca"; then
+	check_result "$E_NOTEXIST" "ACME CA $acme_ca doesn't exist"
+fi
+if ! acme_ca_allowed "$user"; then
+	check_result "$E_FORBIDEN" "user $user may not use ACME CA $acme_ca"
+fi
+
+# Reuse the Let's Encrypt account of Hestia 1.10 and older ($USER_DATA/ssl/le.conf)
+acme_account_migrate_legacy "$user"
+
+# Account already registered
+if acme_account_load "$user" && [ -z "$eab_kid" ]; then
+	exit
+fi
+
+# Perform verification if read-only mode is enabled
+check_hestia_demo_mode
+
+#----------------------------------------------------------#
+#                       Action                             #
+#----------------------------------------------------------#
+
+email=$(get_user_value '$CONTACT')
+
+# New per user EAB credentials: register a new account with a new key, as the
+# CA returns the existing account for a known key. The old account is put
+# back when the registration fails.
+account_dir=$(acme_account_dir "$user" "$acme_ca")
+if [ -n "$eab_kid" ]; then
+	mkdir -p "$account_dir"
+	chmod 700 "$(dirname "$account_dir")" "$account_dir"
+	for f in account.conf account.key; do
+		[ -e "$account_dir/$f" ] && mv -f "$account_dir/$f" "$account_dir/$f.old"
+	done
+fi
+
+if ! acme_account_register "$user" "$email" "$eab_kid" "$eab_hmac_key"; then
+	if [ -n "$eab_kid" ]; then
+		rm -f "$account_dir/account.conf" "$account_dir/account.key"
+		for f in account.conf account.key; do
+			[ -e "$account_dir/$f.old" ] && mv -f "$account_dir/$f.old" "$account_dir/$f"
+		done
+	fi
+	check_result "$E_CONNECT" "$ACME_ERROR"
+fi
+
+# Store per user EAB credentials for later registrations
+if [ -n "$eab_kid" ]; then
+	rm -f "$account_dir/account.conf.old" "$account_dir/account.key.old"
+	(
+		umask 077
+		echo "EAB_KID='$eab_kid'" > "$account_dir/eab.conf"
+		echo "EAB_HMAC_KEY='$eab_hmac_key'" >> "$account_dir/eab.conf"
+	)
+fi
+
+#----------------------------------------------------------#
+#                        Hestia                            #
+#----------------------------------------------------------#
+
+# Logging
+log_event "$OK" "$ARGUMENTS"
+
+exit

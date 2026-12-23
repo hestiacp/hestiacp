@@ -25,6 +25,8 @@ source $HESTIA/func/domain.sh
 source $HESTIA/func/db.sh
 # shellcheck source=/usr/local/hestia/func/backup.sh
 source $HESTIA/func/backup.sh
+# shellcheck source=/usr/local/hestia/func/acme.sh
+source $HESTIA/func/acme.sh
 # load config file
 source_conf "$HESTIA/conf/hestia.conf"
 
@@ -210,6 +212,8 @@ mkdir $tmpdir/hestia
 echo -e "$(date "+%F %T") $user.conf" | tee -a $BACKUP/$user.log
 cp -r $USER_DATA/user.conf $tmpdir/hestia/
 cp -r $USER_DATA/ssl $tmpdir/hestia/
+# ACME accounts bound to the server's EAB credentials stay on the server
+acme_backup_strip_accounts "$tmpdir/hestia/ssl"
 
 if [ -e "$USER_DATA/stats.log" ]; then
 	echo -e "$(date "+%F %T") stats.log" | tee -a $BACKUP/$user.log

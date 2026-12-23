@@ -2936,6 +2936,62 @@ function delete_http3_firewall_rules() {
     refute_output
 }
 
+# Records for web aliases go into a zone the user already hosts, also when the
+# zone is a short domain (6 characters or less was taken for a public suffix)
+@test "DNS: Web alias records in a short zone" {
+    run v-add-dns-domain $user hx.lc 198.18.0.125
+    assert_success
+
+    run v-add-dns-on-web-alias $user '*.hx.lc' 198.18.0.125 no
+    assert_success
+    run v-add-dns-on-web-alias $user shop.hx.lc 198.18.0.125 no
+    assert_success
+    run v-add-dns-on-web-alias $user a.b.hx.lc 198.18.0.125 no
+    assert_success
+
+    # No zone is added for the alias itself
+    assert_file_not_exist "$HESTIA/data/users/$user/dns/*.hx.lc.conf"
+    assert_file_not_exist $HESTIA/data/users/$user/dns/shop.hx.lc.conf
+    records=$(v-list-dns-records $user hx.lc json | jq -r '.[] | select(.TYPE == "A") | .RECORD')
+    for record in '*' shop a.b; do
+        run grep -qxF -- "$record" <<< "$records"
+        assert_success
+    done
+}
+
+@test "DNS: Web alias record is added once" {
+    run v-add-dns-on-web-alias $user '*.hx.lc' 198.18.0.125 no
+    assert_success
+    run bash -c "v-list-dns-records $user hx.lc json | jq '[.[] | select(.RECORD == \"*\")] | length'"
+    assert_output '1'
+
+    run v-delete-dns-domain $user hx.lc
+    assert_success
+}
+
+# Without a hosted zone, the zone is the registrable domain from the public
+# suffix list
+@test "DNS: Web alias under a public suffix adds the registrable domain" {
+    run v-add-dns-on-web-alias $user shop.alias-5285.co.uk 198.18.0.125 no
+    assert_success
+    assert_file_exist $HESTIA/data/users/$user/dns/alias-5285.co.uk.conf
+    assert_file_not_exist $HESTIA/data/users/$user/dns/co.uk.conf
+    run bash -c "v-list-dns-records $user alias-5285.co.uk json | jq -r '.[] | select(.RECORD == \"shop\") | .TYPE'"
+    assert_output 'A'
+
+    run v-delete-dns-domain $user alias-5285.co.uk
+    assert_success
+}
+
+@test "DNS: Web alias that is a registrable domain adds its own zone" {
+    run v-add-dns-on-web-alias $user alias-5285.com 198.18.0.125 no
+    assert_success
+    assert_file_exist $HESTIA/data/users/$user/dns/alias-5285.com.conf
+
+    run v-delete-dns-domain $user alias-5285.com
+    assert_success
+}
+
 #----------------------------------------------------------#
 #                         MAIL                             #
 #----------------------------------------------------------#

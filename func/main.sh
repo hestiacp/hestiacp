@@ -123,7 +123,6 @@ HESTIA_THEMES="$HESTIA/web/css/themes"
 HESTIA_THEMES_CUSTOM="$HESTIA/web/css/themes/custom"
 SCRIPT="$(basename $0)"
 CHECK_RESULT_CALLBACK=""
-LE_STAGING='no'
 
 # Return codes
 OK=0
@@ -2023,6 +2022,13 @@ is_hash_format_valid() {
 	fi
 }
 
+# ACME certificate authority id validator
+is_acme_ca_format_valid() {
+	if ! [[ "$1" =~ ^[a-z0-9][a-z0-9._-]{0,62}[a-z0-9]$ ]]; then
+		check_result "$E_INVALID" "invalid ACME CA format :: $1"
+	fi
+}
+
 # Certificates Key Algorithm validator
 is_key_algo_format_valid() {
 	if ! [[ "$1" =~ ^(rsa|ecdsa-256|ecdsa-384)$ ]]; then
@@ -2095,6 +2101,7 @@ is_format_valid() {
 		if [ -n "$arg" ]; then
 			case $arg_name in
 				access_key_id) is_access_key_id_format_valid "$arg" "$arg_name" ;;
+				acme_ca) is_acme_ca_format_valid "$arg" ;;
 				account) is_localpart_format_valid "$arg" "$arg_name" '64' ;;
 				action) is_fw_action_format_valid "$arg" ;;
 				active) is_boolean_format_valid "$arg" 'active' ;;

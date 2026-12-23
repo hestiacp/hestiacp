@@ -301,6 +301,9 @@ $v_ssl_signature = $ssl_str["HESTIA"]["SIGNATURE"];
 $v_ssl_pub_key = $ssl_str["HESTIA"]["PUB_KEY"];
 $v_ssl_issuer = $ssl_str["HESTIA"]["ISSUER"];
 
+// ACME certificate authorities
+$v_acme_cas = acme_ca_list();
+
 // Check POST request
 if (!empty($_POST["save"])) {
 	$require_refresh = false;
@@ -1924,6 +1927,133 @@ if (!empty($_POST["save"])) {
 				$v_login_style = $_POST["v_login_style"];
 			}
 			$v_security_adv = "yes";
+		}
+	}
+
+	// Update ACME certificate authorities
+	if (empty($_SESSION["error_msg"]) && isset($_POST["v_acme"]) && is_array($_POST["v_acme"])) {
+		$acme_changed = false;
+		foreach ($_POST["v_acme"] as $ca_id => $ca_post) {
+			if (!is_array($ca_post) || !array_key_exists($ca_id, $v_acme_cas)) {
+				continue;
+			}
+			$ca = $v_acme_cas[$ca_id];
+			// Delete
+			if (!empty($ca_post["delete"])) {
+				exec(
+					HESTIA_CMD . "v-delete-sys-acme-ca " . quoteshellarg($ca_id),
+					$output,
+					$return_var,
+				);
+				check_return_code($return_var, $output);
+				unset($output);
+				$acme_changed = true;
+				continue;
+			}
+			$settings = [
+				"ENABLED" => !empty($ca_post["enabled"]) ? "yes" : "no",
+				"CAA" => strtolower(trim($ca_post["caa"] ?? "")),
+				"EAB_KID" => trim($ca_post["eab_kid"] ?? ""),
+				"PREFERRED_CHAIN" => trim($ca_post["preferred_chain"] ?? ""),
+				"CA_BUNDLE" => trim($ca_post["ca_bundle"] ?? ""),
+				// Type first: name and value are checked against the type
+				"DCV_TYPE" => strtoupper(trim($ca_post["dcv_type"] ?? "CNAME")),
+				"DCV_NAME" => trim($ca_post["dcv_name"] ?? ""),
+				"DCV_VALUE" => trim($ca_post["dcv_value"] ?? ""),
+				"USER_EAB" => !empty($ca_post["user_eab"]) ? "yes" : "no",
+				"DNS_PERSIST" => !empty($ca_post["dns_persist"]) ? "yes" : "no",
+				// Same form as v-change-sys-acme-ca stores: sorted, comma separated
+				"USERS" => acme_normalize_users($ca_post["users"] ?? ""),
+			];
+			// The HMAC key is never shown: an empty field keeps the stored one
+			if (trim($ca_post["eab_hmac_key"] ?? "") !== "") {
+				$settings["EAB_HMAC_KEY"] = trim($ca_post["eab_hmac_key"]);
+			} elseif ($settings["EAB_KID"] === "" && $ca["EAB_CONFIGURED"] == "yes") {
+				$settings["EAB_HMAC_KEY"] = "";
+			}
+			foreach ($settings as $key => $value) {
+				$current = $key == "EAB_HMAC_KEY" ? null : $ca[$key] ?? "";
+				if ($value === $current || !empty($_SESSION["error_msg"])) {
+					continue;
+				}
+				// The HMAC key is passed in a file, so it isn't in the logs
+				$value_file = null;
+				if ($key == "EAB_HMAC_KEY" && $value !== "") {
+					$value_file = tempnam("/tmp", "vst");
+					file_put_contents($value_file, $value . "\n");
+				}
+				exec(
+					HESTIA_CMD .
+						"v-change-sys-acme-ca " .
+						quoteshellarg($ca_id) .
+						" " .
+						quoteshellarg($key) .
+						" " .
+						quoteshellarg($value_file ?? $value),
+					$output,
+					$return_var,
+				);
+				if ($value_file !== null) {
+					unlink($value_file);
+				}
+				check_return_code($return_var, $output);
+				unset($output);
+				$acme_changed = true;
+			}
+		}
+
+		// Add a custom CA
+		if (empty($_SESSION["error_msg"]) && !empty($_POST["v_acme_new_id"])) {
+			exec(
+				HESTIA_CMD .
+					"v-add-sys-acme-ca " .
+					quoteshellarg(trim($_POST["v_acme_new_id"])) .
+					" " .
+					quoteshellarg(trim($_POST["v_acme_new_name"] ?? "")) .
+					" " .
+					quoteshellarg(trim($_POST["v_acme_new_directory"] ?? "")) .
+					" " .
+					quoteshellarg(trim($_POST["v_acme_new_caa"] ?? "")) .
+					" " .
+					quoteshellarg(!empty($_POST["v_acme_new_eab_required"]) ? "yes" : "no") .
+					" " .
+					quoteshellarg(trim($_POST["v_acme_new_ca_bundle"] ?? "")),
+				$output,
+				$return_var,
+			);
+			check_return_code($return_var, $output);
+			unset($output);
+			$acme_changed = true;
+		}
+
+		// Default CA
+		$acme_default = "";
+		foreach ($v_acme_cas as $ca_id => $ca) {
+			if ($ca["DEFAULT"] == "yes") {
+				$acme_default = $ca_id;
+			}
+		}
+		if (
+			empty($_SESSION["error_msg"]) &&
+			!empty($_POST["v_acme_default_ca"]) &&
+			$_POST["v_acme_default_ca"] !== $acme_default
+		) {
+			exec(
+				HESTIA_CMD .
+					"v-change-sys-acme-default-ca " .
+					quoteshellarg($_POST["v_acme_default_ca"]),
+				$output,
+				$return_var,
+			);
+			check_return_code($return_var, $output);
+			unset($output);
+			$acme_changed = true;
+		}
+
+		if ($acme_changed) {
+			exec(HESTIA_CMD . "v-list-sys-acme-ca json", $output, $return_var);
+			$v_acme_cas = json_decode(implode("", $output), true) ?: [];
+			unset($output);
 		}
 	}
 

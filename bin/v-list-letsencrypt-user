@@ -1,10 +1,14 @@
 #!/bin/bash
 # info: list letsencrypt key
-# options: USER [FORMAT]
+# options: USER [FORMAT] [CA]
 #
 # example: v-list-letsencrypt-user admin
 #
-# This function for obtaining the letsencrypt key thumbprint
+# This function lists the user's Let's Encrypt ACME account in the same form
+# as Hestia 1.10 and older: EMAIL, EXPONENT, MODULUS, THUMB and KID. CA is
+# the ACME CA (default letsencrypt, or letsencrypt-staging when that is the
+# server default). Deprecated: use v-list-acme-user, which lists the accounts
+# at every CA.
 
 #----------------------------------------------------------#
 #                Variables & Functions                     #
@@ -13,26 +17,23 @@
 # Argument definition
 user=$1
 format=${2-shell}
+acme_ca=$3
 
 # Includes
 # shellcheck source=/etc/hestiacp/hestia.conf
 source /etc/hestiacp/hestia.conf
 # shellcheck source=/usr/local/hestia/func/main.sh
 source $HESTIA/func/main.sh
+# shellcheck source=/usr/local/hestia/func/acme.sh
+source $HESTIA/func/acme.sh
 # load config file
 source_conf "$HESTIA/conf/hestia.conf"
 
 # JSON list function
 json_list() {
-	echo '{'
-	echo '    "'$user'": {
-        "EMAIL": "'$EMAIL'",
-        "EXPONENT": "'$EXPONENT'",
-        "MODULUS": "'$MODULUS'",
-        "THUMB": "'$THUMB'",
-        "KID": "'$KID'"
-    }'
-	echo '}'
+	jq -n --arg user "$user" --arg email "$EMAIL" --arg exponent "$EXPONENT" \
+		--arg modulus "$MODULUS" --arg thumb "$THUMB" --arg kid "$KID" \
+		'{($user): {EMAIL: $email, EXPONENT: $exponent, MODULUS: $modulus, THUMB: $thumb, KID: $kid}}'
 }
 
 # SHELL list function
@@ -60,10 +61,20 @@ csv_list() {
 #                    Verifications                         #
 #----------------------------------------------------------#
 
-check_args '1' "$#" 'USER [FORMAT]'
-is_format_valid 'user'
+check_args '1' "$#" 'USER [FORMAT] [CA]'
+is_format_valid 'user' 'format' 'acme_ca'
 is_object_valid 'user' 'USER' "$user"
-if [ ! -e "$USER_DATA/ssl/le.conf" ]; then
+
+# LE_STAGING of Hestia 1.10 became the letsencrypt-staging default CA
+[ -z "$acme_ca" ] && acme_ca=$(acme_legacy_ca)
+if ! acme_ca_load "$acme_ca"; then
+	check_result "$E_NOTEXIST" "ACME CA $acme_ca doesn't exist"
+fi
+
+# Accounts registered by Hestia 1.10 and older
+acme_account_migrate_legacy "$user"
+
+if ! acme_account_load "$user"; then
 	check_result "$E_NOTEXIST" "LetsEncrypt user account doesn't exist"
 fi
 
@@ -71,8 +82,11 @@ fi
 #                       Action                             #
 #----------------------------------------------------------#
 
-# load config file
-source_conf "$USER_DATA/ssl/le.conf"
+EMAIL=$ACME_ACCOUNT_EMAIL
+EXPONENT=$ACME_JWK_E
+MODULUS=$ACME_JWK_N
+THUMB=$ACME_THUMB
+KID=$ACME_KID
 
 # Listing data
 case $format in

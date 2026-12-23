@@ -20,6 +20,8 @@ All notable changes to this project will be documented in this file.
 
 - Remove the `wordpress-http3`, `wordpress-disable-xmlrpc-http3` and `wordpress_mu_subdir-http3` templates from new installations. Use the matching template without `-http3` with the HTTP/3 option instead. Existing servers keep their copies, which are no longer updated
 - Use ECDSA P-384 (`ecdsa-384`) as the recommended and default key type for new Let's Encrypt and self-signed certificates, instead of ECDSA P-256. Existing certificates keep their key type when they are renewed or reissued
+- Warn about mailboxes with an old MD5 password, mostly set with Hestia 1.5 or older, when restoring a backup and in the Debian 13 and Ubuntu 26.04 migration scripts. Dovecot 2.4 refuses these passwords by default, so the mailboxes may not be able to log in there
+- Don't fall back to an MD5 hash for new mailbox passwords. `v-add-mail-account` and `v-change-mail-account-password` now stop with an error when `doveadm` can create neither a bcrypt nor an Argon2id hash. On servers without Dovecot, they use SHA512-CRYPT
 
 ### Bugfixes
 
@@ -32,6 +34,7 @@ All notable changes to this project will be documented in this file.
 - Don't print a `sed` error in `v-delete-firewall-chain` when no IP address has been banned yet #5808
 - Restore the phpMyAdmin access restriction (`PMA_RESTRICT_ACCESS`) in `v-add-sys-pma-sso`. Disabling and enabling Single Sign-On again, as upgrades do, removed the restriction while it was still shown as enabled
 - Match domain names literally. A dot matched any character, so deleting, renaming or moving `a.b.com` also removed or changed `a-b.com` of the same user, excluding `a-b.com` from backups also excluded `a.b.com`, and settings of the wrong domain could be read
+- Don't store a trailing slash in custom document and PHP roots, and remove it from existing values when generating the PHP-FPM pool. Custom document roots with a PHP root produced paths like `public_html//tmp` and `public_html/:` #6185
 
 ## [1.10.11] - Service Release
 

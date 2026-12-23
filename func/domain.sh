@@ -1635,3 +1635,42 @@ open_http3_firewall_port() {
 	read -r address port < <(get_nginx_ssl_listen "$4") || return 0
 	add_http3_firewall_rule "$port"
 }
+
+# List the mailboxes with an MD5 password hash.
+# Usage: list_md5_mail_accounts [USER DOMAIN...], all mailboxes without arguments
+# Reads the mail configuration, as /etc/exim4/domains/*/passwd does not have the
+# hash of suspended accounts. Passwords imported from another panel can have an
+# MD5 hash ($1$) labeled as {SHA512-CRYPT}
+list_md5_mail_accounts() {
+	[ "$#" -gt 0 ] || set -- '*' '*'
+	local user="$1" domain
+	shift
+	for domain in "$@"; do
+		grep -HsE " MD5='(\{MD5(-CRYPT)?\}|(\{[^}']*\})?\\\$1\\\$)" "$HESTIA"/data/users/$user/mail/$domain.conf
+	done | sed -nE "s|^.*/mail/([^/]+)\.conf:ACCOUNT='([^'<>&[:cntrl:]]+)'.*|\2@\1|p"
+}
+
+# Warn about mailboxes with an MD5 password hash. For the restored domains of a user,
+# the administrator also gets a notification in the panel
+# Usage: warn_md5_mail_accounts [USER DOMAIN...]
+warn_md5_mail_accounts() {
+	local accounts notice more
+	local text="Change these passwords. Dovecot 2.4 (Debian 13 and Ubuntu 26.04) refuses them by default, so these mailboxes may not be able to log in there."
+	local url="https://hestiacp.com/docs/server-administration/email.html#mailboxes-with-an-old-md5-password"
+
+	accounts=$(list_md5_mail_accounts "$@")
+	[ -n "$accounts" ] || return 0
+
+	echo "[ ! ] Warning: these mailboxes have a weak MD5 password hash:"
+	sed 's/^/      - /' <<< "$accounts"
+	echo "      $text"
+	echo "      More info: $url"
+
+	[ -n "$1" ] || return 0
+	# Notifications are limited to 4000 characters
+	notice=$(head -n 20 <<< "$accounts")
+	more=$(($(wc -l <<< "$accounts") - 20))
+	[ "$more" -le 0 ] || notice+=$'\n'"and $more more"
+	"$BIN/v-add-user-notification" "$ROOT_USER" "Mailboxes with a weak password" "<p>These mailboxes have a weak MD5 password hash:</p><p><code>${notice//$'\n'/<br>}</code></p><p>$text</p><p><a href=\"$url\" target=\"_blank\">More info</a></p>" > /dev/null 2>&1
+	return 0
+}

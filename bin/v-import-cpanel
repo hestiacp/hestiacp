@@ -14,6 +14,8 @@
 
 # shellcheck source=/usr/local/hestia/func/main.sh
 source $HESTIA/func/main.sh
+# shellcheck source=/usr/local/hestia/func/domain.sh
+source $HESTIA/func/domain.sh
 # shellcheck source=/etc/hestiacp/hestia.conf
 source /etc/hestiacp/hestia.conf
 # load config file
@@ -386,6 +388,7 @@ for folder in *; do
 			done
 			cd ..
 			$BIN/v-rebuild-mail-domain $new_user $folder
+			warn_md5_mail_accounts "$new_user" "$folder"
 		fi
 	fi
 done

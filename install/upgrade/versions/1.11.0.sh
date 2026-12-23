@@ -174,3 +174,11 @@ for web_apps_conf in "$HESTIA"/data/packages/*.pkg "$HESTIA"/data/users/*/user.c
 done
 unset web_apps_conf
 add_upgrade_message "Web apps: web domains can now run Node.js, Python and other applications. The feature is off for existing packages. To allow it, set the Web Apps limit in the package settings."
+
+# Ensure ProFTPD AppArmor local rules allow listing ~/web and capability chown (#6047)
+if [[ "$FTP_SYSTEM" =~ proftpd ]] && [ -f /etc/apparmor.d/proftpd ]; then
+	(
+		source "$HESTIA/func/syshealth.sh"
+		add_proftpd_apparmor_rules --restart
+	) || true
+fi

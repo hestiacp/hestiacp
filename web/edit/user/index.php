@@ -411,9 +411,8 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 			if ($_GET["user"] == $_SESSION["user"]) {
 				unset($_SESSION["language"]);
 				$_SESSION["language"] = $_POST["v_language"];
+				// Reload in the new language at the end, after the rest of the form is saved
 				$refresh = $_SERVER["REQUEST_URI"];
-				header("Location: $refresh");
-				exit();
 			}
 		}
 		unset($output);
@@ -570,6 +569,11 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 	// Set success message
 	if (empty($_SESSION["error_msg"])) {
 		$_SESSION["ok_msg"] = _("Changes have been saved.");
+	}
+
+	if (!empty($refresh)) {
+		header("Location: $refresh");
+		exit();
 	}
 }
 

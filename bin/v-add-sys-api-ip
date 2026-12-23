@@ -27,6 +27,10 @@ source_conf "$HESTIA/conf/hestia.conf"
 check_args '1' "$#" 'IP'
 is_format_valid 'ip46'
 
+if [ "$API_ALLOWED_IP" = "allow-all" ]; then
+	check_result "$E_INVALID" "API_ALLOWED_IP is set to allow-all, which can not be combined with other IP addresses"
+fi
+
 # Perform verification if read-only mode is enabled
 check_hestia_demo_mode
 

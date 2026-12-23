@@ -1628,7 +1628,15 @@ if (!empty($_POST["save"])) {
 						$ips[] = trim($ip);
 					}
 				}
-				if (implode(",", $ips) != $_SESSION["API_ALLOWED_IP"]) {
+				if (in_array("allow-all", $ips) && count($ips) > 1) {
+					$_SESSION["error_msg"] = _(
+						"allow-all can not be combined with other IP addresses. Remove the other IP addresses or remove allow-all.",
+					);
+				}
+				if (
+					empty($_SESSION["error_msg"]) &&
+					implode(",", $ips) != $_SESSION["API_ALLOWED_IP"]
+				) {
 					exec(
 						HESTIA_CMD .
 							"v-change-sys-config-value API_ALLOWED_IP " .

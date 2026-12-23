@@ -120,14 +120,14 @@ else
 			fi
 			CUSTOM_DOCROOT="$real_target_directory"
 			if [ -n "$php" ]; then
-				custom_phproot="${target_domain_directory}/public_html/"
+				custom_phproot="${target_domain_directory}/public_html"
 			else
 				custom_phproot="$real_target_directory"
 			fi
 		fi
 	else
-		CUSTOM_DOCROOT="${target_domain_directory}/public_html/"
-		custom_phproot="${target_domain_directory}/public_html/"
+		CUSTOM_DOCROOT="${target_domain_directory}/public_html"
+		custom_phproot="${target_domain_directory}/public_html"
 	fi
 
 	add_object_key 'web' 'DOMAIN' "$domain" 'CUSTOM_DOCROOT' 'IP6'

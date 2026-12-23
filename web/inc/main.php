@@ -722,11 +722,17 @@ function acme_normalize_users($users) {
 }
 
 /**
- * Validated CA from the form: an id from acme_ca_choices() or "" for the default
+ * Validated CA from the form: an id from acme_ca_choices(). "Server default"
+ * ("") is returned as the id of the default CA: v-add-acme-domain stores that
+ * id on the domain, so comparing it with ACME_CA doesn't see a change (and
+ * request a new certificate) when the domain already uses the default CA.
  */
 function acme_ca_from_post($current = "", $user = "") {
 	$ca = trim($_POST["v_acme_ca"] ?? $current);
-	return array_key_exists($ca, acme_ca_choices($current, $user)) ? $ca : $current;
+	if (!array_key_exists($ca, acme_ca_choices($current, $user))) {
+		$ca = $current;
+	}
+	return $ca === "" ? acme_default_ca() : $ca;
 }
 
 /**

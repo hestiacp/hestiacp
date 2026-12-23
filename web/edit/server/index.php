@@ -1976,6 +1976,12 @@ if (!empty($_POST["save"])) {
 				if ($value === $current || !empty($_SESSION["error_msg"])) {
 					continue;
 				}
+				// The HMAC key is passed in a file, so it isn't in the logs
+				$value_file = null;
+				if ($key == "EAB_HMAC_KEY" && $value !== "") {
+					$value_file = tempnam("/tmp", "vst");
+					file_put_contents($value_file, $value . "\n");
+				}
 				exec(
 					HESTIA_CMD .
 						"v-change-sys-acme-ca " .
@@ -1983,10 +1989,13 @@ if (!empty($_POST["save"])) {
 						" " .
 						quoteshellarg($key) .
 						" " .
-						quoteshellarg($value),
+						quoteshellarg($value_file ?? $value),
 					$output,
 					$return_var,
 				);
+				if ($value_file !== null) {
+					unlink($value_file);
+				}
 				check_return_code($return_var, $output);
 				unset($output);
 				$acme_changed = true;

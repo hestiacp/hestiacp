@@ -5,6 +5,7 @@
 # example: v-add-acme-user bob
 # example: v-add-acme-user bob zerossl
 # example: v-add-acme-user bob google kid-1234 c2VjcmV0
+# example: v-add-acme-user bob google kid-1234 /tmp/vstAbC123
 #
 # This function creates and registers the user's ACME account at a
 # certificate authority (Let's Encrypt by default, see v-list-sys-acme-ca).
@@ -12,6 +13,8 @@
 # user; without them the CA's server wide credentials are used. They are
 # stored once the CA accepted them, and replace the user's account at the CA.
 # Users not in the USERS list of the CA (v-change-sys-acme-ca) are refused.
+# EAB_HMAC_KEY can be passed in a temporary file, as passwords are, so it
+# isn't visible in the process list or the sudo log. It is never logged.
 
 #----------------------------------------------------------#
 #                Variables & Functions                     #
@@ -22,6 +25,7 @@ user=$1
 acme_ca=$2
 eab_kid=$3
 eab_hmac_key=$4
+HIDE=4
 
 # Includes
 # shellcheck source=/etc/hestiacp/hestia.conf
@@ -40,6 +44,11 @@ source_conf "$HESTIA/conf/hestia.conf"
 check_args '1' "$#" 'USER [CA] [EAB_KID] [EAB_HMAC_KEY]'
 is_format_valid 'user' 'acme_ca'
 is_object_valid 'user' 'USER' "$user"
+# HMAC key in a temporary file
+if [[ "$eab_hmac_key" == /tmp/* ]]; then
+	is_secret_file "$eab_hmac_key" || check_result "$E_INVALID" "Invalid EAB_HMAC_KEY file"
+	eab_hmac_key=$(head -n1 "$eab_hmac_key")
+fi
 if [ -n "$eab_kid" ] && ! [[ "$eab_kid" =~ ^[[:alnum:]._:/+=-]{1,256}$ ]]; then
 	check_result "$E_INVALID" "invalid EAB_KID format"
 fi

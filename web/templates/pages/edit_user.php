@@ -272,7 +272,7 @@
 						<label for="v_acme_eab_<?= tohtml($ca_id) ?>_hmac_key" class="form-label">
 							<?= tohtml( _("EAB HMAC Key")) ?>
 							<?php if (($ca["USER_EAB_CONFIGURED"] ?? "no") == "yes") { ?>
-								<span class="optional">(<?= tohtml( _("set, leave empty to keep")) ?>)</span>
+								<span class="optional">(<?= tohtml( _("set, leave empty to keep, empty both fields to remove")) ?>)</span>
 							<?php } ?>
 						</label>
 						<input type="password" class="form-control" name="v_acme_eab[<?= tohtml($ca_id) ?>][hmac_key]" id="v_acme_eab_<?= tohtml($ca_id) ?>_hmac_key" value="" autocomplete="new-password">

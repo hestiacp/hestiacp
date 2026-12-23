@@ -155,7 +155,8 @@ jobs:
             -e PEBBLE_VA_ALWAYS_VALID=1 \
             -e PEBBLE_ALTERNATE_ROOTS=1 \
             -v "${GITHUB_WORKSPACE}/test/pebble:/cfg:ro" \
-            ghcr.io/letsencrypt/pebble:latest -config /cfg/pebble-config.json
+            ghcr.io/letsencrypt/pebble:2.10.3@sha256:0c81f05db371f436c97fb894bd6d2ab8fc9c8e2ce40f8bef8a8e15941bcd75ef \
+            -config /cfg/pebble-config.json
           docker cp pebble:/test/certs/pebble.minica.pem /tmp/pebble.minica.pem
           docker cp /tmp/pebble.minica.pem hestia-ci:/etc/ssl/pebble.minica.pem
 

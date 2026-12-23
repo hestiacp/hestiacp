@@ -2263,11 +2263,6 @@ msgstr ""
 msgid "Aliases"
 msgstr ""
 
-#: ../../web/templates/pages/edit_web.php:63
-msgid ""
-"If the aliases changes, Let's Encrypt will obtain a new SSL certificate."
-msgstr ""
-
 #: ../../web/templates/pages/edit_web.php:79
 msgid "Web Statistics"
 msgstr ""
@@ -2301,11 +2296,6 @@ msgstr ""
 #: ../../web/templates/pages/edit_web.php:167
 #: ../../web/templates/pages/edit_mail.php:99
 msgid "Enable SSL for this domain"
-msgstr ""
-
-#: ../../web/templates/pages/edit_web.php:174
-#: ../../web/templates/pages/edit_mail.php:106
-msgid "Use Let's Encrypt to obtain SSL certificate"
 msgstr ""
 
 #: ../../web/templates/pages/edit_web.php:180
@@ -4084,13 +4074,6 @@ msgstr ""
 msgid "DKIM Support"
 msgstr ""
 
-#: ../../web/templates/pages/edit_mail.php:113
-#, php-format
-msgid ""
-"To enable Let's Encrypt SSL, ensure that DNS records exist for mail.%s and "
-"%s!"
-msgstr ""
-
 #: ../../web/templates/pages/edit_mail.php:174
 #: ../../web/templates/pages/add_mail.php:100
 msgid "SMTP Relay"
@@ -5108,6 +5091,7 @@ msgstr ""
 
 #: ../../web/templates/pages/edit_mail.php:134
 msgid "Enable HTTP/3 (QUIC) for webmail"
+msgstr ""
 
 #: ../../web/templates/pages/list_firewall.php:20
 msgid "IPv6 Firewall"
@@ -5145,4 +5129,203 @@ msgstr ""
 
 #: ../../web/add/ip/index.php:32 ../../web/templates/pages/add_ip.php:39
 msgid "Netmask / Prefix Length"
+msgstr ""
+
+#: ../../web/templates/pages/edit_server.php:1097
+msgid "ACME Certificate Authorities"
+msgstr ""
+
+#: ../../web/templates/pages/edit_server.php:1257
+msgid "ACME Directory URL"
+msgstr ""
+
+#: ../../web/templates/pages/edit_server.php:1245
+msgid "Add Certificate Authority"
+msgstr ""
+
+#: ../../web/templates/pages/edit_server.php:1140
+msgid "Allowed Users"
+msgstr ""
+
+#: ../../web/templates/pages/edit_server.php:1191
+#: ../../web/templates/pages/edit_server.php:1272
+msgid "CA Bundle"
+msgstr ""
+
+#: ../../web/templates/pages/edit_server.php:1156
+#: ../../web/templates/pages/edit_server.php:1262
+msgid "CAA Domain"
+msgstr ""
+
+#: ../../web/templates/pages/edit_web.php:228
+#: ../../web/templates/pages/edit_mail.php:138
+msgid "Certificate Authority"
+msgstr ""
+
+#: ../../web/templates/pages/edit_server.php:1099
+msgid ""
+"Certificate authorities that issue automatic SSL certificates for web and "
+"mail domains. Enabled authorities can be chosen per domain."
+msgstr ""
+
+#: ../../web/templates/pages/edit_server.php:1103
+msgid "Default Certificate Authority"
+msgstr ""
+
+#: ../../web/templates/pages/edit_server.php:1236
+msgid "Delete this authority"
+msgstr ""
+
+#: ../../web/templates/pages/edit_server.php:1175
+#: ../../web/templates/pages/edit_user.php:273
+msgid "EAB HMAC Key"
+msgstr ""
+
+#: ../../web/templates/pages/edit_server.php:1166
+#: ../../web/templates/pages/edit_user.php:267
+msgid "EAB Key ID"
+msgstr ""
+
+#: ../../web/edit/user/index.php:619
+#, php-format
+msgid "Enter both the EAB Key ID and the EAB HMAC Key for %s."
+msgstr ""
+
+#: ../../web/templates/pages/edit_user.php:261
+msgid ""
+"Enter the External Account Binding (EAB) credentials of your own account at "
+"these certificate authorities. Certificates for your domains are then issued "
+"to your account."
+msgstr ""
+
+#: ../../web/templates/pages/edit_server.php:1249
+msgid "ID"
+msgstr ""
+
+#: ../../web/templates/pages/edit_web.php:68
+#, php-format
+msgid "If the aliases changes, %s will obtain a new SSL certificate."
+msgstr ""
+
+#: ../../web/templates/pages/list_firewall.php:73
+#: ../../web/templates/pages/list_firewall_ipv6.php:69
+msgid "Pos"
+msgstr ""
+
+#: ../../web/templates/pages/edit_server.php:1184
+msgid "Preferred Chain"
+msgstr ""
+
+#: ../../web/templates/pages/edit_server.php:1280
+msgid "Requires External Account Binding (EAB)"
+msgstr ""
+
+#: ../../web/templates/pages/edit_user.php:259
+msgid "SSL Certificate Authorities"
+msgstr ""
+
+#: ../../web/inc/main.php:700
+#, php-format
+msgid "Server default (%s)"
+msgstr ""
+
+#: ../../web/templates/pages/edit_server.php:1206
+msgid ""
+"Some authorities validate domains in advance with a DNS record that is the "
+"same for every domain of your account. Hestia adds it to DNS zones hosted on "
+"this server before requesting a certificate."
+msgstr ""
+
+#: ../../web/templates/pages/edit_server.php:1202
+msgid ""
+"The authority checks a TXT record at _validation-persist.<domain> that names "
+"it and the ACME account, published once and kept for later certificates. "
+"Hestia adds the record to DNS zones it hosts. For other zones it must be "
+"added by hand: until then the usual HTTP validation is used and the error or "
+"log shows the record. Only for authorities that offer dns-persist-01."
+msgstr ""
+
+#: ../../web/templates/pages/edit_mail.php:164
+#, php-format
+msgid "To enable %s SSL, ensure that DNS records exist for mail.%s and %s!"
+msgstr ""
+
+#: ../../web/templates/pages/edit_web.php:208
+#: ../../web/templates/pages/edit_mail.php:118
+#, php-format
+msgid "Use %s to obtain SSL certificate"
+msgstr ""
+
+#: ../../web/templates/pages/edit_web.php:206
+#: ../../web/templates/pages/edit_mail.php:116
+msgid "Use ACME to obtain SSL certificate automatically"
+msgstr ""
+
+#: ../../web/templates/pages/edit_server.php:1199
+msgid "Use persistent DNS validation (dns-persist-01)"
+msgstr ""
+
+#: ../../web/templates/pages/edit_server.php:1134
+msgid "Users can choose this authority"
+msgstr ""
+
+#: ../../web/templates/pages/edit_server.php:1151
+msgid "Users can enter their own EAB credentials"
+msgstr ""
+
+#: ../../web/templates/pages/edit_server.php:1210
+msgid "Validation Record Name"
+msgstr ""
+
+#: ../../web/templates/pages/edit_server.php:1217
+msgid "Validation Record Type"
+msgstr ""
+
+#: ../../web/templates/pages/edit_server.php:1227
+msgid "Validation Record Value"
+msgstr ""
+
+#: ../../web/templates/pages/edit_server.php:1141
+msgid "comma separated, empty for all users"
+msgstr ""
+
+#: ../../web/templates/pages/edit_server.php:1185
+msgid "common name of the root"
+msgstr ""
+
+#: ../../web/templates/pages/edit_server.php:1119
+msgid "default"
+msgstr ""
+
+#: ../../web/templates/pages/edit_server.php:1213
+msgid "e.g. _dnsauth, or @ for the zone apex"
+msgstr ""
+
+#: ../../web/templates/pages/edit_server.php:1159
+#: ../../web/templates/pages/edit_server.php:1265
+msgid "e.g. letsencrypt.org, sectigo.com, pki.goog, digicert.com"
+msgstr ""
+
+#: ../../web/templates/pages/edit_server.php:1126
+msgid "limited to some users"
+msgstr ""
+
+#: ../../web/templates/pages/edit_server.php:1123
+msgid "needs EAB credentials"
+msgstr ""
+
+#: ../../web/templates/pages/edit_server.php:1192
+msgid "path to a PEM file, for internal CAs"
+msgstr ""
+
+#: ../../web/templates/pages/edit_server.php:1177
+msgid "set, leave empty to keep"
+msgstr ""
+
+#: ../../web/templates/pages/edit_user.php:275
+msgid "set, leave empty to keep, empty both fields to remove"
+msgstr ""
+
+#: ../../web/templates/pages/edit_server.php:1121
+msgid "users enter their own EAB credentials"
 msgstr ""

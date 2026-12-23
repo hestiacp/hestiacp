@@ -526,6 +526,31 @@ acme_account_dir() {
 	echo "$HESTIA/data/users/$1/ssl/acme/$2"
 }
 
+# Remove ACME accounts that are bound to the server wide EAB credentials of a
+# CA from a copy of $USER_DATA/ssl, for a backup the user can download. With
+# such an account key, certificates can be ordered on the server's (maybe
+# paid) CA account outside of Hestia. A new account is registered after a
+# restore. Accounts registered before EAB was stored in account.conf are
+# removed when the CA has server wide EAB credentials and the user has none.
+# Usage: acme_backup_strip_accounts SSL_DIR
+acme_backup_strip_accounts() {
+	local dir ca eab
+	for dir in "$1"/acme/*/; do
+		dir=${dir%/}
+		[ -e "$dir/account.conf" ] || [ -e "$dir/account.key" ] || continue
+		ca=$(basename "$dir")
+		eab=''
+		[ -e "$dir/account.conf" ] && eab=$(acme_kv_get "$(tr '\n' ' ' < "$dir/account.conf")" EAB)
+		if [ -z "$eab" ] && [ ! -s "$dir/eab.conf" ] && (acme_ca_load "$ca" && [ -n "$ACME_CA_EAB_KID" ]); then
+			eab=server
+		fi
+		if [ "$eab" = 'server' ]; then
+			rm -f "$dir"/account.conf* "$dir"/account.key*
+		fi
+	done
+	return 0
+}
+
 # Copy the Let's Encrypt account of Hestia 1.10 and older ($USER_DATA/ssl/le.conf
 # and user.key) to the per CA layout, so existing users keep their account.
 # The originals are left in place so a downgrade keeps working.
@@ -598,19 +623,27 @@ acme_account_register() {
 	dir=$(acme_account_dir "$user" "$ACME_CA_ID")
 	acme_directory_load || return 1
 
+	# Where the EAB credentials come from: user (own), server (the CA's server
+	# wide ones), email (ZeroSSL, by e-mail address) or none. Stored with the
+	# account: accounts bound with server credentials are left out of backups.
+	local eab_source=none
 	ACME_EAB_KID=${3:-}
 	ACME_EAB_HMAC_KEY=${4:-}
+	[ -n "$ACME_EAB_KID" ] && eab_source=user
 	if [ -z "$ACME_EAB_KID" ] && [ -e "$dir/eab.conf" ]; then
 		ACME_EAB_KID=$(acme_kv_get "$(tr '\n' ' ' < "$dir/eab.conf")" EAB_KID)
 		ACME_EAB_HMAC_KEY=$(acme_kv_get "$(tr '\n' ' ' < "$dir/eab.conf")" EAB_HMAC_KEY)
+		[ -n "$ACME_EAB_KID" ] && eab_source=user
 	fi
-	if [ -z "$ACME_EAB_KID" ]; then
+	if [ -z "$ACME_EAB_KID" ] && [ -n "$ACME_CA_EAB_KID" ]; then
 		ACME_EAB_KID=$ACME_CA_EAB_KID
 		ACME_EAB_HMAC_KEY=$ACME_CA_EAB_HMAC_KEY
+		eab_source=server
 	fi
 	if [ "$ACME_CA_EAB_REQUIRED" = 'yes' ] && [ -z "$ACME_EAB_KID" ]; then
 		if acme_is_zerossl; then
 			acme_zerossl_eab "$email" || return 1
+			eab_source=email
 		else
 			ACME_ERROR="$ACME_CA_NAME requires External Account Binding: set EAB_KID and EAB_HMAC_KEY with v-change-sys-acme-ca"
 			return 1
@@ -654,6 +687,7 @@ acme_account_register() {
 		echo "KID='$ACME_KID'"
 		echo "THUMB='$ACME_THUMB'"
 		echo "DIRECTORY='$ACME_CA_DIRECTORY'"
+		echo "EAB='$eab_source'"
 		echo "DATE='$(date +%F)'"
 	} > "$dir/account.conf"
 	chmod 600 "$dir/account.conf"
@@ -666,15 +700,17 @@ acme_account_register() {
 
 # Split a PEM chain: first certificate to CRT, the others to CA
 # Usage: acme_split_chain PEM CRT CA
+# Only the lines from BEGIN to END are copied: blank lines or text between the
+# certificates are left out. Both files are emptied first, so nothing of an
+# older certificate is left behind.
 acme_split_chain() {
+	: > "$2" && : > "$3" || return 1
 	awk -v crt="$2" -v ca="$3" '
-		/-----BEGIN CERTIFICATE-----/ { n++ }
-		n == 0 { next }
-		{ if (n == 1) print > crt; else print > ca }
-		/-----END CERTIFICATE-----/ && n == 1 { close(crt) }
-	' "$1"
-	[ -e "$3" ] || : > "$3"
-	[ -s "$2" ]
+		/-----BEGIN CERTIFICATE-----/ { n++; in_cert = 1 }
+		in_cert { if (n == 1) print > crt; else print > ca }
+		/-----END CERTIFICATE-----/ { in_cert = 0 }
+	' "$1" || return 1
+	openssl x509 -in "$2" -noout 2> /dev/null
 }
 
 # Subject or issuer of a certificate, in one fixed form for comparing
@@ -772,6 +808,14 @@ acme_ari_cert_id() {
 		"$(printf '%s' "$serial" | acme_hex2bin | acme_b64url)"
 }
 
+# Seconds since the epoch of a date, nothing when the date is empty or can't
+# be read. date -d "" is today 00:00, so empty input is checked first.
+# Usage: acme_epoch DATE
+acme_epoch() {
+	[ -n "$1" ] || return 1
+	date -d "$1" +%s 2> /dev/null
+}
+
 # Ask the CA when to renew a certificate (ARI, RFC 9773)
 # Prints yes, no or unknown. Answers are cached until the CA's Retry-After.
 acme_ari_should_renew() {
@@ -796,8 +840,8 @@ acme_ari_should_renew() {
 		body=$(acme_curl --fail --retry 2 --dump-header "$headers" "$ACME_URL_RENEWAL_INFO/$cert_id" 2> /dev/null)
 		start=$(printf '%s' "$body" | jq -r '.suggestedWindow.start // empty' 2> /dev/null)
 		end=$(printf '%s' "$body" | jq -r '.suggestedWindow.end // empty' 2> /dev/null)
-		start=$(date -d "$start" +%s 2> /dev/null)
-		end=$(date -d "$end" +%s 2> /dev/null)
+		start=$(acme_epoch "$start")
+		end=$(acme_epoch "$end")
 		if [ -z "$start" ] || [ -z "$end" ] || [ "$end" -lt "$start" ]; then
 			rm -f "$headers"
 			if [ -n "$renew_at" ]; then
@@ -823,8 +867,8 @@ acme_ari_should_renew() {
 # Prints yes or no
 acme_lifetime_should_renew() {
 	local not_before not_after now lifetime
-	not_before=$(date -d "$(openssl x509 -in "$1" -noout -startdate 2> /dev/null | cut -d= -f2)" +%s 2> /dev/null)
-	not_after=$(date -d "$(openssl x509 -in "$1" -noout -enddate 2> /dev/null | cut -d= -f2)" +%s 2> /dev/null)
+	not_before=$(acme_epoch "$(openssl x509 -in "$1" -noout -startdate 2> /dev/null | cut -d= -f2)")
+	not_after=$(acme_epoch "$(openssl x509 -in "$1" -noout -enddate 2> /dev/null | cut -d= -f2)")
 	if [ -z "$not_before" ] || [ -z "$not_after" ]; then
 		echo yes
 		return
@@ -842,7 +886,7 @@ acme_lifetime_should_renew() {
 # Prints nothing when the certificate can't be read.
 acme_cert_days_left() {
 	local not_after
-	not_after=$(date -d "$(openssl x509 -in "$1" -noout -enddate 2> /dev/null | cut -d= -f2)" +%s 2> /dev/null) || return 0
+	not_after=$(acme_epoch "$(openssl x509 -in "$1" -noout -enddate 2> /dev/null | cut -d= -f2)") || return 0
 	[ -n "$not_after" ] || return 0
 	echo $(((not_after - $(date +%s)) / 86400))
 }
@@ -1058,6 +1102,37 @@ acme_persist_ensure() {
 	else
 		echo "failed $zone"
 	fi
+}
+
+# Wait until every authoritative nameserver of a zone serves a TXT record, so
+# the CA doesn't look before a DNS cluster is synced or bind has reloaded.
+# Waits a fixed 5 seconds when the nameservers can't be found (or without dig).
+# Returns 1 after TIMEOUT seconds (default 90), with the nameservers that
+# still miss the record in ACME_DNS_PENDING.
+# Usage: acme_wait_dns_txt ZONE NAME VALUE [TIMEOUT]
+acme_wait_dns_txt() {
+	local zone=$1 name=$2 value=$3 timeout=${4:-90} servers ns waited=0
+	ACME_DNS_PENDING=''
+	if command -v dig > /dev/null; then
+		servers=$(dig +short +time=3 +tries=2 NS "$zone" 2> /dev/null | sed 's/\.$//' | grep -v '^;')
+	fi
+	if [ -z "$servers" ]; then
+		sleep 5
+		return 0
+	fi
+	while :; do
+		ACME_DNS_PENDING=''
+		for ns in $servers; do
+			if ! dig +short +norecurse +time=3 +tries=1 TXT "$name" "@$ns" 2> /dev/null \
+				| sed -e 's/" *"//g' -e 's/"//g' | grep -qxF -- "$value"; then
+				ACME_DNS_PENDING+="$ns "
+			fi
+		done
+		[ -z "$ACME_DNS_PENDING" ] && return 0
+		[ "$waited" -ge "$timeout" ] && return 1
+		sleep 5
+		waited=$((waited + 5))
+	done
 }
 
 # Whether the persistent validation record of a domain can be seen in public

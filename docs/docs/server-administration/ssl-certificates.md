@@ -47,6 +47,14 @@ v-change-sys-acme-ca google USER_EAB yes
 
 Hestia registers a new account at the CA with the credentials when they are saved, and keeps them only if the CA accepts them. Until a user has entered credentials, the CA is not offered to them unless server wide credentials are set.
 
+To remove a user's own credentials, and the account registered with them, empty both fields in the web interface, or:
+
+```bash
+v-delete-acme-user bob google
+```
+
+Certificates already issued are kept. The next certificate from the CA is requested with the server wide credentials; without those the CA is no longer offered to the user, and domains on it are renewed at the server default CA.
+
 ### Limiting a CA to some users
 
 A CA, and the server wide EAB credentials set for it, can be limited to some users. Other users can't pick it, and `v-add-acme-domain` and `v-add-acme-user` refuse it for them:
@@ -60,7 +68,7 @@ In the web interface, this is the **Allowed Users** field of the CA. The default
 
 ### Backups and moving to another server
 
-A user backup holds the user's ACME accounts and their own EAB credentials, but not the CA list of the server (custom CAs, server wide EAB credentials, `USERS`). When a backup is restored, a web or mail domain whose CA does not exist on the new server, or that the user can't use there, is moved to the server default CA; the restore log says which. The restored certificate is kept until it is due for renewal.
+A user backup holds the user's ACME accounts and their own EAB credentials, but not the CA list of the server (custom CAs, server wide EAB credentials, `USERS`). Accounts registered with the server wide EAB credentials of a CA are left out too: with the account key, certificates could be ordered on the server's account outside of Hestia. After a restore, a new account is registered when the next certificate is requested. When a backup is restored, a web or mail domain whose CA does not exist on the new server, or that the user can't use there, is moved to the server default CA; the restore log says which. The restored certificate is kept until it is due for renewal.
 
 The renewal run does the same for any domain whose CA has become unavailable to its user, and emails the admin the list of domains it moved. In both cases the user and the admin get a panel notification naming the missing CA. To move a domain back, add the CA (or allow the user) and pick it again in the domain settings.
 
@@ -91,7 +99,7 @@ The fourth argument is the CAA domain: the domain that identifies the CA in DNS 
 
 Use the exact value from the CA’s documentation. A wrong value is worse than none: on a zone without CAA records, Hestia would add a record that allows only that value, and the CA itself would then refuse to issue. Leave it empty if unsure; Hestia then doesn’t touch CAA records.
 
-The CAA domain is not a validation record. CAs that check a DNS record before issuing (such as a `_dnsauth` CNAME) are set up with `DCV_NAME`, `DCV_TYPE` and `DCV_VALUE`, see [Domain validation in advance](#domain-validation-in-advance). The proposed ACME `dns-persist-01` challenge, which uses a TXT record at `_validation-persist.<domain>` that names the CA by this same issuer domain, is not supported.
+The CAA domain is not a validation record. CAs that check a DNS record before issuing (such as a `_dnsauth` CNAME) are set up with `DCV_NAME`, `DCV_TYPE` and `DCV_VALUE`, see [Domain validation in advance](#domain-validation-in-advance). The ACME `dns-persist-01` challenge also names the CA by this issuer domain, in a TXT record at `_validation-persist.<domain>`, see [Persistent validation](#persistent-validation-dns-persist-01).
 
 ### Domain validation in advance
 

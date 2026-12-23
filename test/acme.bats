@@ -18,11 +18,16 @@ load 'test_helper/bats-file/load'
 function setup() {
     if [ ! -f /tmp/hestia-acme-env.sh ]; then
         echo "user=acme-$(head /dev/urandom | tr -dc 0-9 | head -c4)" > /tmp/hestia-acme-env.sh
-        echo 'domain=acme-test.127.0.0.1.nip.io' >> /tmp/hestia-acme-env.sh
+        echo 'domain=acme-test.hestia.test' >> /tmp/hestia-acme-env.sh
         echo 'zone=acme-zone.test' >> /tmp/hestia-acme-env.sh
         echo "ca=pebble" >> /tmp/hestia-acme-env.sh
     fi
     source /tmp/hestia-acme-env.sh
+    # v-add-acme-domain checks that http-01 names resolve: use /etc/hosts
+    # rather than a public wildcard DNS service
+    if ! grep -q " $domain " /etc/hosts; then
+        echo "127.0.0.1 $domain www.$domain le.$domain mail.$domain webmail.$domain # hestia-acme-test" >> /etc/hosts
+    fi
     source $HESTIA/func/main.sh
     source $HESTIA/conf/hestia.conf
     source $HESTIA/func/ip.sh
@@ -40,6 +45,61 @@ function setup() {
     assert_output --partial '"zerossl"'
     assert_output --partial '"google"'
     refute_output --partial 'EAB_HMAC_KEY'
+}
+
+@test "[ ACME ] Split chain with and without blank lines between certificates" {
+    source $HESTIA/func/acme.sh
+    tmp=$(mktemp -d)
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout $tmp/k1 -subj /CN=leaf -days 1 -out $tmp/leaf.pem 2> /dev/null
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout $tmp/k2 -subj /CN=inter -days 1 -out $tmp/inter.pem 2> /dev/null
+    cat $tmp/leaf.pem $tmp/inter.pem > $tmp/nogap.pem
+    { cat $tmp/leaf.pem; echo; cat $tmp/inter.pem; } > $tmp/gap.pem
+
+    for chain in nogap gap; do
+        echo old > $tmp/c.crt
+        echo old > $tmp/c.ca
+        run acme_split_chain $tmp/$chain.pem $tmp/c.crt $tmp/c.ca
+        assert_success
+        run openssl x509 -in $tmp/c.crt -noout -subject
+        assert_output --partial 'CN = leaf'
+        run openssl x509 -in $tmp/c.ca -noout -subject
+        assert_output --partial 'CN = inter'
+    done
+
+    # Leaf only: the CA file is emptied
+    echo old > $tmp/c.ca
+    run acme_split_chain $tmp/leaf.pem $tmp/c.crt $tmp/c.ca
+    assert_success
+    assert_file_empty $tmp/c.ca
+
+    : > $tmp/empty.pem
+    run acme_split_chain $tmp/empty.pem $tmp/c.crt $tmp/c.ca
+    assert_failure
+    rm -rf $tmp
+}
+
+@test "[ ACME ] Failed ARI request is unknown, not renew now" {
+    source $HESTIA/func/acme.sh
+    acme_directory_load() { :; }
+    acme_ari_cert_id() { echo test-id; }
+    ACME_URL_RENEWAL_INFO=https://ca.invalid/renewalInfo
+    ACME_CACHE_DIR=$(mktemp -d)
+
+    # Endpoint unreachable
+    acme_curl() { return 22; }
+    run acme_ari_should_renew /dev/null
+    assert_output 'unknown'
+    assert_file_not_exists $ACME_CACHE_DIR/ari/test-id
+
+    # Certificate the CA doesn't know
+    acme_curl() { echo '{"type":"urn:ietf:params:acme:error:malformed"}'; }
+    run acme_ari_should_renew /dev/null
+    assert_output 'unknown'
+
+    acme_curl() { echo '{"suggestedWindow":{"start":"2099-01-01T00:00:00Z","end":"2099-01-02T00:00:00Z"}}'; }
+    run acme_ari_should_renew /dev/null
+    assert_output 'no'
+    rm -rf $ACME_CACHE_DIR
 }
 
 @test "[ ACME ] Reject CA with http directory" {
@@ -122,6 +182,20 @@ function setup() {
     assert_file_not_exist $HESTIA/data/users/$user/ssl/le.conf
 }
 
+@test "[ ACME ] Backup leaves out accounts bound to server EAB credentials" {
+    source $HESTIA/func/acme.sh
+    run grep -F "EAB='server'" $HESTIA/data/users/$user/ssl/acme/$ca/account.conf
+    assert_success
+    tmp=$(mktemp -d)
+    cp -r $HESTIA/data/users/$user/ssl $tmp/
+    acme_backup_strip_accounts $tmp/ssl
+    assert_file_not_exist $tmp/ssl/acme/$ca/account.key
+    assert_file_not_exist $tmp/ssl/acme/$ca/account.conf
+    # Certificates are kept
+    assert_file_exist $tmp/ssl/$domain.crt
+    rm -rf $tmp
+}
+
 @test "[ ACME ] Pebble as server default" {
     run v-change-sys-acme-default-ca $ca
     assert_success
@@ -151,10 +225,16 @@ function setup() {
     assert_failure $E_NOTEXIST
 }
 
-@test "[ ACME ] v-list-letsencrypt-user (deprecated) lists the accounts" {
-    run v-list-letsencrypt-user $user json $ca
+@test "[ ACME ] v-list-letsencrypt-user (deprecated) keeps the 1.10 output" {
+    run bash -c "v-list-letsencrypt-user $user json $ca | jq -r '.\"$user\" | keys | join(\",\")'"
     assert_success
-    assert_output --partial "\"$ca\""
+    assert_output 'EMAIL,EXPONENT,KID,MODULUS,THUMB'
+    # Same thumbprint as v-list-acme-user
+    thumb=$(v-list-acme-user $user json $ca | jq -r ".\"$user\".\"$ca\".THUMB")
+    run bash -c "v-list-letsencrypt-user $user json $ca | jq -r '.\"$user\".THUMB'"
+    assert_output "$thumb"
+    run v-list-letsencrypt-user $user csv $ca
+    assert_line --index 0 'USER,EMAIL,EXPONENT,MODULUS,THUMB,KID'
 }
 
 @test "[ ACME ] Let's Encrypt as server default again" {
@@ -342,9 +422,24 @@ function setup() {
     assert_file_not_exist $HESTIA/data/users/$user/ssl/acme/$ca/eab.conf
     assert_equal "$(sha256sum < $key)" "$old_key"
 
-    run v-add-acme-user $user $ca "$PEBBLE_EAB_KID" "$PEBBLE_EAB_HMAC_KEY"
+    # HMAC key in a temporary file, as the web interface passes it
+    hmac_file=$(mktemp /tmp/vstXXXXXXXX)
+    echo "$PEBBLE_EAB_HMAC_KEY" > $hmac_file
+    run v-add-acme-user $user $ca "$PEBBLE_EAB_KID" $hmac_file
+    rm -f $hmac_file
     assert_success
     assert_file_exist $HESTIA/data/users/$user/ssl/acme/$ca/eab.conf
+    run grep -F -- "$PEBBLE_EAB_HMAC_KEY" $HESTIA/log/system.log
+    assert_failure
+    # An account with the user's own EAB credentials is kept in backups
+    run grep -F "EAB='user'" $HESTIA/data/users/$user/ssl/acme/$ca/account.conf
+    assert_success
+    source $HESTIA/func/acme.sh
+    tmp=$(mktemp -d)
+    cp -r $HESTIA/data/users/$user/ssl $tmp/
+    acme_backup_strip_accounts $tmp/ssl
+    assert_file_exist $tmp/ssl/acme/$ca/account.key
+    rm -rf $tmp
     run bash -c "v-list-sys-acme-ca json $user | jq -r '.\"$ca\" | .READY + \" \" + .USER_EAB_KID'"
     assert_output "yes $PEBBLE_EAB_KID"
     run v-list-sys-acme-ca json $user
@@ -363,6 +458,27 @@ function setup() {
     assert_success
     run v-change-sys-acme-ca $ca EAB_HMAC_KEY "$PEBBLE_EAB_HMAC_KEY"
     assert_success
+    # The HMAC key is never logged
+    run grep -F -- "$PEBBLE_EAB_HMAC_KEY" $HESTIA/log/system.log
+    assert_failure
+}
+
+@test "[ ACME ] Remove own EAB credentials of a user" {
+    dir=$HESTIA/data/users/$user/ssl/acme/$ca
+    run v-delete-acme-user $user $ca
+    assert_success
+    assert_file_not_exist $dir/eab.conf
+    assert_file_not_exist $dir/account.key
+    run v-delete-acme-user $user $ca
+    assert_failure $E_NOTEXIST
+
+    # A new account is registered with the server wide credentials
+    run v-add-acme-user $user $ca
+    assert_success
+    run grep -F "EAB='server'" $dir/account.conf
+    assert_success
+    run bash -c "v-list-sys-acme-ca json $user | jq -r '.\"$ca\".USER_EAB_KID'"
+    assert_output ''
 }
 
 @test "[ ACME ] CA in use can't be deleted" {
@@ -414,5 +530,8 @@ function setup() {
     assert_output '- no'
     run v-change-sys-acme-ca google USERS ''
     assert_success
-    rm -f /tmp/hestia-acme-env.sh
+    # /etc/hosts can be a bind mount (containers): rewrite it in place
+    grep -v '# hestia-acme-test$' /etc/hosts > /tmp/hestia-acme-hosts
+    cat /tmp/hestia-acme-hosts > /etc/hosts
+    rm -f /tmp/hestia-acme-env.sh /tmp/hestia-acme-hosts
 }

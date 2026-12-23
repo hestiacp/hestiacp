@@ -583,8 +583,9 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 	}
 
 	// Own EAB credentials for ACME CAs. The HMAC key is never shown: an empty
-	// field keeps the stored credentials. New credentials register a new
-	// account at the CA, so they are checked right away.
+	// field keeps the stored credentials, both fields empty removes them. New
+	// credentials register a new account at the CA, so they are checked right
+	// away.
 	$acme_eab_changed = false;
 	$acme_eab_post = is_array($_POST["v_acme_eab"] ?? null) ? $_POST["v_acme_eab"] : [];
 	foreach ($v_acme_user_cas as $ca_id => $ca) {
@@ -597,6 +598,22 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 		if ($eab_hmac === "" && $eab_kid === ($ca["USER_EAB_KID"] ?? "")) {
 			continue;
 		}
+		// Both fields emptied: remove the user's credentials
+		if ($eab_kid === "" && $eab_hmac === "") {
+			exec(
+				HESTIA_CMD .
+					"v-delete-acme-user " .
+					quoteshellarg($v_username) .
+					" " .
+					quoteshellarg($ca_id),
+				$output,
+				$return_var,
+			);
+			check_return_code($return_var, $output);
+			unset($output);
+			$acme_eab_changed = true;
+			continue;
+		}
 		if ($eab_kid === "" || $eab_hmac === "") {
 			$_SESSION["error_msg"] = sprintf(
 				_("Enter both the EAB Key ID and the EAB HMAC Key for %s."),
@@ -604,6 +621,9 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 			);
 			break;
 		}
+		// The HMAC key is passed in a file, so it isn't in the logs
+		$eab_hmac_file = tempnam("/tmp", "vst");
+		file_put_contents($eab_hmac_file, $eab_hmac . "\n");
 		exec(
 			HESTIA_CMD .
 				"v-add-acme-user " .
@@ -613,10 +633,11 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 				" " .
 				quoteshellarg($eab_kid) .
 				" " .
-				quoteshellarg($eab_hmac),
+				quoteshellarg($eab_hmac_file),
 			$output,
 			$return_var,
 		);
+		unlink($eab_hmac_file);
 		check_return_code($return_var, $output);
 		unset($output);
 		$acme_eab_changed = true;

@@ -231,8 +231,8 @@ if [ "$proto" = "http-01" ]; then
 		if [[ "$identifier" = *[![:ascii:]]* ]]; then
 			identifier=$(idn2 --quiet $identifier)
 		fi
-		if ! nslookup "${identifier}" > /dev/null 2>&1; then
-			# Attempt against Cloudflare DNS
+		# The system resolver (and /etc/hosts), then Cloudflare DNS
+		if ! getent ahosts "${identifier}" > /dev/null 2>&1; then
 			if ! nslookup "${identifier}" 1.1.1.1 > /dev/null 2>&1; then
 				check_result "$E_NOTEXIST" "DNS record for $identifier doesn't exist"
 			fi
@@ -471,6 +471,17 @@ for auth in $authz; do
 
 	if [ "$DNS_CLUSTER" = "yes" ]; then
 		$BIN/v-update-sys-queue dns-cluster
+	fi
+
+	# Give the DNS servers time to serve the record before the CA checks it
+	if [ "$challenge_type" = 'dns-01' ]; then
+		if ! acme_wait_dns_txt "$domain" "_acme-challenge.$domain" "$record"; then
+			debug_log "DNS" "- _acme-challenge.$domain not served yet by: ${ACME_DNS_PENDING}"
+		fi
+	elif [ "$challenge_type" = 'dns-persist-01' ] && [ "${persist_state%% *}" = 'added' ]; then
+		if ! acme_wait_dns_txt "${persist_state#added }" "$ACME_PERSIST_LABEL.$identifier" "$persist_value"; then
+			debug_log "DNS" "- $ACME_PERSIST_LABEL.$identifier not served yet by: ${ACME_DNS_PENDING}"
+		fi
 	fi
 
 	# Requesting ACME validation / STEP 4

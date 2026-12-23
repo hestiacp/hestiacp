@@ -50,20 +50,37 @@ check_hestia_demo_mode
 # Logging
 log_event "$OK" "$ARGUMENTS"
 
-# Define additional vars
-sub_domain=$(echo "$alias" | awk -F '.' '{print $1}')
-top_domain=$(echo "$alias" | sed -e "s/^$sub_domain.//")
-domain_lvl=$(echo "$alias" | grep -o "\." | wc -l)
+# Zone for the alias: the closest parent zone the user already hosts, such as
+# example.com for www.example.com or *.example.com. Otherwise the registrable
+# domain from the public suffix list (example.co.uk for www.example.co.uk),
+# which is added as a new zone.
+top_domain=''
+zone=${alias#*.}
+while [[ "$zone" == *.* ]]; do
+	if [ -e "$USER_DATA/dns/$zone.conf" ]; then
+		top_domain=$zone
+		break
+	fi
+	zone=${zone#*.}
+done
+if [ -z "$top_domain" ]; then
+	# Without the wildcard label: the suffix lookup decodes the name with idn2
+	get_base_domain "${alias#\*.}"
+	top_domain=$basedomain
+fi
 
-# Adding second level domain
-if [ "$domain_lvl" -eq 1 ] || [ "${#top_domain}" -le '6' ]; then
+# The alias is a registrable domain itself: add it as a zone
+if [ "$alias" = "$top_domain" ] || [ -z "$top_domain" ]; then
 	$BIN/v-add-dns-domain \
 		"$user" "$alias" "$ip" '' '' '' '' '' '' '' '' "$restart" >> /dev/null
 	exit
 fi
+sub_domain=${alias%".$top_domain"}
 
 # Adding top-level domain and then its sub
-$BIN/v-add-dns-domain "$user" "$top_domain" "$ip" '' '' '' '' '' '' '' '' "$restart" >> /dev/null
+if [ ! -e "$USER_DATA/dns/$top_domain.conf" ]; then
+	$BIN/v-add-dns-domain "$user" "$top_domain" "$ip" '' '' '' '' '' '' '' '' "$restart" >> /dev/null
+fi
 
 # Checking top-level domain
 if [ ! -e "$USER_DATA/dns/$top_domain.conf" ]; then

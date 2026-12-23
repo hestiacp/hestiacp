@@ -111,13 +111,6 @@ fi
 rm -f /var/log/$WEB_SYSTEM/domains/$domain.log*
 rm -f /var/log/$WEB_SYSTEM/domains/$domain.bytes
 rm -f /var/log/$WEB_SYSTEM/domains/$domain.error*
-# Logs the proxy wrote while the domain was suspended (older suspended templates
-# logged to the proxy's own folder instead of the web server's)
-if [ -n "$PROXY_SYSTEM" ] && [ "$PROXY_SYSTEM" != "$WEB_SYSTEM" ]; then
-	rm -f "/var/log/$PROXY_SYSTEM/domains/$domain".log*
-	rm -f "/var/log/$PROXY_SYSTEM/domains/$domain".bytes
-	rm -f "/var/log/$PROXY_SYSTEM/domains/$domain".error*
-fi
 
 # Deleting directory
 # Delete relative to the verified root-owned web directory, so a swapped "web"

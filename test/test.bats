@@ -1581,6 +1581,9 @@ function stats_ordinary_login() {
     assert_output --partial '503 Service'
     assert_output --partial 'Retry-After: 86400'
     assert_output --partial 'This site is currently suspended'
+
+    # Requests go to the same log as before the suspension
+    assert_file_contains "/var/log/$WEB_SYSTEM/domains/$domain.log" 'GET /some/page '
 }
 
 @test "WEB: Unsuspend web domain" {
@@ -1591,50 +1594,6 @@ function stats_ordinary_login() {
     echo -e "<?php\necho 'Hestia Test:'.(4*3);" > $HOMEDIR/$user/web/$domain/public_html/php-test.php
     validate_web_domain $user $domain 'Hestia Test:12' 'php-test.php'
     rm $HOMEDIR/$user/web/$domain/public_html/php-test.php
-}
-
-@test "WEB: Suspended domain keeps its logs with the domain and delete removes them" {
-    run v-add-web-domain $user "logs-$domain" 198.18.0.125
-    assert_success
-    refute_output
-
-    run v-suspend-web-domain $user "logs-$domain"
-    assert_success
-    refute_output
-
-    # The suspended page logs to the same files as the live site
-    assert_file_contains "$HOMEDIR/$user/conf/web/logs-$domain/nginx.conf" "/var/log/$WEB_SYSTEM/domains/logs-$domain.log"
-
-    run v-unsuspend-web-domain $user "logs-$domain"
-    assert_success
-    refute_output
-
-    proxy_logs='no'
-    if [ -n "$PROXY_SYSTEM" ] && [ "$PROXY_SYSTEM" != "$WEB_SYSTEM" ]; then
-        proxy_logs='yes'
-        # Logs that older suspended templates wrote to the proxy's folder, and the
-        # copies logrotate keeps
-        log="/var/log/$PROXY_SYSTEM/domains/logs-$domain"
-        touch "$log.log" "$log.bytes" "$log.error.log" "$log.log.1" "$log.log.2.gz"
-        # A log of another domain whose name starts the same way
-        other="/var/log/$PROXY_SYSTEM/domains/logs-$domain.uk.log"
-        touch "$other"
-    fi
-
-    run v-delete-web-domain $user "logs-$domain"
-    assert_success
-    refute_output
-
-    assert_file_not_exist "/var/log/$WEB_SYSTEM/domains/logs-$domain.log"
-    if [ "$proxy_logs" = 'yes' ]; then
-        assert_file_not_exist "$log.log"
-        assert_file_not_exist "$log.bytes"
-        assert_file_not_exist "$log.error.log"
-        assert_file_not_exist "$log.log.1"
-        assert_file_not_exist "$log.log.2.gz"
-        assert_file_exist "$other"
-        rm -f "$other"
-    fi
 }
 
 @test "WEB: Add redirect to www.domain.com" {

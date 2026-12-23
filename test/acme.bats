@@ -60,10 +60,11 @@ function setup() {
         echo old > $tmp/c.ca
         run acme_split_chain $tmp/$chain.pem $tmp/c.crt $tmp/c.ca
         assert_success
-        run openssl x509 -in $tmp/c.crt -noout -subject
-        assert_output --partial 'CN = leaf'
-        run openssl x509 -in $tmp/c.ca -noout -subject
-        assert_output --partial 'CN = inter'
+        # RFC2253: the same output with every OpenSSL version
+        run openssl x509 -in $tmp/c.crt -noout -subject -nameopt RFC2253
+        assert_output 'subject=CN=leaf'
+        run openssl x509 -in $tmp/c.ca -noout -subject -nameopt RFC2253
+        assert_output 'subject=CN=inter'
     done
 
     # Leaf only: the CA file is emptied

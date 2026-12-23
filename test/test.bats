@@ -3106,6 +3106,15 @@ function delete_http3_firewall_rules() {
     refute_output
 }
 
+@test "MAIL: Account password hash is bcrypt with cost 10" {
+	run grep "ACCOUNT='test'" "$HESTIA/data/users/$user/mail/$domain.conf"
+	assert_output --partial "MD5='{BLF-CRYPT}\$2y\$10\$"
+	run v-generate-password-hash bcrypt 16 "$userpass2"
+	assert_failure
+	run v-generate-password-hash bcrypt 10 "$(printf 'a%.0s' {1..73})"
+	assert_failure
+}
+
 @test "MAIL: Add account (duplicate)" {
 	run v-add-mail-account $user $domain test "$userpass2"
 	assert_failure $E_EXISTS

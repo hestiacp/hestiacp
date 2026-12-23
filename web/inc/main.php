@@ -763,14 +763,20 @@ function acme_ca_name($id = "") {
  * DNS record (DCV_NAME / DCV_TYPE / DCV_VALUE)
  *
  * @param array $choices from acme_ca_choices(); "" is the server default
+ * @param string $user owner of the domain, plain or shell-quoted: the value
+ *   of the user's own account replaces the one of the CA
  * @return array CA id => notice
  */
-function acme_dcv_notices($choices) {
-	$list = acme_ca_list();
+function acme_dcv_notices($choices, $user = "") {
+	$list = acme_ca_list($user);
 	$notices = [];
 	foreach (array_keys($choices) as $id) {
 		$id = $id === "" ? acme_default_ca() : $id;
 		$ca = $list[$id] ?? [];
+		if (!empty($ca["USER_DCV_VALUE"])) {
+			$ca["DCV_NAME"] = $ca["DCV_NAME"] ?: "_dnsauth";
+			$ca["DCV_VALUE"] = $ca["USER_DCV_VALUE"];
+		}
 		if (empty($ca["DCV_NAME"]) || empty($ca["DCV_VALUE"]) || isset($notices[$id])) {
 			continue;
 		}

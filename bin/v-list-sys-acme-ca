@@ -10,7 +10,9 @@
 # READY is no when the CA needs EAB credentials that are not set.
 # With USER, ALLOWED says whether the user may use the CA (USERS), and READY
 # also counts the user's own EAB credentials (USER_EAB_CONFIGURED,
-# USER_EAB_KID). Without USER, ALLOWED is yes for CAs open to every user.
+# USER_EAB_KID), and USER_DCV_VALUE is the pre-validation value of the
+# user's own account (v-change-acme-user-dcv). Without USER, ALLOWED is yes
+# for CAs open to every user.
 
 #----------------------------------------------------------#
 #                Variables & Functions                     #
@@ -40,12 +42,14 @@ load_ca() {
 	ALLOWED='no'
 	USER_EAB_CONFIGURED='no'
 	USER_EAB_KID=''
+	USER_DCV_VALUE=''
 	READY='no'
 	if [ -n "$user" ]; then
 		acme_ca_allowed "$user" && ALLOWED='yes'
 		if acme_user_eab_configured "$user"; then
 			USER_EAB_CONFIGURED='yes'
 			USER_EAB_KID=$(acme_kv_get "$(tr '\n' ' ' < "$(acme_account_dir "$user" "$1")/eab.conf")" EAB_KID)
+			USER_DCV_VALUE=$(acme_user_dcv_value "$user")
 		fi
 		acme_ca_ready_for "$user" && READY='yes'
 	else
@@ -67,12 +71,14 @@ json_list() {
 			--arg dcvn "$ACME_CA_DCV_NAME" --arg dcvt "$ACME_CA_DCV_TYPE" --arg dcvv "$ACME_CA_DCV_VALUE" \
 			--arg users "$ACME_CA_USERS" --arg ueab "$ACME_CA_USER_EAB" --arg allowed "$ALLOWED" \
 			--arg ueabc "$USER_EAB_CONFIGURED" --arg ukid "$USER_EAB_KID" --arg persist "$ACME_CA_DNS_PERSIST" \
+			--arg udcvv "$USER_DCV_VALUE" \
 			'{($id): {NAME: $name, DIRECTORY: $dir, CAA: $caa, EAB_REQUIRED: $eab,
 				EAB_KID: $kid, EAB_CONFIGURED: $eabc, CA_BUNDLE: $bundle,
 				PREFERRED_CHAIN: $chain, ENABLED: $enabled, DEFAULT: $default,
 				READY: $ready, DCV_NAME: $dcvn, DCV_TYPE: $dcvt, DCV_VALUE: $dcvv,
 				USERS: $users, USER_EAB: $ueab, ALLOWED: $allowed,
-				USER_EAB_CONFIGURED: $ueabc, USER_EAB_KID: $ukid, DNS_PERSIST: $persist}}'
+				USER_EAB_CONFIGURED: $ueabc, USER_EAB_KID: $ukid, DNS_PERSIST: $persist,
+				USER_DCV_VALUE: $udcvv}}'
 	done | jq -s 'add // {}'
 }
 
@@ -95,17 +101,17 @@ plain_list() {
 	local id
 	for id in $(acme_ca_ids); do
 		load_ca "$id"
-		echo -e "$id\t$ACME_CA_NAME\t$ACME_CA_DIRECTORY\t$ACME_CA_CAA\t$ACME_CA_EAB_REQUIRED\t$EAB_CONFIGURED\t$ACME_CA_CA_BUNDLE\t$ACME_CA_PREFERRED_CHAIN\t$ACME_CA_ENABLED\t$DEFAULT\t$READY\t$ACME_CA_DCV_NAME\t$ACME_CA_DCV_TYPE\t$ACME_CA_DCV_VALUE\t$ACME_CA_USERS\t$ACME_CA_USER_EAB\t$ALLOWED\t$USER_EAB_CONFIGURED\t$ACME_CA_DNS_PERSIST"
+		echo -e "$id\t$ACME_CA_NAME\t$ACME_CA_DIRECTORY\t$ACME_CA_CAA\t$ACME_CA_EAB_REQUIRED\t$EAB_CONFIGURED\t$ACME_CA_CA_BUNDLE\t$ACME_CA_PREFERRED_CHAIN\t$ACME_CA_ENABLED\t$DEFAULT\t$READY\t$ACME_CA_DCV_NAME\t$ACME_CA_DCV_TYPE\t$ACME_CA_DCV_VALUE\t$ACME_CA_USERS\t$ACME_CA_USER_EAB\t$ALLOWED\t$USER_EAB_CONFIGURED\t$ACME_CA_DNS_PERSIST\t$USER_DCV_VALUE"
 	done
 }
 
 # CSV list function
 csv_list() {
 	local id
-	echo "ID,NAME,DIRECTORY,CAA,EAB_REQUIRED,EAB_CONFIGURED,CA_BUNDLE,PREFERRED_CHAIN,ENABLED,DEFAULT,READY,DCV_NAME,DCV_TYPE,DCV_VALUE,USERS,USER_EAB,ALLOWED,USER_EAB_CONFIGURED,DNS_PERSIST"
+	echo "ID,NAME,DIRECTORY,CAA,EAB_REQUIRED,EAB_CONFIGURED,CA_BUNDLE,PREFERRED_CHAIN,ENABLED,DEFAULT,READY,DCV_NAME,DCV_TYPE,DCV_VALUE,USERS,USER_EAB,ALLOWED,USER_EAB_CONFIGURED,DNS_PERSIST,USER_DCV_VALUE"
 	for id in $(acme_ca_ids); do
 		load_ca "$id"
-		echo "$id,\"$ACME_CA_NAME\",$ACME_CA_DIRECTORY,$ACME_CA_CAA,$ACME_CA_EAB_REQUIRED,$EAB_CONFIGURED,$ACME_CA_CA_BUNDLE,\"$ACME_CA_PREFERRED_CHAIN\",$ACME_CA_ENABLED,$DEFAULT,$READY,$ACME_CA_DCV_NAME,$ACME_CA_DCV_TYPE,$ACME_CA_DCV_VALUE,\"$ACME_CA_USERS\",$ACME_CA_USER_EAB,$ALLOWED,$USER_EAB_CONFIGURED,$ACME_CA_DNS_PERSIST"
+		echo "$id,\"$ACME_CA_NAME\",$ACME_CA_DIRECTORY,$ACME_CA_CAA,$ACME_CA_EAB_REQUIRED,$EAB_CONFIGURED,$ACME_CA_CA_BUNDLE,\"$ACME_CA_PREFERRED_CHAIN\",$ACME_CA_ENABLED,$DEFAULT,$READY,$ACME_CA_DCV_NAME,$ACME_CA_DCV_TYPE,$ACME_CA_DCV_VALUE,\"$ACME_CA_USERS\",$ACME_CA_USER_EAB,$ALLOWED,$USER_EAB_CONFIGURED,$ACME_CA_DNS_PERSIST,$USER_DCV_VALUE"
 	done
 }
 

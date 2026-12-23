@@ -1,0 +1,86 @@
+#!/bin/bash
+# info: change the pre-validation record value of a user's own ACME account
+# options: USER CA [VALUE]
+#
+# example: v-change-acme-user-dcv bob myca 4b121cd89407a55a7b26e377ca2dd92f.n4all.eu
+# example: v-change-acme-user-dcv bob myca ''
+#
+# This function sets the value of the DNS record a certificate authority
+# checks to validate domains in advance (DCV_VALUE, see v-change-sys-acme-ca)
+# for the user's own account at the CA. The value belongs to the CA account:
+# a user with own EAB credentials (v-add-acme-user) has an own account, and
+# this value replaces the server wide one for the user's domains. The record
+# name and type stay those of the CA. An empty VALUE clears the setting.
+
+#----------------------------------------------------------#
+#                Variables & Functions                     #
+#----------------------------------------------------------#
+
+# Argument definition
+user=$1
+acme_ca=$2
+value=$3
+
+# Includes
+# shellcheck source=/etc/hestiacp/hestia.conf
+source /etc/hestiacp/hestia.conf
+# shellcheck source=/usr/local/hestia/func/main.sh
+source $HESTIA/func/main.sh
+# shellcheck source=/usr/local/hestia/func/acme.sh
+source $HESTIA/func/acme.sh
+# load config file
+source_conf "$HESTIA/conf/hestia.conf"
+
+#----------------------------------------------------------#
+#                    Verifications                         #
+#----------------------------------------------------------#
+
+check_args '2' "$#" 'USER CA [VALUE]'
+is_format_valid 'user' 'acme_ca'
+is_object_valid 'user' 'USER' "$user"
+if ! acme_ca_load "$acme_ca"; then
+	check_result "$E_NOTEXIST" "ACME CA $acme_ca doesn't exist"
+fi
+# Clearing the value is always possible
+if [ -n "$value" ]; then
+	if ! acme_ca_allowed "$user"; then
+		check_result "$E_FORBIDEN" "user $user may not use ACME CA $acme_ca"
+	fi
+	if [ "$ACME_CA_USER_EAB" != 'yes' ]; then
+		check_result "$E_FORBIDEN" "ACME CA $acme_ca doesn't allow own EAB credentials of users"
+	fi
+	if ! acme_user_eab_configured "$user"; then
+		check_result "$E_NOTEXIST" "user $user has no own EAB credentials for ACME CA $acme_ca"
+	fi
+	if ! acme_is_safe_value "$value"; then
+		check_result "$E_INVALID" "invalid DCV record value format"
+	fi
+	[ "${ACME_CA_DCV_TYPE:-CNAME}" = 'CNAME' ] && value=${value%.}
+	acme_dcv_value_check "$ACME_CA_DCV_TYPE" "$value"
+fi
+
+# Perform verification if read-only mode is enabled
+check_hestia_demo_mode
+
+#----------------------------------------------------------#
+#                       Action                             #
+#----------------------------------------------------------#
+
+account_dir=$(acme_account_dir "$user" "$acme_ca")
+if [ -n "$value" ]; then
+	(
+		umask 077
+		echo "DCV_VALUE='$value'" > "$account_dir/dcv.conf"
+	)
+else
+	rm -f "$account_dir/dcv.conf"
+fi
+
+#----------------------------------------------------------#
+#                        Hestia                            #
+#----------------------------------------------------------#
+
+# Logging
+log_event "$OK" "$ARGUMENTS"
+
+exit

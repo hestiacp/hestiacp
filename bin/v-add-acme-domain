@@ -255,6 +255,7 @@ fi
 # value. Add it when the zone is hosted here; it is kept after issuance (and
 # after a failure), because the CA checks it again later.
 dcv_hint=''
+acme_dcv_load_user "$user"
 if acme_dcv_enabled; then
 	dcv_state=$(acme_dcv_ensure "$user" "$caa_zone")
 	debug_log "DCV" "- record: $(acme_dcv_record)\n- state: ${dcv_state}"

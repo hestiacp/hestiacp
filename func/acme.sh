@@ -955,6 +955,40 @@ acme_dcv_record() {
 	echo "$ACME_CA_DCV_NAME $ACME_CA_DCV_TYPE $ACME_CA_DCV_VALUE"
 }
 
+# Check a pre-validation record value for a record type (CNAME or TXT). A
+# CNAME value is checked without its trailing dot. Exits on an invalid value.
+# Usage: acme_dcv_value_check TYPE VALUE
+acme_dcv_value_check() {
+	if [ "${1:-CNAME}" = 'CNAME' ]; then
+		is_domain_format_valid "${2%.}" 'dcv_value'
+	elif ! [[ "$2" =~ ^[[:alnum:]._:/+=-]{1,255}$ ]]; then
+		check_result "$E_INVALID" "invalid DCV record value format :: $2"
+	fi
+}
+
+# The pre-validation value a user set for own account at the loaded CA
+# (v-change-acme-user-dcv), empty when none is set
+# Usage: acme_user_dcv_value USER
+acme_user_dcv_value() {
+	local conf
+	conf="$(acme_account_dir "$1" "$ACME_CA_ID")/dcv.conf"
+	[ -s "$conf" ] || return 0
+	acme_kv_get "$(tr '\n' ' ' < "$conf")" DCV_VALUE
+}
+
+# The value belongs to the CA account. A user with own EAB credentials has
+# an own account, and the value the user set replaces the one of the CA.
+# Usage: acme_dcv_load_user USER
+acme_dcv_load_user() {
+	local value
+	acme_user_eab_configured "$1" || return 0
+	value=$(acme_user_dcv_value "$1")
+	[ -n "$value" ] || return 0
+	ACME_CA_DCV_VALUE=$value
+	ACME_CA_DCV_NAME=${ACME_CA_DCV_NAME:-_dnsauth}
+	ACME_CA_DCV_TYPE=${ACME_CA_DCV_TYPE:-CNAME}
+}
+
 # DNS zone of the user that holds a domain: the domain itself or the
 # closest parent zone hosted on this server
 # Usage: acme_dns_zone USER DOMAIN

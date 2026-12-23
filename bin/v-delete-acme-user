@@ -58,7 +58,8 @@ fi
 if [ -z "$eab" ] || [ "$eab" = 'user' ]; then
 	rm -f "$account_dir"/account.conf* "$account_dir"/account.key*
 fi
-rm -f "$account_dir/eab.conf"
+# The pre-validation value belongs to the removed account
+rm -f "$account_dir/eab.conf" "$account_dir/dcv.conf"
 rmdir "$account_dir" 2> /dev/null
 
 #----------------------------------------------------------#

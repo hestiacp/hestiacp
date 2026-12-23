@@ -450,6 +450,34 @@ function setup() {
     assert_success
 }
 
+@test "[ DNS ] Pre-validation value of a user's own account" {
+    run v-change-sys-acme-ca $ca DCV_VALUE 4b121cd89407a55a7b26e377ca2dd92f.pebble.test
+    assert_success
+    run v-change-acme-user-dcv $user $ca 'not a domain!'
+    assert_failure $E_INVALID
+    run v-change-acme-user-dcv $user $ca 9c0e4a1b2d3f4e5a6b7c8d9e0f1a2b3c.pebble.test.
+    assert_success
+    run bash -c "v-list-sys-acme-ca json $user | jq -r '.\"$ca\" | .DCV_VALUE + \" \" + .USER_DCV_VALUE'"
+    assert_output '4b121cd89407a55a7b26e377ca2dd92f.pebble.test 9c0e4a1b2d3f4e5a6b7c8d9e0f1a2b3c.pebble.test'
+
+    # The user's value is added instead of the server wide one. A CNAME has
+    # one value: remove the record of the server account from earlier tests.
+    for id in $(v-list-dns-records $user $zone json | jq -r '.[] | select(.RECORD == "_dnsauth") | .ID'); do
+        v-delete-dns-record $user $zone $id
+    done
+    run v-add-acme-domain $user $zone "*.$zone" '' ecdsa-256 $ca
+    assert_success
+    run v-list-dns-records $user $zone plain
+    assert_output --partial '9c0e4a1b2d3f4e5a6b7c8d9e0f1a2b3c.pebble.test.'
+    refute_output --partial '4b121cd89407a55a7b26e377ca2dd92f.pebble.test.'
+
+    run v-change-acme-user-dcv $user $ca ''
+    assert_success
+    assert_file_not_exist $HESTIA/data/users/$user/ssl/acme/$ca/dcv.conf
+    run v-change-sys-acme-ca $ca DCV_VALUE ''
+    assert_success
+}
+
 @test "[ ACME ] Open CA to every user again" {
     run v-change-sys-acme-ca $ca USERS ''
     assert_success
@@ -471,6 +499,9 @@ function setup() {
     assert_file_not_exist $dir/eab.conf
     assert_file_not_exist $dir/account.key
     run v-delete-acme-user $user $ca
+    assert_failure $E_NOTEXIST
+    # The pre-validation value belongs to the user's own account
+    run v-change-acme-user-dcv $user $ca 9c0e4a1b2d3f4e5a6b7c8d9e0f1a2b3c.pebble.test
     assert_failure $E_NOTEXIST
 
     # A new account is registered with the server wide credentials

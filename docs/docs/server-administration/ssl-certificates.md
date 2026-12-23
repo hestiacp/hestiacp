@@ -123,7 +123,13 @@ Existing TXT records at the same name, such as SPF, are kept. CAs that give ever
 
 When Hestia hosts the DNS zone of a domain, it adds the record before requesting a certificate. The record is never removed, because the CA checks it again later. For zones hosted elsewhere, add the record yourself; the domain settings show it when the CA is selected. The CA can take some time to check a new record, so the first request may fail: try again later.
 
-The record belongs to the server wide account of the CA. Users with their own EAB credentials (`v-add-acme-user`) have their own account at the CA, with a different record.
+The record belongs to the server wide account of the CA. Users with their own EAB credentials (`v-add-acme-user`) have their own account at the CA, with a different value. They enter it under **Edit User** → **SSL Certificate Authorities**, or:
+
+```bash
+v-change-acme-user-dcv bob myca 9c0e4a1b2d3f4e5a6b7c8d9e0f1a2b3c.example-ca.eu
+```
+
+The record name and type stay those of the CA. The value is used for the user's domains instead of the server wide one, and is removed with the user's EAB credentials (`v-delete-acme-user`). An empty value goes back to the server wide one.
 
 ### Persistent validation (dns-persist-01)
 

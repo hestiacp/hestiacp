@@ -2430,6 +2430,18 @@ function delete_http3_firewall_rules() {
     assert_success
     refute_output
 
+    USER_DATA=$HESTIA/data/users/$user
+    run get_object_value 'web' 'DOMAIN' "$docroot1_domain" '$CUSTOM_PHPROOT'
+    assert_success
+    assert_output "$HOMEDIR/$user/web/$docroot1_domain/public_html"
+
+    # Older versions stored the PHP root with a trailing slash
+    update_object_value 'web' 'DOMAIN' "$docroot1_domain" '$CUSTOM_PHPROOT' "$HOMEDIR/$user/web/$docroot1_domain/public_html/"
+
+    run v-rebuild-web-domain $user "$docroot1_domain"
+    assert_success
+    refute_output
+
     run grep -h "open_basedir" $(find -L /etc/php/ -name "$docroot1_domain.conf")
     assert_success
     assert_output --partial "/$docroot1_domain/public_html:"
@@ -2476,6 +2488,15 @@ function delete_http3_firewall_rules() {
     run v-change-web-domain-docroot $user "$docroot1_domain" "$docroot2_domain"
     assert_success
     refute_output
+
+    USER_DATA=$HESTIA/data/users/$user
+    run get_object_value 'web' 'DOMAIN' "$docroot1_domain" '$CUSTOM_DOCROOT'
+    assert_success
+    assert_output "$HOMEDIR/$user/web/$docroot2_domain/public_html"
+
+    run get_object_value 'web' 'DOMAIN' "$docroot1_domain" '$CUSTOM_PHPROOT'
+    assert_success
+    assert_output "$HOMEDIR/$user/web/$docroot2_domain/public_html"
 
     echo "private-ok" > "$HOMEDIR/$user/web/$docroot2_domain/private/private-test.txt"
     echo -e '<?php\necho "doc2-root-".$_SERVER["HTTP_HOST"]."-".trim(file_get_contents(__DIR__."/../private/private-test.txt"));' > "$HOMEDIR/$user/web/$docroot2_domain/public_html/php-test.php"

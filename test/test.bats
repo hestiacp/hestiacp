@@ -470,6 +470,45 @@ EOF
     assert_equal "$ip" '10.0.0.2'
 }
 
+@test "IPv6: sort_private_ips_last keeps IPv6 before private IPv4 addresses" {
+    local HESTIA="$BATS_TEST_TMPDIR"
+    add_test_ip 10.0.0.2 admin shared
+    add_test_ip 203.0.113.10 admin shared
+    add_test_ip 2001:db8::1 admin shared
+
+    run sort_private_ips_last <<< $'10.0.0.2\n2001:db8::1\n203.0.113.10'
+    assert_success
+    assert_output $'2001:db8::1\n203.0.113.10\n10.0.0.2'
+}
+
+@test "IPv6: get_user_ip6s lists dedicated before shared addresses" {
+    local HESTIA="$BATS_TEST_TMPDIR" ROOT_USER='admin' ipv6 local_ipv6
+    add_test_ip 203.0.113.10 admin shared
+    add_test_ip 2001:db8::1 admin shared
+    add_test_ip 2001:db8::2 "$user" dedicated
+    add_test_ip 2001:db8::3 "$user2" dedicated
+    add_test_ip 2001:db8::4 admin dedicated
+
+    run get_user_ip6s
+    assert_success
+    assert_output $'2001:db8::2\n2001:db8::1'
+
+    get_user_ipv6
+    assert_equal "$ipv6" '2001:db8::2'
+    assert_equal "$local_ipv6" '2001:db8::2'
+}
+
+@test "IPv6: get_user_ips leaves out IPv6 addresses" {
+    local HESTIA="$BATS_TEST_TMPDIR" ROOT_USER='admin'
+    add_test_ip 203.0.113.10 admin shared
+    add_test_ip 2001:db8::1 admin shared
+    add_test_ip 2001:db8::2 "$user" dedicated
+
+    run get_user_ips
+    assert_success
+    assert_output '203.0.113.10'
+}
+
 @test "IPv6: hst_detect_ip_version detects IPv6" {
     run hst_detect_ip_version "2001:db8::1"
     assert_success

@@ -45,7 +45,6 @@ while [[ "$domain" =~ ^(www\.|\.) ]] || [[ "$domain" =~ \.$ ]]; do
 	format_domain
 done
 format_domain_idn
-# TODO: $domain_idn not used in this script - maybe $domain should be converted to $doman_idn ?
 
 #----------------------------------------------------------#
 #                    Verifications                         #
@@ -160,8 +159,30 @@ fi
 #                       Hestia                             #
 #----------------------------------------------------------#
 
+# Remove the statistics of the old name
+if [ -n "$STATS" ] && [ "$STATS" != 'no' ]; then
+	domain_idn=$domain
+	format_domain_idn
+	rm -f "/etc/awstats/$STATS.$domain_idn.conf"
+	sed -i "/ ${domain//./[.]}$/d" "$HESTIA/data/queue/webstats.pipe"
+fi
+
 # Rebuilding vhosts
-$BIN/v-rebuild-web-domains "$user" "$restart"
+$BIN/v-rebuild-web-domains "$user" 'no'
+
+# Remove the old configuration: its password protection would also apply to a
+# new domain with the old name
+rm -rf "$HOMEDIR/$user/conf/web/$domain"
+
+# Restarting web server
+$BIN/v-restart-web-backend "$restart"
+check_result $? "Backend restart failed" > /dev/null
+
+$BIN/v-restart-web "$restart"
+check_result $? "Web restart failed" > /dev/null
+
+$BIN/v-restart-proxy "$restart"
+check_result $? "Proxy restart failed" > /dev/null
 
 # Logging
 $BIN/v-log-action "$user" "Info" "Web" "Renamed web domain (Old Domain: $domain, New Domain: $new_domain)."

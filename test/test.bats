@@ -4880,6 +4880,47 @@ EVIL='x'" > /tmp/backup_exclusions_unknownkey
 
 
 #----------------------------------------------------------#
+#                    Rename web domain                     #
+#----------------------------------------------------------#
+
+@test "Rename: Web domain is served with its new name" {
+    local old=rename.$domain new=renamed.$domain
+    run v-add-web-domain $user $old
+    assert_success
+    run v-add-web-domain-stats $user $old awstats
+    assert_success
+    echo -e "<?php\necho 'Hestia Test:'.(4*3);" > $HOMEDIR/$user/web/$old/public_html/php-test.php
+
+    run v-change-web-domain-name $user $old $new
+    assert_success
+
+    validate_web_domain $user $new 'Hestia Test:12' 'php-test.php'
+    assert_dir_not_exist $HOMEDIR/$user/conf/web/$old
+    run ls /etc/awstats
+    refute_output --partial "awstats.$old.conf"
+}
+
+@test "Rename: Password protection follows the domain" {
+    local old=rename.$domain new=renamed.$domain
+    run v-add-web-domain-httpauth $user $new test-5285 "$(generate_password)"
+    assert_success
+    run v-change-web-domain-name $user $new $old
+    assert_success
+    validate_web_domain $user $old '401 Authorization Required' 'php-test.php'
+
+    # A new domain with the previous name is not protected
+    run v-add-web-domain $user $new
+    assert_success
+    echo -e "<?php\necho 'Hestia Test:'.(4*3);" > $HOMEDIR/$user/web/$new/public_html/php-test.php
+    validate_web_domain $user $new 'Hestia Test:12' 'php-test.php'
+
+    run v-delete-web-domain $user $old
+    assert_success
+    run v-delete-web-domain $user $new
+    assert_success
+}
+
+#----------------------------------------------------------#
 #                  Change owner scripts                    #
 #----------------------------------------------------------#
 

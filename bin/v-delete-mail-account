@@ -61,6 +61,8 @@ if [[ "$MAIL_SYSTEM" =~ exim ]]; then
 	sed -i "/^$account$/d" $HOMEDIR/$user/conf/mail/$domain/fwd_only
 	sed -i "/^$account@$domain_idn:/d" $HOMEDIR/$user/conf/mail/$domain/limits
 	rm -f "$HOMEDIR/$user/conf/mail/$domain/autoreply.$account.msg"
+	# List of the senders that got an autoreply ("once" in the exim config)
+	rm -f "/var/spool/exim4/autoreply.$account@$domain_idn"
 	# Delete relative to the verified root-owned mail directory, so swapped
 	# symlinks can't redirect the removal outside the user's home
 	(

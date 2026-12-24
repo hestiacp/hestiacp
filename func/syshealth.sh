@@ -706,3 +706,58 @@ syshealth_adapt_exim_ipv6() {
 		EXIM_IPV6_CHANGED='yes'
 	fi
 }
+
+# Ensure ProFTPD AppArmor local rules allow certificates, socket, ~/web listing,
+# and capability chown (#6047). Pass --restart to restart proftpd when rules change.
+add_proftpd_apparmor_rules() {
+	local profile="/etc/apparmor.d/proftpd"
+	local rules_file="/etc/apparmor.d/local/proftpd"
+	local restart_on_change=false
+	local missing=false rule
+
+	PROFTPD_APPARMOR_UPDATED=false
+	if [ "${1:-}" = "--restart" ]; then
+		restart_on_change=true
+	fi
+
+	local -a rules=(
+		"# Configuration added by Hestia"
+		"/usr/local/hestia/ssl/certificate.crt r,"
+		"/usr/local/hestia/ssl/certificate.key r,"
+		"/run/proftpd.sock rw,"
+		"@{HOME}/web/ r,"
+		"capability chown,"
+	)
+
+	if [ ! -f "$rules_file" ]; then
+		missing=true
+	else
+		for rule in "${rules[@]}"; do
+			if ! grep -qxF -- "$rule" "$rules_file"; then
+				missing=true
+				break
+			fi
+		done
+	fi
+	[ "$missing" = true ] || return 0
+
+	mkdir -p /etc/apparmor.d/local
+	if [ -s "$rules_file" ] && [ -n "$(tail -c 1 "$rules_file")" ]; then
+		printf '\n' >> "$rules_file"
+	fi
+	for rule in "${rules[@]}"; do
+		if [ ! -f "$rules_file" ] || ! grep -qxF -- "$rule" "$rules_file"; then
+			printf '%s\n' "$rule" >> "$rules_file"
+		fi
+	done
+	chmod 644 "$rules_file"
+
+	echo "[ + ] Updating AppArmor rules for ProFTPd"
+	PROFTPD_APPARMOR_UPDATED=true
+	if command -v apparmor_parser > /dev/null 2>&1 && [ -f "$profile" ]; then
+		apparmor_parser -r "$profile" > /dev/null 2>&1 || true
+	fi
+	if [ "$restart_on_change" = true ] && command -v systemctl > /dev/null 2>&1; then
+		systemctl restart proftpd > /dev/null 2>&1 || true
+	fi
+}

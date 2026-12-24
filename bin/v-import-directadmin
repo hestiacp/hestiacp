@@ -14,6 +14,8 @@
 
 # shellcheck source=/usr/local/hestia/func/main.sh
 source "$HESTIA"/func/main.sh
+# shellcheck source=/usr/local/hestia/func/domain.sh
+source "$HESTIA"/func/domain.sh
 # shellcheck source=/etc/hestiacp/hestia.conf
 source /etc/hestiacp/hestia.conf
 # load config file
@@ -343,8 +345,8 @@ if [ -e restored_domains ]; then
 				find /home/"$directadmin_user"/mail/"$da_mail_domain" -type f -name 'dovecot*' -delete
 				da_restore_imap_pass "$da_imap" "$da_mail_domain" "$directadmin_user"
 			done
-
 			"$BIN"/v-rebuild-mail-domain "$directadmin_user" "$da_mail_domain"
+			warn_md5_mail_accounts "$directadmin_user" "$da_mail_domain"
 		fi
 	done
 fi

@@ -58,6 +58,49 @@ If you are unable to receive emails, make sure you have setup your DNS properly.
 
 When you are done you can check the configuration via [MXToolBox](https://mxtoolbox.com/MXLookup.aspx).
 
+## Mailboxes with an old MD5 password
+
+Older versions of Hestia (mostly 1.5 and before) stored mailbox passwords as an MD5 hash, and passwords imported from another control panel can have one too. The hash stays that way until the password is changed. MD5 is weak: if the hashes leak, the passwords are easy to crack. Dovecot 2.4, used on Debian 13 and Ubuntu 26.04, refuses these hashes by default, so these mailboxes can not log in with IMAP, POP3, SMTP or webmail. With Dovecot 2.3 they still work.
+
+Hestia lists the affected mailboxes when you restore a backup and when you run the migration script after an [operating system upgrade](./os-upgrades). To find them yourself, run this command as root. It prints the user, domain and account:
+
+```bash
+grep -HE " MD5='(\{MD5(-CRYPT)?\}|(\{[^}']*\})?\\\$1\\\$)" /usr/local/hestia/data/users/*/mail/*.conf \
+	| sed -nE "s|^.*/users/([^/]+)/mail/(.+)\.conf:ACCOUNT='([^']+)'.*|\1 \2 \3|p"
+```
+
+### Set a new password
+
+Any password change replaces the MD5 hash with a stronger one:
+
+- In the control panel, edit the mail account and set a new password.
+- On the command line, run `v-change-mail-account-password USER DOMAIN ACCOUNT PASSWORD`.
+- In webmail, if it offers to change the password. The user has to log in first, so this only works while Dovecot still accepts the old password: before the operating system upgrade, or with the temporary setting below.
+
+Suspended accounts have to be unsuspended before their password can be changed.
+
+### Temporarily allow the old passwords
+
+If you can not change all passwords at once, you can let Dovecot 2.4 accept them for a while.
+
+::: warning
+This lowers the security of the whole mail server: Dovecot then accepts MD5 and other weak hashes for every mailbox. Only use it until the passwords are changed. A later version of Dovecot may remove the setting.
+:::
+
+Create `/etc/dovecot/conf.d/99-weak-schemes.conf` with this line. Dovecot 2.3 does not know the setting and will not start with it:
+
+```text
+auth_allow_weak_schemes = yes
+```
+
+Check the configuration and restart Dovecot:
+
+```bash
+doveconf -n > /dev/null && systemctl restart dovecot
+```
+
+Hestia upgrades and the migration scripts do not change this file. To refuse the old passwords again, delete it and restart Dovecot.
+
 ## Automatically purge old Trash and Spam messages
 
 Mail clients do not always empty Trash or Spam folders, so these folders can keep growing until they use a lot of disk space. You can either let Dovecot automatically remove old messages from these folders, or run a scheduled cleanup script.

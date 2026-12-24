@@ -1581,6 +1581,9 @@ function stats_ordinary_login() {
     assert_output --partial '503 Service'
     assert_output --partial 'Retry-After: 86400'
     assert_output --partial 'This site is currently suspended'
+
+    # Requests go to the same log as before the suspension
+    assert_file_contains "/var/log/$WEB_SYSTEM/domains/$domain.log" 'GET /some/page '
 }
 
 @test "WEB: Unsuspend web domain" {
@@ -2430,9 +2433,29 @@ function delete_http3_firewall_rules() {
     assert_success
     refute_output
 
+    USER_DATA=$HESTIA/data/users/$user
+    run get_object_value 'web' 'DOMAIN' "$docroot1_domain" '$CUSTOM_PHPROOT'
+    assert_success
+    assert_output "$HOMEDIR/$user/web/$docroot1_domain/public_html"
+
+    # Older versions stored the PHP root with a trailing slash
+    update_object_value 'web' 'DOMAIN' "$docroot1_domain" '$CUSTOM_PHPROOT' "$HOMEDIR/$user/web/$docroot1_domain/public_html/"
+
+    run v-rebuild-web-domain $user "$docroot1_domain"
+    assert_success
+    refute_output
+
+    run grep -h "open_basedir" $(find -L /etc/php/ -name "$docroot1_domain.conf")
+    assert_success
+    assert_output --partial "/$docroot1_domain/public_html:"
+
     run v-change-web-domain-backend-tpl $user "$docroot1_domain" "default" "yes"
     assert_success
     refute_output
+
+    run grep -h "open_basedir" $(find -L /etc/php/ -name "$docroot1_domain.conf")
+    assert_success
+    assert_output --partial "/$docroot1_domain/public_html:"
 
     echo "parent-ok" > "$HOMEDIR/$user/web/$docroot1_domain/public_html/parent-test.txt"
     echo -e '<?php\necho "self-phproot-".$_SERVER["HTTP_HOST"]."-".trim(file_get_contents(__DIR__."/../parent-test.txt"));' > "$HOMEDIR/$user/web/$docroot1_domain/public_html/public/php-test.php"
@@ -2468,6 +2491,15 @@ function delete_http3_firewall_rules() {
     run v-change-web-domain-docroot $user "$docroot1_domain" "$docroot2_domain"
     assert_success
     refute_output
+
+    USER_DATA=$HESTIA/data/users/$user
+    run get_object_value 'web' 'DOMAIN' "$docroot1_domain" '$CUSTOM_DOCROOT'
+    assert_success
+    assert_output "$HOMEDIR/$user/web/$docroot2_domain/public_html"
+
+    run get_object_value 'web' 'DOMAIN' "$docroot1_domain" '$CUSTOM_PHPROOT'
+    assert_success
+    assert_output "$HOMEDIR/$user/web/$docroot2_domain/public_html"
 
     echo "private-ok" > "$HOMEDIR/$user/web/$docroot2_domain/private/private-test.txt"
     echo -e '<?php\necho "doc2-root-".$_SERVER["HTTP_HOST"]."-".trim(file_get_contents(__DIR__."/../private/private-test.txt"));' > "$HOMEDIR/$user/web/$docroot2_domain/public_html/php-test.php"
@@ -3106,9 +3138,39 @@ function delete_http3_firewall_rules() {
     refute_output
 }
 
+@test "MAIL: Account password hash is bcrypt with cost 10" {
+	run grep "ACCOUNT='test'" "$HESTIA/data/users/$user/mail/$domain.conf"
+	assert_output --partial "MD5='{BLF-CRYPT}\$2y\$10\$"
+	run v-generate-password-hash bcrypt 16 "$userpass2"
+	assert_failure
+	run v-generate-password-hash bcrypt 10 "$(printf 'a%.0s' {1..73})"
+	assert_failure
+}
+
 @test "MAIL: Add account (duplicate)" {
 	run v-add-mail-account $user $domain test "$userpass2"
 	assert_failure $E_EXISTS
+}
+
+@test "MAIL: No weak password hash without bcrypt and Argon2id" {
+	local stub hash
+	stub=$(mktemp -d)
+	printf '#!/bin/sh\necho "MD5 MD5-CRYPT SHA512-CRYPT"\n' > "$stub/doveadm"
+	chmod +x "$stub/doveadm"
+	hash=$(grep "ACCOUNT='test'" "$HESTIA/data/users/$user/mail/$domain.conf")
+
+	PATH="$stub:$PATH" run v-add-mail-account $user $domain nohash "$userpass2"
+	assert_failure $E_NOTEXIST
+	assert_output --partial "password hash"
+	run grep "ACCOUNT='nohash'" "$HESTIA/data/users/$user/mail/$domain.conf"
+	assert_failure
+	assert_dir_not_exist "/home/$user/mail/$domain/nohash"
+
+	PATH="$stub:$PATH" run v-change-mail-account-password $user $domain test "$userpass1"
+	assert_failure $E_NOTEXIST
+	run grep "ACCOUNT='test'" "$HESTIA/data/users/$user/mail/$domain.conf"
+	assert_output "$hash"
+	rm -rf "$stub"
 }
 
 @test "MAIL: Add account 2" {
@@ -3371,6 +3433,39 @@ function delete_http3_firewall_rules() {
     run v-delete-mail-domain $user bløst.рф
     assert_success
     refute_output
+}
+
+@test "MAIL: Delete domain removes its webmail logs" {
+    if [ "$WEB_SYSTEM" != "nginx" ] && [ "$PROXY_SYSTEM" != "nginx" ]; then
+        skip "Webmail logs are written by nginx"
+    fi
+    if [ -z "$WEBMAIL_ALIAS" ]; then
+        skip "No webmail alias"
+    fi
+
+    run v-add-mail-domain $user "logs-$domain"
+    assert_success
+    refute_output
+
+    # The logs nginx writes and the copies logrotate keeps
+    log="/var/log/nginx/domains/$WEBMAIL_ALIAS.logs-$domain"
+    assert_file_contains "$HOMEDIR/$user/conf/mail/logs-$domain/nginx.conf" "$log.log"
+    touch "$log.log" "$log.error.log" "$log.log.1" "$log.log.2.gz" "$log.error.log.1"
+    # A log of another domain whose name starts the same way
+    other="/var/log/nginx/domains/$WEBMAIL_ALIAS.logs-$domain.uk.log"
+    touch "$other"
+
+    run v-delete-mail-domain $user "logs-$domain"
+    assert_success
+    refute_output
+
+    assert_file_not_exist "$log.log"
+    assert_file_not_exist "$log.error.log"
+    assert_file_not_exist "$log.log.1"
+    assert_file_not_exist "$log.log.2.gz"
+    assert_file_not_exist "$log.error.log.1"
+    assert_file_exist "$other"
+    rm -f "$other"
 }
 
 

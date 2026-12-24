@@ -831,6 +831,7 @@ if [ "$mail" != 'no' ] && [ -n "$MAIL_SYSTEM" ]; then
 		"$BIN"/v-rebuild-mail-domain "$user" "$domain"
 
 	done
+	warn_md5_mail_accounts "$user" $domains | tee -a $tmpdir/restore.log
 
 	# Restarting web server
 	"$BIN"/v-restart-web

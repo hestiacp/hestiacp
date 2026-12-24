@@ -240,5 +240,15 @@ if [[ "$FTP_SYSTEM" =~ proftpd ]]; then
 
 fi
 
+#----------------------------------------------------------#
+#                     Mailbox passwords                    #
+#----------------------------------------------------------#
+
+echo
+echo "[ * ] Checking mailbox passwords:"
+# shellcheck source=/usr/local/hestia/func/domain.sh
+source "$HESTIA/func/domain.sh"
+warn_md5_mail_accounts | grep . || echo "[ - ] No mailboxes with a weak password found"
+
 echo
 echo "[ * ] Configuration finished!"

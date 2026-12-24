@@ -17,10 +17,10 @@
 ####### You can use \n within the string to create new lines.                   #######
 #######################################################################################
 
-upgrade_config_set_value 'UPGRADE_UPDATE_WEB_TEMPLATES' 'false'
+upgrade_config_set_value 'UPGRADE_UPDATE_WEB_TEMPLATES' 'true'
 upgrade_config_set_value 'UPGRADE_UPDATE_DNS_TEMPLATES' 'false'
 upgrade_config_set_value 'UPGRADE_UPDATE_MAIL_TEMPLATES' 'false'
-upgrade_config_set_value 'UPGRADE_REBUILD_USERS' 'false'
+upgrade_config_set_value 'UPGRADE_REBUILD_USERS' 'true'
 upgrade_config_set_value 'UPGRADE_UPDATE_FILEMANAGER_CONFIG' 'false'
 
 # HTTP/3 (QUIC): set "reuseport" once per IP in /etc/nginx/conf.d/<ip>.conf instead of in
@@ -157,4 +157,34 @@ if [ "$WEB_BACKEND" = "php-fpm" ]; then
 		cp -f "$HESTIA_INSTALL_DIR/php-fpm/www.conf" "$www_conf"
 	done
 	unset www_conf
+fi
+
+# Ensure ProFTPD AppArmor local rules allow listing ~/web and capability chown (#6047)
+if [[ "$FTP_SYSTEM" =~ proftpd ]] && [ -f /etc/apparmor.d/proftpd ]; then
+	(
+		source "$HESTIA/func/syshealth.sh"
+		add_proftpd_apparmor_rules --restart
+	) || true
+fi
+
+# With nginx as proxy in front of Apache, the suspended templates logged to
+# /var/log/nginx/domains instead of the web server's folder, and those logs stayed
+# there when the domain was deleted. Domains of suspended users are not rebuilt at the
+# end of the upgrade, so change the path in their existing configs, then remove the old
+# logs. Only web domains have a .bytes file, so webmail logs in the same folder are
+# kept, and so are logs another config still uses (a custom template for example).
+if [ "$PROXY_SYSTEM" = "nginx" ] && [ "$WEB_SYSTEM" = "apache2" ]; then
+	echo "[ * ] Removing old logs of suspended web domains"
+	grep -rlsZF --include='nginx*.conf' "$HESTIA/data/templates/web/suspend" "$HOMEDIR"/*/conf/web \
+		| xargs -0r sed -i 's|/var/log/nginx/domains/|/var/log/apache2/domains/|'
+	proxy_logs_used="$(grep -rahosE "/var/log/nginx/domains/[^[:space:];\"']+" /etc/nginx "$HOMEDIR"/*/conf)"
+	for proxy_bytes in /var/log/nginx/domains/*.bytes; do
+		[ -f "$proxy_bytes" ] || continue
+		for proxy_log in "${proxy_bytes%.bytes}".{bytes,log,error.log}; do
+			if ! grep -qxF "$proxy_log" <<< "$proxy_logs_used"; then
+				rm -f "$proxy_log" "$proxy_log"[.-]*
+			fi
+		done
+	done
+	unset proxy_bytes proxy_log proxy_logs_used
 fi

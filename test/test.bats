@@ -1360,6 +1360,19 @@ EOF
 	fi
 }
 
+@test "Ip: v-list-user-ips lists dedicated before shared addresses" {
+    add_test_ip 10.255.0.2 "$user" dedicated
+    add_test_ip 10.255.0.1 "$ROOT_USER" shared
+    add_test_ip 203.0.113.10 "$ROOT_USER" shared
+    run v-list-user-ips $user plain
+    rm -f "$HESTIA"/data/ips/{10.255.0.2,10.255.0.1,203.0.113.10}
+    assert_success
+
+    # Leave out the addresses of the test server
+    run awk '$1 ~ /^(10\.255\.0|203\.0\.113)\./ {print $1}' <<< "$output"
+    assert_output $'10.255.0.2\n203.0.113.10\n10.255.0.1'
+}
+
 @test "Ip: Add IP for rest of the test" {
     local ip="198.18.0.125"
     run v-add-sys-ip $ip 255.255.255.255 $interface $user

@@ -4079,6 +4079,28 @@ function mysql_add_legacy_grant() {
   assert_file_not_exist /etc/exim4/smtp_relay.conf
 }
 
+@test "System: Saving the PHP settings keeps the command line config" {
+    local ini cli='' saved=/tmp/php-ini-5285
+    mkdir $saved
+    cp -p --parents /etc/php/*/*/php.ini $saved/
+    cp "$(ls /etc/php/*/fpm/php.ini | tail -n1)" $saved/new.ini
+    echo '; test-5285' >> $saved/new.ini
+
+    run v-change-sys-service-config $saved/new.ini php no
+    assert_success
+    for ini in /etc/php/*/cli/php.ini; do
+        cmp -s $ini $saved$ini || cli="$cli $ini"
+    done
+    run grep -L '^; test-5285' /etc/php/*/fpm/php.ini
+
+    # Put the files back before the checks, the next tests need them
+    cp -rp $saved/etc/php /etc/
+    rm -rf $saved /etc/php/*/*/php.ini.vst.back
+
+    assert_equal "$cli" ''
+    refute_output
+}
+
 @test "System: Add Mail DNSBL (Simple Syntax)" {
   run v-add-sys-mail-dnsbl sbl.spamhaus.org
   assert_success

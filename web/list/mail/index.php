@@ -28,7 +28,6 @@ if (empty($_GET["domain"])) {
 	unset($output);
 	exec(HESTIA_CMD . "v-list-user-ips " . $user . " json", $output, $return_var);
 	$ips = json_decode(implode("", $output), true);
-	$ips = array_reverse($ips, true);
 	unset($output);
 	exec(
 		HESTIA_CMD .

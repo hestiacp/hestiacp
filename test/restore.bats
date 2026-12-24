@@ -638,6 +638,48 @@ function validate_web_domain() {
     assert_equal "$(get_object_value 'web' 'DOMAIN' "$domain" '$SSL_KEY_ALGO')" 'ecdsa-384'
 }
 
+@test "Restore[5]: Hestia backup keeps the password protection of web domains" {
+    local domain="httpauth.hestia.com"
+    local open_domain="open.httpauth.hestia.com"
+    local conf_dir="$HOMEDIR/$userbk/conf/web/$domain"
+    local archive_name auth_hash
+
+    run v-add-web-domain $userbk $domain
+    assert_success
+    run v-add-web-domain $userbk $open_domain
+    assert_success
+    run v-add-web-domain-httpauth $userbk $domain guest t3st-p4ssw0rd
+    assert_success
+
+    USER_DATA=$HESTIA/data/users/$userbk
+    auth_hash=$(get_object_value 'web' 'DOMAIN' "$domain" '$AUTH_HASH')
+    refute [ -z "$auth_hash" ]
+
+    run v-backup-user $userbk
+    assert_success
+    archive_name=$(grep -o "^BACKUP='[^']*'" "$USER_DATA/backup.conf" | tail -n1 | cut -d "'" -f 2)
+
+    run v-delete-web-domain $userbk $domain
+    assert_success
+    run v-delete-web-domain $userbk $open_domain
+    assert_success
+    run v-restore-web-domain $userbk "$archive_name" "$domain,$open_domain"
+    rm -f "$BACKUP/$archive_name"
+    assert_success
+
+    assert_equal "$(get_object_value 'web' 'DOMAIN' "$domain" '$AUTH_USER')" 'guest'
+    assert_equal "$(get_object_value 'web' 'DOMAIN' "$domain" '$AUTH_HASH')" "$auth_hash"
+    run cat "$conf_dir/htpasswd"
+    assert_output "guest:$auth_hash"
+    # The protection of the HTTPS site is a link to the one of the HTTP site
+    run bash -c "ls $conf_dir/*.ssl.conf_htaccess"
+    assert_success
+
+    # Only the domain that had a password asks for it
+    assert_equal "$(get_object_value 'web' 'DOMAIN' "$open_domain" '$AUTH_USER')" ''
+    assert_file_not_exist "$HOMEDIR/$userbk/conf/web/$open_domain/htpasswd"
+}
+
 @test "Restore[5]: Hestia backup warns about mailboxes with an MD5 password" {
     local domain="md5-password.hestia.com"
     local hash='$1$Ab3dEf9h$bzr9YWDGFWDVEJ4yFWGLK0'

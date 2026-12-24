@@ -504,25 +504,28 @@ rebuild_web_domain_conf() {
 		if [ "$WEB_SYSTEM" = "nginx" ] || [ "$PROXY_SYSTEM" = "nginx" ]; then
 			htaccess="$HOMEDIR/$user/conf/web/$domain/nginx.conf_htaccess"
 			shtaccess="$HOMEDIR/$user/conf/web/$domain/nginx.ssl.conf_htaccess"
-			if [ ! -f "$htaccess" ]; then
+			if ! grep -qsF "$htpasswd" "$htaccess"; then
 				echo "auth_basic  \"$domain password access\";" > $htaccess
 				echo "auth_basic_user_file    $htpasswd;" >> $htaccess
-				ln -s $htaccess $shtaccess
 				restart_required='yes'
 			fi
 		else
 			htaccess="$HOMEDIR/$user/conf/web/$domain/apache2.conf_htaccess"
 			shtaccess="$HOMEDIR/$user/conf/web/$domain/apache2.ssl.conf_htaccess"
-			if [ ! -f "$htaccess" ]; then
+			if ! grep -qsF "$htpasswd" "$htaccess"; then
 				echo "<Directory $docroot>" > $htaccess
 				echo "    AuthUserFile $htpasswd" >> $htaccess
 				echo "    AuthName \"$domain access\"" >> $htaccess
 				echo "    AuthType Basic" >> $htaccess
 				echo "    Require valid-user" >> $htaccess
 				echo "</Directory>" >> $htaccess
-				ln -s $htaccess $shtaccess
 				restart_required='yes'
 			fi
+		fi
+		# After a restore this link can be missing, or a copy with another user name
+		if ! grep -qsF "$htpasswd" "$shtaccess"; then
+			ln -sf "$htaccess" "$shtaccess"
+			restart_required='yes'
 		fi
 		chmod 644 $htpasswd $htaccess
 		chgrp $user $htpasswd $htaccess

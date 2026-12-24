@@ -4884,12 +4884,35 @@ EVIL='x'" > /tmp/backup_exclusions_unknownkey
 #----------------------------------------------------------#
 
 @test "Change: Change domain owner" {
-    run v-change-domain-owner $domain $user2
+    run v-add-mail-account $user $domain autoreply "$(generate_password)"
+    assert_success
+    run v-add-mail-account-autoreply $user $domain autoreply 'Out of office'
     assert_success
 
-    run v-restart-web
-    run v-restart-proxy
+    run v-change-domain-owner $domain $user2
+    assert_success
+}
 
+@test "Change: Website is served after the change of owner" {
+    local moved=moved.$domain
+    run v-add-web-domain $user $moved
+    assert_success
+    echo -e "<?php\necho 'Hestia Test:'.(4*3);" > $HOMEDIR/$user/web/$moved/public_html/php-test.php
+
+    run v-change-domain-owner $moved $user2
+    assert_success
+    validate_web_domain $user2 $moved 'Hestia Test:12' 'php-test.php'
+
+    run v-delete-web-domain $user2 $moved
+    assert_success
+}
+
+@test "Change: Autoreply message moves with the domain" {
+    run v-list-mail-account-autoreply $user2 $domain autoreply plain
+    assert_success
+    assert_output --partial 'Out of office'
+    assert_file_contains $HOMEDIR/$user2/conf/mail/$domain/autoreply.autoreply.msg 'Out of office'
+    assert_file_not_exist $HESTIA/data/users/$user/mail/autoreply@$domain.msg
 }
 
 @test "Change: Change database owner" {

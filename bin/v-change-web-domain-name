@@ -178,6 +178,18 @@ rm -rf "$HOMEDIR/$user/conf/web/$domain"
 $BIN/v-restart-web-backend "$restart"
 check_result $? "Backend restart failed" > /dev/null
 
+# PHP-FPM opens the socket of the new name a moment after its reload, see
+# v-add-web-domain-backend. Wait for it, or the first visitors get an error
+if [ -n "$BACKEND" ] && [ "$restart" != 'no' ] && [ "$restart" != 'scheduled' ] && [ "$SCHEDULED_RESTART" != 'yes' ]; then
+	listen_target=$(cat /etc/php/*/fpm/pool.d/"$new_domain.conf" 2> /dev/null | grep -oP '^listen\s*=\s*\K/.*')
+	if [ -n "$listen_target" ]; then
+		for _ in $(seq 1 50); do
+			[ -S "$listen_target" ] && break
+			sleep 0.1
+		done
+	fi
+fi
+
 $BIN/v-restart-web "$restart"
 check_result $? "Web restart failed" > /dev/null
 

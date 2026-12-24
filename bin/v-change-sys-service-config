@@ -85,12 +85,14 @@ for config in $dst; do
 done
 
 # Checking diff between src and dst configs
+changed=''
 for config in $dst; do
 	diff -q "$src" "$config" > /dev/null
 
 	if [ $? -ne 0 ]; then
 		cp "$config" "$config.vst.back"
 		cp "$src" "$config"
+		changed="$changed $config"
 		update="yes"
 	fi
 done
@@ -112,10 +114,13 @@ if [ "$update" = 'yes' ] && [ "$restart" != 'no' ]; then
 	if [[ "$service" != "hestiaweb" ]]; then
 		$BIN/v-restart-service "$service" > /dev/null 2>&1
 		if [ $? -ne 0 ]; then
-			for config in $dst; do
+			# Only the changed files have a backup
+			for config in $changed; do
 				cat "$config.vst.back" > "$config"
 				rm -f "$config.vst.back"
 			done
+			# The service may be down: start it again with the old configuration
+			$BIN/v-restart-service "$service" > /dev/null 2>&1
 			check_result "$E_RESTART" "ERROR: $service failed to start with new configuration."
 		fi
 	else

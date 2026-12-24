@@ -4179,6 +4179,32 @@ function mysql_add_legacy_grant() {
   assert_equal "$(exim -bpc)" 0
 }
 
+@test "System: Service keeps running when its new config is refused" {
+    if [ ! -d /run/systemd/system ]; then
+        skip "Service restarts are not checked without systemd"
+    fi
+    local new=/tmp/my.cnf-5285 second=/etc/mysql/test-5285/my.cnf
+    local config=$(find /etc/my* -name my.cnf | head -n1)
+    local before=$(cat $config)
+    printf '%s\n[mysqld]\ntest_5285 = 1\n' "$before" > $new
+    # Some services have several files: this one already has the new content
+    mkdir -p /etc/mysql/test-5285
+    cp $new $second
+
+    run v-change-sys-service-config $new mysql yes
+    local after=$(cat $config) other=$(cat $second) up=yes
+    mysql_root_query 'SELECT 1' > /dev/null 2>&1 || up=no
+
+    # Put things back before the checks, the next tests need the database
+    rm -rf /etc/mysql/test-5285
+    [ "$up" = yes ] || v-restart-service mysql
+
+    assert_failure $E_RESTART
+    assert_equal "$after" "$before"
+    assert_equal "$other" "$(cat $new)"
+    assert_equal "$up" yes
+    rm -f $new
+}
 
 #----------------------------------------------------------#
 #                        Firewall                          #

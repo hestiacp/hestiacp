@@ -4062,6 +4062,24 @@ function mysql_add_legacy_grant() {
   refute_output
 }
 
+@test "System: ClamAV accepts a new config" {
+    if [ ! -d /run/systemd/system ] || ! systemctl cat clamav-daemon > /dev/null 2>&1; then
+        skip "ClamAV is not installed"
+    fi
+    local config=$(v-list-sys-clamd-config plain) old=/tmp/clamd-5285.old
+    cp -p $config $old
+    { cat $old; echo '# test-5285'; } > /tmp/clamd-5285.new
+
+    run v-change-sys-service-config /tmp/clamd-5285.new clamd yes
+    local saved=$(tail -n1 $config)
+    cat $old > $config
+    v-restart-service clamav-daemon
+    rm -f $old /tmp/clamd-5285.new "$config.vst.back"
+
+    assert_success
+    assert_equal "$saved" '# test-5285'
+}
+
 @test "System: Set/Enable SMTP relay" {
   run v-add-sys-smtp-relay $domain info@$domain 1234-test 587
   assert_success

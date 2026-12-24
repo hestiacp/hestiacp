@@ -397,6 +397,118 @@ function check_ip_not_banned(){
 
 }
 
+# Create the address files for the get_user_ip tests below $HESTIA, arguments are
+# address, owner, status and NAT address
+function add_test_ip() {
+    mkdir -p "$HESTIA/data/ips"
+    cat > "$HESTIA/data/ips/$1" << EOF
+OWNER='$2'
+STATUS='$3'
+NAME=''
+U_SYS_USERS=''
+U_WEB_DOMAINS='0'
+INTERFACE='eth0'
+NETMASK='255.255.255.0'
+NAT='$4'
+EOF
+}
+
+@test "is_private_ipv4" {
+    for ip in 10.0.0.2 172.16.0.1 172.31.255.254 192.168.1.1 100.64.0.1 100.127.255.254 169.254.10.1; do
+        run is_private_ipv4 "$ip"
+        assert_success
+    done
+    for ip in 1.10.0.2 172.15.0.1 172.32.0.1 192.169.1.1 100.63.0.1 100.128.0.1 109.1.1.1 203.0.113.10 2001:db8::1; do
+        run is_private_ipv4 "$ip"
+        assert_failure
+    done
+}
+
+@test "get_user_ip prefers a public over a private address" {
+    local HESTIA="$BATS_TEST_TMPDIR" ROOT_USER='admin' ip local_ip nat
+    add_test_ip 10.0.0.2 admin shared
+    add_test_ip 203.0.113.10 admin shared
+    add_test_ip 203.0.113.9 admin shared
+
+    # Shared addresses of a regular user, own addresses of the admin user
+    for user in "$user" admin; do
+        run get_user_ips
+        assert_success
+        assert_output $'203.0.113.10\n203.0.113.9\n10.0.0.2'
+
+        get_user_ip
+        assert_equal "$ip" '203.0.113.10'
+        assert_equal "$local_ip" '203.0.113.10'
+    done
+}
+
+@test "get_user_ip prefers a private address with NAT over one without" {
+    local HESTIA="$BATS_TEST_TMPDIR" ROOT_USER='admin' ip local_ip nat
+    add_test_ip 10.0.0.2 admin shared
+    add_test_ip 192.168.1.5 admin shared 203.0.113.10
+
+    get_user_ip
+    assert_equal "$ip" '203.0.113.10'
+    assert_equal "$local_ip" '192.168.1.5'
+}
+
+@test "get_user_ip uses a private address if there is no other" {
+    local HESTIA="$BATS_TEST_TMPDIR" ROOT_USER='admin' ip local_ip nat
+    add_test_ip 10.0.0.2 admin shared
+    add_test_ip 192.168.1.5 admin shared
+
+    get_user_ip
+    assert_equal "$ip" '10.0.0.2'
+}
+
+@test "get_user_ip prefers a dedicated over a shared address" {
+    local HESTIA="$BATS_TEST_TMPDIR" ROOT_USER='admin' ip local_ip nat
+    add_test_ip 10.0.0.2 "$user" dedicated
+    add_test_ip 203.0.113.10 admin shared
+
+    get_user_ip
+    assert_equal "$ip" '10.0.0.2'
+}
+
+@test "IPv6: sort_private_ips_last keeps IPv6 before private IPv4 addresses" {
+    local HESTIA="$BATS_TEST_TMPDIR"
+    add_test_ip 10.0.0.2 admin shared
+    add_test_ip 203.0.113.10 admin shared
+    add_test_ip 2001:db8::1 admin shared
+
+    run sort_private_ips_last <<< $'10.0.0.2\n2001:db8::1\n203.0.113.10'
+    assert_success
+    assert_output $'2001:db8::1\n203.0.113.10\n10.0.0.2'
+}
+
+@test "IPv6: get_user_ip6s lists dedicated before shared addresses" {
+    local HESTIA="$BATS_TEST_TMPDIR" ROOT_USER='admin' ipv6 local_ipv6
+    add_test_ip 203.0.113.10 admin shared
+    add_test_ip 2001:db8::1 admin shared
+    add_test_ip 2001:db8::2 "$user" dedicated
+    add_test_ip 2001:db8::3 "$user2" dedicated
+    add_test_ip 2001:db8::4 admin dedicated
+
+    run get_user_ip6s
+    assert_success
+    assert_output $'2001:db8::2\n2001:db8::1'
+
+    get_user_ipv6
+    assert_equal "$ipv6" '2001:db8::2'
+    assert_equal "$local_ipv6" '2001:db8::2'
+}
+
+@test "IPv6: get_user_ips leaves out IPv6 addresses" {
+    local HESTIA="$BATS_TEST_TMPDIR" ROOT_USER='admin'
+    add_test_ip 203.0.113.10 admin shared
+    add_test_ip 2001:db8::1 admin shared
+    add_test_ip 2001:db8::2 "$user" dedicated
+
+    run get_user_ips
+    assert_success
+    assert_output '203.0.113.10'
+}
+
 @test "IPv6: hst_detect_ip_version detects IPv6" {
     run hst_detect_ip_version "2001:db8::1"
     assert_success
@@ -1285,6 +1397,19 @@ function check_ip_not_banned(){
 			file_hash=$(cat $a2_remoteip |md5sum |cut -d" " -f1)
 			assert_equal "$file_hash" "$a2_remoteip_hash"
 	fi
+}
+
+@test "Ip: v-list-user-ips lists dedicated before shared addresses" {
+    add_test_ip 10.255.0.2 "$user" dedicated
+    add_test_ip 10.255.0.1 "$ROOT_USER" shared
+    add_test_ip 203.0.113.10 "$ROOT_USER" shared
+    run v-list-user-ips $user plain
+    rm -f "$HESTIA"/data/ips/{10.255.0.2,10.255.0.1,203.0.113.10}
+    assert_success
+
+    # Leave out the addresses of the test server
+    run awk '$1 ~ /^(10\.255\.0|203\.0\.113)\./ {print $1}' <<< "$output"
+    assert_output $'10.255.0.2\n203.0.113.10\n10.255.0.1'
 }
 
 @test "Ip: Add IP for rest of the test" {

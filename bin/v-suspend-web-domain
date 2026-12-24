@@ -25,6 +25,8 @@ source /etc/hestiacp/hestia.conf
 source $HESTIA/func/main.sh
 # shellcheck source=/usr/local/hestia/func/domain.sh
 source $HESTIA/func/domain.sh
+# shellcheck source=/usr/local/hestia/func/app.sh
+source $HESTIA/func/app.sh
 # shellcheck source=/usr/local/hestia/func/ip.sh
 source $HESTIA/func/ip.sh
 # load config file
@@ -92,6 +94,11 @@ fi
 # Updating config
 update_object_value 'web' 'DOMAIN' "$domain" '$SUSPENDED' 'yes'
 increase_user_value "$user" '$SUSPENDED_WEB'
+
+# Stopping web domain application, before anything below can fail and exit
+if app_exists "$user" "$domain"; then
+	stop_app_service "$user" "$domain"
+fi
 
 # Update global configuration files
 $BIN/v-rebuild-web-domain "$user" "$domain" 'no'

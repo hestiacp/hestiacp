@@ -280,6 +280,7 @@ is_package_full() {
 	case "$1" in
 		WEB_DOMAINS) used=$(wc -l $USER_DATA/web.conf) ;;
 		WEB_ALIASES) used=$(echo "$aliases" | tr ',' '\n' | grep -c .) ;;
+		WEB_APPS) used=$(grep -cs "^DOMAIN=" "$USER_DATA/app.conf") ;;
 		DNS_DOMAINS) used=$(wc -l $USER_DATA/dns.conf) ;;
 		DNS_RECORDS) used=$(wc -l $USER_DATA/dns/$domain.conf) ;;
 		MAIL_DOMAINS) used=$(wc -l $USER_DATA/mail.conf) ;;
@@ -2389,9 +2390,20 @@ format_aliases() {
 
 is_restart_format_valid() {
 	if [ -n "$1" ]; then
-		if [ "$1" != 'yes' ] && [ "$1" != 'no' ] && [ "$1" != 'ssl' ] && [ "$1" != 'reload' ] && [ "$1" != 'updatessl' ] && [ "$1" != "scheduled" ]; then
+		if [ "$1" != 'yes' ] && [ "$1" != 'no' ] && [ "$1" != 'ssl' ] && [ "$1" != 'reload' ] && [ "$1" != 'updatessl' ] && [ "$1" != "scheduled" ] && [ "$1" != 'now' ]; then
 			check_result "$E_INVALID" "invalid $2 format :: $1"
 		fi
+	fi
+}
+
+# Remove the calling v-restart-* script from the restart queue.
+# Call this right before the restart is attempted, not after it succeeded:
+# a failing entry that stays queued is retried, and mailed to the admin, on
+# every queue run. It also keeps requests that are queued during the restart.
+clear_restart_queue() {
+	local queue="$HESTIA/data/queue/restart.pipe"
+	if [ -e "$queue" ]; then
+		sed -i -E "/\/$SCRIPT (now|ssl)$/d" "$queue"
 	fi
 }
 

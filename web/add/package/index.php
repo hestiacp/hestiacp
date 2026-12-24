@@ -53,6 +53,9 @@ if (!empty($_POST["ok"])) {
 	if (!isset($_POST["v_web_aliases"])) {
 		$errors[] = _("Web Aliases");
 	}
+	if (!isset($_POST["v_web_apps"])) {
+		$errors[] = _("Web Apps");
+	}
 	if (!isset($_POST["v_dns_domains"])) {
 		$errors[] = _("DNS Zones");
 	}
@@ -130,6 +133,7 @@ if (!empty($_POST["ok"])) {
 		$v_shell = quoteshellarg($_POST["v_shell"]);
 		$v_web_domains = quoteshellarg($_POST["v_web_domains"]);
 		$v_web_aliases = quoteshellarg($_POST["v_web_aliases"]);
+		$v_web_apps = quoteshellarg($_POST["v_web_apps"]);
 		$v_dns_domains = quoteshellarg($_POST["v_dns_domains"]);
 		$v_dns_records = quoteshellarg($_POST["v_dns_records"]);
 		$v_mail_domains = quoteshellarg($_POST["v_mail_domains"]);
@@ -197,6 +201,7 @@ if (!empty($_POST["ok"])) {
 			$pkg .= "DNS_TEMPLATE=" . $v_dns_template . "\n";
 			$pkg .= "WEB_DOMAINS=" . $v_web_domains . "\n";
 			$pkg .= "WEB_ALIASES=" . $v_web_aliases . "\n";
+			$pkg .= "WEB_APPS=" . $v_web_apps . "\n";
 			$pkg .= "DNS_DOMAINS=" . $v_dns_domains . "\n";
 			$pkg .= "DNS_RECORDS=" . $v_dns_records . "\n";
 			$pkg .= "MAIL_DOMAINS=" . $v_mail_domains . "\n";
@@ -301,6 +306,9 @@ if (empty($v_web_domains)) {
 }
 if (empty($v_web_aliases)) {
 	$v_web_aliases = "'5'";
+}
+if (empty($v_web_apps)) {
+	$v_web_apps = "'0'";
 }
 if (empty($v_dns_domains)) {
 	$v_dns_domains = "'1'";

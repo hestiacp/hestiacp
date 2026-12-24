@@ -54,6 +54,9 @@ if [ "$1" = 'scheduled' ] || [ -z "$1" -a "$SCHEDULED_RESTART" = 'yes' ]; then
 	exit
 fi
 
+# Each queued request gets one attempt: a failure is reported, not retried
+clear_restart_queue
+
 tmpfile=$(mktemp)
 # Restart IMAP system if present
 if [ -n "$IMAP_SYSTEM" ]; then
@@ -69,11 +72,6 @@ $BIN/v-restart-service "$MAIL_SYSTEM" "$1" >> $tmpfile 2>&1
 if [ $? -ne 0 ]; then
 	send_email_report "$MAIL_SYSTEM"
 	check_result "$E_RESTART" "$MAIL_SYSTEM restart failed"
-fi
-
-# Update restart queue
-if [ -e "$HESTIA/data/queue/restart.pipe" ]; then
-	sed -i "/\/$SCRIPT now/d" $HESTIA/data/queue/restart.pipe
 fi
 
 #----------------------------------------------------------#

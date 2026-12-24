@@ -21,6 +21,8 @@ source /etc/hestiacp/hestia.conf
 source $HESTIA/func/main.sh
 # shellcheck source=/usr/local/hestia/func/ip.sh
 source $HESTIA/func/ip.sh
+# shellcheck source=/usr/local/hestia/func/app.sh
+source $HESTIA/func/app.sh
 # load config file
 source_conf "$HESTIA/conf/hestia.conf"
 
@@ -72,6 +74,11 @@ fi
 if [ "$owner" = "$user" ]; then
 	echo "ERROR: $domain is already owned by $user."
 	exit
+fi
+
+# The app would stay with the old user
+if app_exists "$owner" "$domain"; then
+	check_result "$E_INUSE" "delete the application of $domain first (v-delete-web-domain-app)"
 fi
 
 # Fail before anything is changed if the data can't be moved

@@ -560,6 +560,23 @@ if (!empty($_POST["save"])) {
 			}
 		}
 	}
+	// Set Web Apps support
+	if (empty($_SESSION["error_msg"])) {
+		if (!empty($_POST["v_web_apps"]) && $_SESSION["PLUGIN_WEB_APPS"] != $_POST["v_web_apps"]) {
+			$v_web_apps = $_POST["v_web_apps"] == "true" ? "true" : "false";
+			exec(
+				HESTIA_CMD .
+					($v_web_apps == "true" ? "v-add-sys-web-apps" : "v-delete-sys-web-apps"),
+				$output,
+				$return_var,
+			);
+			check_return_code($return_var, $output);
+			unset($output);
+			if (empty($_SESSION["error_msg"])) {
+				$_SESSION["PLUGIN_WEB_APPS"] = $v_web_apps;
+			}
+		}
+	}
 	// Set Web Terminal support
 	if (empty($_SESSION["error_msg"])) {
 		if (

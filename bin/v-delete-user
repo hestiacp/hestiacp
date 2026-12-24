@@ -92,6 +92,9 @@ check_result "$?" "user ip release failed"
 # Deleteing user pipes
 sed -i "/ $user$/d" "$HESTIA/data/queue/disk.pipe"
 sed -i "/ $user$/d" "$HESTIA/data/queue/traffic.pipe"
+# Queued backup and restore jobs: most would fail before they leave the queue,
+# and v-restore-user would create the user again
+sed -i -E "/\/v-[a-z-]+ '?${user//./[.]}'? /d" "$HESTIA/data/queue/backup.pipe"
 
 # Deleting sftp jail
 $BIN/v-delete-user-sftp-jail "$user"

@@ -4927,9 +4927,28 @@ EVIL='x'" > /tmp/backup_exclusions_unknownkey
 }
 
 @test "Delete user" {
+    # Jobs of the user, in the formats of the v-schedule-user-* commands
+    local queue=$HESTIA/data/queue/backup.pipe
+    cp -p $queue /tmp/backup.pipe-5285
+    echo "$BIN/v-backup-user $user yes >> $HESTIA/log/backup.log 2>&1" >> $queue
+    echo "nice -n 19 ionice -c 3 $BIN/v-restore-user $user $user.tar \\* no no no no no yes >> $HESTIA/log/restore.log 2>&1" >> $queue
+    echo "$BIN/v-restore-user-restic '$user' 'abcd1234' '*' '*' '*' '*' 'yes' 'yes' 'yes' >> $HESTIA/log/restore.log 2>&1" >> $queue
+    # Other users, their names end or start the same way
+    echo "$BIN/v-backup-user x$user yes >> $HESTIA/log/backup.log 2>&1" >> $queue
+    echo "$BIN/v-backup-user $user-x yes >> $HESTIA/log/backup.log 2>&1" >> $queue
+
     run v-delete-user $user
     assert_success
     refute_output
+
+    # Only the jobs of the deleted user are gone
+    run cat $queue
+    refute_output --partial " $user "
+    refute_output --partial "'$user'"
+    assert_output --partial "v-backup-user x$user yes"
+    assert_output --partial "v-backup-user $user-x yes"
+    cat /tmp/backup.pipe-5285 > $queue
+    rm -f /tmp/backup.pipe-5285
 }
 
 @test "Delete user2" {

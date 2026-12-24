@@ -3443,6 +3443,30 @@ function delete_http3_firewall_rules() {
     assert_failure $E_NOTEXIST
 }
 
+@test "MAIL: Delete account deletes its autoreply message" {
+	local exim_msg="$HOMEDIR/$user/conf/mail/$domain/autoreply.away.msg"
+	local panel_msg="$HESTIA/data/users/$user/mail/away@$domain.msg"
+
+	run v-add-mail-account $user $domain away "$userpass2"
+	assert_success
+	run v-add-mail-account-autoreply $user $domain away 'Back on Monday'
+	assert_success
+	assert_file_exist "$exim_msg"
+	assert_file_exist "$panel_msg"
+
+	run v-delete-mail-account-autoreply $user $domain away
+	assert_success
+	assert_file_not_exist "$exim_msg"
+	assert_file_not_exist "$panel_msg"
+
+	run v-add-mail-account-autoreply $user $domain away 'Back on Monday'
+	assert_success
+	run v-delete-mail-account $user $domain away
+	assert_success
+	assert_file_not_exist "$exim_msg"
+	assert_file_not_exist "$panel_msg"
+}
+
 @test "MAIL: Rebuild mail domain" {
     run v-rebuild-mail-domains $user
     assert_success

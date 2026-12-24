@@ -60,6 +60,7 @@ if [[ "$MAIL_SYSTEM" =~ exim ]]; then
 	sed -i "/^$account:/d" $HOMEDIR/$user/conf/mail/$domain/accounts
 	sed -i "/^$account$/d" $HOMEDIR/$user/conf/mail/$domain/fwd_only
 	sed -i "/^$account@$domain_idn:/d" $HOMEDIR/$user/conf/mail/$domain/limits
+	rm -f "$HOMEDIR/$user/conf/mail/$domain/autoreply.$account.msg"
 	# Delete relative to the verified root-owned mail directory, so swapped
 	# symlinks can't redirect the removal outside the user's home
 	(
@@ -76,6 +77,9 @@ fi
 
 # Update config
 sed -i "/ACCOUNT='$account'/d" $USER_DATA/mail/$domain.conf
+
+# Deleting autoreply message
+rm -f "$USER_DATA/mail/$account@$domain.msg"
 
 # Decrease mail accounts counter
 accounts=$(wc -l $USER_DATA/mail/$domain.conf | cut -f 1 -d ' ')

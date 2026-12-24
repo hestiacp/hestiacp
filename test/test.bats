@@ -397,6 +397,79 @@ function check_ip_not_banned(){
 
 }
 
+# Create the address files for the get_user_ip tests below $HESTIA, arguments are
+# address, owner, status and NAT address
+function add_test_ip() {
+    mkdir -p "$HESTIA/data/ips"
+    cat > "$HESTIA/data/ips/$1" << EOF
+OWNER='$2'
+STATUS='$3'
+NAME=''
+U_SYS_USERS=''
+U_WEB_DOMAINS='0'
+INTERFACE='eth0'
+NETMASK='255.255.255.0'
+NAT='$4'
+EOF
+}
+
+@test "is_private_ipv4" {
+    for ip in 10.0.0.2 172.16.0.1 172.31.255.254 192.168.1.1 100.64.0.1 100.127.255.254 169.254.10.1; do
+        run is_private_ipv4 "$ip"
+        assert_success
+    done
+    for ip in 1.10.0.2 172.15.0.1 172.32.0.1 192.169.1.1 100.63.0.1 100.128.0.1 109.1.1.1 203.0.113.10 2001:db8::1; do
+        run is_private_ipv4 "$ip"
+        assert_failure
+    done
+}
+
+@test "get_user_ip prefers a public over a private address" {
+    local HESTIA="$BATS_TEST_TMPDIR" ROOT_USER='admin' ip local_ip nat
+    add_test_ip 10.0.0.2 admin shared
+    add_test_ip 203.0.113.10 admin shared
+    add_test_ip 203.0.113.9 admin shared
+
+    # Shared addresses of a regular user, own addresses of the admin user
+    for user in "$user" admin; do
+        run get_user_ips
+        assert_success
+        assert_output $'203.0.113.10\n203.0.113.9\n10.0.0.2'
+
+        get_user_ip
+        assert_equal "$ip" '203.0.113.10'
+        assert_equal "$local_ip" '203.0.113.10'
+    done
+}
+
+@test "get_user_ip prefers a private address with NAT over one without" {
+    local HESTIA="$BATS_TEST_TMPDIR" ROOT_USER='admin' ip local_ip nat
+    add_test_ip 10.0.0.2 admin shared
+    add_test_ip 192.168.1.5 admin shared 203.0.113.10
+
+    get_user_ip
+    assert_equal "$ip" '203.0.113.10'
+    assert_equal "$local_ip" '192.168.1.5'
+}
+
+@test "get_user_ip uses a private address if there is no other" {
+    local HESTIA="$BATS_TEST_TMPDIR" ROOT_USER='admin' ip local_ip nat
+    add_test_ip 10.0.0.2 admin shared
+    add_test_ip 192.168.1.5 admin shared
+
+    get_user_ip
+    assert_equal "$ip" '10.0.0.2'
+}
+
+@test "get_user_ip prefers a dedicated over a shared address" {
+    local HESTIA="$BATS_TEST_TMPDIR" ROOT_USER='admin' ip local_ip nat
+    add_test_ip 10.0.0.2 "$user" dedicated
+    add_test_ip 203.0.113.10 admin shared
+
+    get_user_ip
+    assert_equal "$ip" '10.0.0.2'
+}
+
 @test "IPv6: hst_detect_ip_version detects IPv6" {
     run hst_detect_ip_version "2001:db8::1"
     assert_success

@@ -235,7 +235,29 @@ get_broadcast() {
 	echo "$((${I[0]} | (255 ^ ${N[0]}))).$((${I[1]} | (255 ^ ${N[1]}))).$((${I[2]} | (255 ^ ${N[2]}))).$((${I[3]} | (255 ^ ${N[3]})))"
 }
 
-# Get user ips
+# Check if the given address is a private IPv4 address (RFC 1918, RFC 6598 shared
+# address space or RFC 3927 link local)
+is_private_ipv4() {
+	[[ "$1" =~ ^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.|169\.254\.) ]]
+}
+
+# Move private IPv4 addresses without a NAT address to the end of the list, the
+# first address is the default for new domains. Reads one address per line.
+sort_private_ips_last() {
+	local ip_name private=''
+	while read -r ip_name; do
+		if [ -z "$ip_name" ]; then
+			continue
+		elif is_private_ipv4 "$ip_name" && ! grep -q "^NAT='..*'" "$HESTIA/data/ips/$ip_name"; then
+			private+="$ip_name"$'\n'
+		else
+			echo "$ip_name"
+		fi
+	done
+	printf '%s' "$private"
+}
+
+# Get user ips, dedicated before shared
 get_user_ips() {
 	dedicated=$(grep -H "OWNER='$user'" $HESTIA/data/ips/*)
 	dedicated=$(echo "$dedicated" | cut -f 1 -d : | sed 's=.*/==' | grep -E ${REGEX_IPV4})
@@ -244,7 +266,8 @@ get_user_ips() {
 	for dedicated_ip in $dedicated; do
 		shared=$(echo "$shared" | grep -v $dedicated_ip)
 	done
-	echo -e "$dedicated\n$shared" | sed "/^$/d"
+	echo "$dedicated" | sort_private_ips_last
+	echo "$shared" | sort_private_ips_last
 }
 
 # Get user ip

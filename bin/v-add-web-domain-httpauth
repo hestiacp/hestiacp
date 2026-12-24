@@ -85,7 +85,7 @@ else
 fi
 
 # Adding httpasswd user
-auth_hash=$($BIN/v-generate-password-hash htpasswd htpasswd $password)
+auth_hash=$($BIN/v-generate-password-hash htpasswd htpasswd "$password")
 touch $htpasswd
 chmod 644 $htpasswd $htaccess
 chgrp $user $htpasswd $htaccess

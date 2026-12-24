@@ -58,7 +58,7 @@ if [ "$1" = "no" ]; then
 fi
 
 # Schedule restart
-if [ "$1" = 'scheduled' ] || [ -z "$1" ] && [ "$SCHEDULED_RESTART" = 'yes' ]; then
+if [ "$1" = 'scheduled' ] || { [ -z "$1" ] && [ "$SCHEDULED_RESTART" = 'yes' ]; }; then
 	sed -i "/\/$SCRIPT now/d" $HESTIA/data/queue/restart.pipe
 	echo "$BIN/$SCRIPT now" >> $HESTIA/data/queue/restart.pipe
 	exit
@@ -69,6 +69,9 @@ if [ "$1" = "updatessl" ]; then
 	echo "$BIN/$SCRIPT ssl" >> $HESTIA/data/queue/restart.pipe
 	exit
 fi
+
+# Each queued request gets one attempt: a failure is reported, not retried
+clear_restart_queue
 
 if [ -f "$HESTIA/web/inc/nginx_proxy" ]; then
 	# if hestia is behind default nginx, restart in background with 15 sec delay
@@ -90,10 +93,9 @@ if [ -f "$HESTIA/web/inc/nginx_proxy" ]; then
 		fi
 
 		$BIN/v-restart-service $PROXY_SYSTEM > /dev/null 2>&1
-
-		# Update restart queue
-		if [ -e "$HESTIA/data/queue/restart.pipe" ]; then
-			sed -i "/$SCRIPT/d" $HESTIA/data/queue/restart.pipe
+		if [ $? -ne 0 ]; then
+			send_email_report "DO_RESTART"
+			check_result "$E_RESTART" "$PROXY_SYSTEM restart failed"
 		fi
 
 		exit
@@ -123,12 +125,6 @@ else
 	if [ $? -ne 0 ]; then
 		send_email_report "DO_RESTART"
 		check_result "$E_RESTART" "$PROXY_SYSTEM restart failed"
-	fi
-
-	# Update restart queue
-	if [ -e "$HESTIA/data/queue/restart.pipe" ]; then
-		sed -i "/\/$SCRIPT now/d" $HESTIA/data/queue/restart.pipe
-		sed -i "/\/$SCRIPT ssl/d" $HESTIA/data/queue/restart.pipe
 	fi
 fi
 

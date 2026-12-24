@@ -1650,6 +1650,28 @@ list_md5_mail_accounts() {
 	done | sed -nE "s|^.*/mail/([^/]+)\.conf:ACCOUNT='([^'<>&[:cntrl:]]+)'.*|\2@\1|p"
 }
 
+# Restore the autoreply messages of the mail domain $domain. A backup only has the
+# files used by Exim, the copy shown in the panel is made from them.
+# Usage: restore_mail_autoreplies BACKUP_CONF_DIR
+restore_mail_autoreplies() {
+	local msg account
+	for msg in "$1"/autoreply.*.msg; do
+		if [ ! -f "$msg" ] || [ -L "$msg" ]; then
+			continue
+		fi
+		account="${msg##*/autoreply.}"
+		account="${account%.msg}"
+		# The names come from the backup, use only the accounts of this domain
+		if ! grep -qF "ACCOUNT='$account'" "$USER_DATA/mail/$domain.conf"; then
+			continue
+		fi
+		mkdir -p "$HOMEDIR/$user/conf/mail/$domain"
+		cp -f "$msg" "$HOMEDIR/$user/conf/mail/$domain/autoreply.$account.msg"
+		cp -f "$msg" "$USER_DATA/mail/$account@$domain.msg"
+		chmod 660 "$USER_DATA/mail/$account@$domain.msg"
+	done
+}
+
 # Warn about mailboxes with an MD5 password hash. For the restored domains of a user,
 # the administrator also gets a notification in the panel
 # Usage: warn_md5_mail_accounts [USER DOMAIN...]

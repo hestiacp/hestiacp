@@ -689,6 +689,35 @@ suspended@$domain"
     refute_line "old@$domain"
 }
 
+@test "Restore[5]: Hestia backup keeps the autoreply message of mail accounts" {
+    local domain="autoreply.hestia.com"
+    local archive_name
+
+    run v-add-mail-domain $userbk $domain
+    assert_success
+    run v-add-mail-account $userbk $domain away t3st-p4ssw0rd
+    assert_success
+    run v-add-mail-account-autoreply $userbk $domain away 'Back on Monday'
+    assert_success
+
+    USER_DATA=$HESTIA/data/users/$userbk
+    run v-backup-user $userbk
+    assert_success
+    archive_name=$(grep -o "^BACKUP='[^']*'" "$USER_DATA/backup.conf" | tail -n1 | cut -d "'" -f 2)
+
+    run v-delete-mail-domain $userbk $domain
+    assert_success
+    run v-restore-mail-domain $userbk "$archive_name" $domain
+    rm -f "$BACKUP/$archive_name"
+    assert_success
+
+    # The file used by Exim and the message shown in the panel
+    run cat "$HOMEDIR/$userbk/conf/mail/$domain/autoreply.away.msg"
+    assert_output 'Back on Monday'
+    run v-list-mail-account-autoreply $userbk $domain away plain
+    assert_output --partial 'Back on Monday'
+}
+
 @test "Restore[5]: Cleanup" {
     run v-delete-user $userbk
     assert_success

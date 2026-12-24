@@ -396,6 +396,11 @@ function syshealth_repair_system_config() {
 		echo "[ ! ] Adding missing variable to hestia.conf: PLUGIN_APP_INSTALLER ('true')"
 		$BIN/v-change-sys-config-value "PLUGIN_APP_INSTALLER" "true"
 	fi
+	# Web domain applications
+	if [[ -z $(check_key_exists 'PLUGIN_WEB_APPS') ]]; then
+		echo "[ ! ] Adding missing variable to hestia.conf: PLUGIN_WEB_APPS ('true')"
+		$BIN/v-change-sys-config-value "PLUGIN_WEB_APPS" "true"
+	fi
 	# Web Terminal
 	if [[ -z $(check_key_exists 'WEB_TERMINAL') ]]; then
 		echo "[ ! ] Adding missing variable to hestia.conf: WEB_TERMINAL ('false')"

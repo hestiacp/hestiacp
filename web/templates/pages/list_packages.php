@@ -74,6 +74,10 @@
 				<span class="u-hidden-visually"><?= tohtml( _("Web Aliases")) ?></span>
 			</div>
 			<div class="units-table-cell compact u-text-center">
+				<i class="fas fa-cube" title="<?= tohtml( _("Web Apps")) ?>"></i>
+				<span class="u-hidden-visually"><?= tohtml( _("Web Apps")) ?></span>
+			</div>
+			<div class="units-table-cell compact u-text-center">
 				<i class="fas fa-book-atlas" title="<?= tohtml( _("DNS Zones")) ?>"></i>
 				<span class="u-hidden-visually"><?= tohtml( _("DNS Zones")) ?></span>
 			</div>
@@ -228,6 +232,16 @@
 							&infin;
 						<?php } else { ?>
 							<?= tohtml($data[$key]["WEB_ALIASES"]) ?>
+						<?php } ?>
+					</span>
+				</div>
+				<div class="units-table-cell compact u-text-bold u-text-center-desktop">
+					<span class="u-hide-desktop"><?= tohtml( _("Web Apps")) ?>:</span>
+					<span class="units-table-badge" title="<?= tohtml( _("Web Apps")) ?>: <?= tohtml($data[$key]["WEB_APPS"]) ?>">
+						<?php if ($data[$key]["WEB_APPS"] == "unlimited") { ?>
+							&infin;
+						<?php } else { ?>
+							<?= tohtml($data[$key]["WEB_APPS"]) ?>
 						<?php } ?>
 					</span>
 				</div>

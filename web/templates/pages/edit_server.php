@@ -1495,6 +1495,19 @@
 						</select>
 					</div>
 					<div class="u-mb10">
+						<label for="v_web_apps" class="form-label">
+							<?= tohtml( _("Web Apps")) ?>
+						</label>
+						<select class="form-select" name="v_web_apps" id="v_web_apps">
+							<option value="false">
+								<?= tohtml( _("No")) ?>
+							</option>
+							<option value="true" <?= tohtml($_SESSION["PLUGIN_WEB_APPS"] == "true" ? "selected" : "") ?>>
+								<?= tohtml( _("Yes")) ?>
+							</option>
+						</select>
+					</div>
+					<div class="u-mb10">
 						<label for="v_filemanager" class="form-label">
 							<?= tohtml( _("File Manager")) ?>
 						</label>

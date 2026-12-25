@@ -398,8 +398,9 @@ if [ -n "$old_ipv6" ] && [ -f "$HESTIA/data/ips/$old_ipv6" ]; then
 	fi
 fi
 
-# The web server still uses the configuration from before the move
-if [ -n "$web_data" ] || [ -n "$mail_data" ]; then
+# The webmail host still uses the configuration from before the move,
+# v-rebuild-mail-domains doesn't restart the web server
+if [ -n "$mail_data" ]; then
 	$BIN/v-restart-web
 	check_result $? "Web restart failed" > /dev/null
 

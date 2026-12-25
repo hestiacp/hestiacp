@@ -1584,6 +1584,28 @@ EOF
     refute_output
 }
 
+@test "WEB: HTTP auth uses the whole password" {
+    local htpasswd="$HOMEDIR/$user/conf/web/$domain/htpasswd"
+    local check='exit(password_verify($argv[1], explode(":", trim(file_get_contents($argv[2])), 2)[1]) ? 0 : 1);'
+
+    run v-add-web-domain-httpauth $user $domain guest 'Passw0rd! 2026'
+    assert_success
+    run $HESTIA/php/bin/php -r "$check" 'Passw0rd! 2026' "$htpasswd"
+    assert_success
+    run $HESTIA/php/bin/php -r "$check" 'Passw0rd!' "$htpasswd"
+    assert_failure
+
+    run v-change-web-domain-httpauth $user $domain guest 'N3wPassw0rd!2026'
+    assert_success
+    run $HESTIA/php/bin/php -r "$check" 'N3wPassw0rd!2026' "$htpasswd"
+    assert_success
+    run $HESTIA/php/bin/php -r "$check" 'N3wPassw' "$htpasswd"
+    assert_failure
+
+    run v-delete-web-domain-httpauth $user $domain guest
+    assert_success
+}
+
 @test "WEB: Add web domain stats user" {
     skip
     run v-add-web-domain-stats-user $user $domain test m3g4p4ssw0rd

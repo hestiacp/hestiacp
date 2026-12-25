@@ -41,7 +41,12 @@ check_hestia_demo_mode
 
 # Adding backup task to  the queue
 log=$HESTIA/log/backup.log
-echo "$BIN/v-backup-user $user yes >> $log 2>&1" >> $HESTIA/data/queue/backup.pipe
+printf '[ -d %q ] && nice -n 19 ionice -c 3 %q %q %q %q %q %q %q %q %q yes >> %q 2>&1\n' \
+	"$HESTIA/data/users/$user" \
+	"$BIN/v-restore-user" \
+	"$user" \
+	"$HESTIA/data/queue/backup.pipe" \
+	"$log"
 
 #----------------------------------------------------------#
 #                       Hestia                             #

@@ -53,6 +53,10 @@ check_hestia_demo_mode
 #                       Action                             #
 #----------------------------------------------------------#
 
+# Deleting queued backup and restore jobs: most would fail before they leave
+# the queue, and v-restore-user would create the user again
+sed -i -E "/\/v-[a-z-]+ '?${user//./[.]}'? /d" "$HESTIA/data/queue/backup.pipe"
+
 # Deleting web domains
 if [ -n "$WEB_SYSTEM" ] && [ "$WEB_SYSTEM" != 'no' ]; then
 	# The apps of a suspended user must not run again before they are deleted

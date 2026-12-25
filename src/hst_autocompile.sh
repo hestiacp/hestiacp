@@ -57,7 +57,7 @@ download_file() {
 		[ "$HESTIA_DEBUG" ] && echo >&2 DEBUG: wget $url -q $dstopt --show-progress --progress=bar:force --limit-rate=3m
 		wget $url -q $dstopt --show-progress --progress=bar:force --limit-rate=3m
 		if [ $? -ne 0 ]; then
-			echo >&2 "[!] Archive $ARCHIVE_DIR/$filename is corrupted and exit script"
+			echo >&2 "[!] Download of $url failed, exiting"
 			rm -f $ARCHIVE_DIR/$filename
 			exit 1
 		fi
@@ -69,6 +69,25 @@ download_file() {
 		elif [ -d "$(dirname $destination)" ]; then
 			cp "$ARCHIVE_DIR/$filename" "$destination"
 		fi
+	fi
+}
+
+# Print an error and stop the build. Used after every step whose failure would
+# otherwise cascade into a broken (or empty) package being built anyway.
+fail() {
+	echo >&2 ""
+	echo >&2 "[!] Build failed: $*"
+	exit 1
+}
+
+# Download an archive and unpack it into the current directory. download_file
+# runs in a subshell when piped, so its own "exit 1" does not stop the script:
+# check both sides of the pipe here instead.
+download_extract() {
+	download_file "$1" '-' "$2" | tar xz
+	local status=("${PIPESTATUS[@]}")
+	if [ "${status[0]}" -ne 0 ] || [ "${status[1]}" -ne 0 ]; then
+		fail "unable to download or extract $1"
 	fi
 }
 
@@ -244,16 +263,48 @@ fi
 
 DEB_DIR="${DEB_DIR:-$BUILD_DIR/deb}"
 
-# Pack a staged package tree into $DEB_DIR. When SKIP_DEB_PACK=true (set by
-# chroot_build_all.sh) the tree is left in place instead, so the .deb can be
-# packed natively on the host: dpkg-deb/xz are single-threaded and very slow
-# under QEMU emulation.
+# Pack a staged package tree into $DEB_DIR and verify the result.
+# Usage: build_deb <tree> [required path...]
+# Each required path (relative to the package root, e.g.
+# usr/local/hestia/php/sbin/hestia-php) must exist in the staged tree and end up
+# in the .deb, so a failed compile can never produce an "empty" package.
+# When SKIP_DEB_PACK=true (set by chroot_build_all.sh) the tree is left in place
+# instead, so the .deb can be packed natively on the host: dpkg-deb/xz are
+# single-threaded and very slow under QEMU emulation. The staged tree is still
+# checked in that case.
 build_deb() {
+	local tree=$1
+	shift
+	local path
+
+	[ -f "$tree/DEBIAN/control" ] || fail "missing $tree/DEBIAN/control"
+	for path in "$@"; do
+		[ -e "$tree/$path" ] || fail "required file /$path is missing from $tree"
+	done
+
 	if [ "$SKIP_DEB_PACK" = 'true' ]; then
-		echo "Skipping .deb packing of $1 (will be packed outside the chroot)"
+		echo "Skipping .deb packing of $tree (will be packed outside the chroot)"
 		return 0
 	fi
-	dpkg-deb -Zxz --build "$1" "$DEB_DIR"
+
+	dpkg-deb -Zxz --build "$tree" "$DEB_DIR" || fail "dpkg-deb could not build package from $tree"
+
+	# dpkg-deb names the file <package>_<version without epoch>_<arch>.deb
+	local pkg ver arch deb
+	pkg=$(sed -n 's/^Package:[[:space:]]*//p' "$tree/DEBIAN/control" | head -n1)
+	ver=$(sed -n 's/^Version:[[:space:]]*//p' "$tree/DEBIAN/control" | head -n1)
+	arch=$(sed -n 's/^Architecture:[[:space:]]*//p' "$tree/DEBIAN/control" | head -n1)
+	deb="$DEB_DIR/${pkg}_${ver#*:}_${arch}.deb"
+
+	[ -s "$deb" ] || fail "expected package $deb was not created"
+	dpkg-deb --info "$deb" > /dev/null 2>&1 || fail "package $deb is not a valid .deb"
+	local contents
+	contents=$(dpkg-deb --contents "$deb" 2> /dev/null) || fail "unable to list the contents of $deb"
+	for path in "$@"; do
+		echo "$contents" | grep -qE " \./${path}(/| ->|$)" \
+			|| fail "required file /$path is missing from $deb"
+	done
+	echo "Verified package $deb"
 }
 
 # Set packages to compile
@@ -608,13 +659,13 @@ if [ "$NGINX_B" = true ]; then
 		mkdir -p $BUILD_DIR_HESTIANGINX
 
 		# Download and unpack source files
-		download_file $NGINX '-' | tar xz
-		download_file $OPENSSL '-' | tar xz
-		download_file $PCRE '-' | tar xz
-		download_file $ZLIB '-' | tar xz
+		download_extract $NGINX
+		download_extract $OPENSSL
+		download_extract $PCRE
+		download_extract $ZLIB
 
 		# Change to nginx directory
-		cd $BUILD_DIR_NGINX
+		cd $BUILD_DIR_NGINX || fail "nginx source directory $BUILD_DIR_NGINX not found"
 
 		# configure nginx
 		./configure --prefix=/usr/local/hestia/nginx \
@@ -627,11 +678,12 @@ if [ "$NGINX_B" = true ]; then
 			--with-openssl-opt=no-ssl3 \
 			--with-pcre=../pcre2-$PCRE_V \
 			--with-pcre-jit \
-			--with-zlib=../zlib-$ZLIB_V
+			--with-zlib=../zlib-$ZLIB_V \
+			|| fail "nginx ./configure failed"
 	fi
 
 	# Change to nginx directory
-	cd $BUILD_DIR_NGINX
+	cd $BUILD_DIR_NGINX || fail "nginx source directory $BUILD_DIR_NGINX not found"
 
 	# Check install directory and remove if exists
 	if [ -d "$BUILD_DIR$INSTALL_DIR" ]; then
@@ -644,7 +696,8 @@ if [ "$NGINX_B" = true ]; then
 	fi
 
 	# Create the files and install them
-	make -j $NUM_CPUS && make DESTDIR=$BUILD_DIR install
+	make -j $NUM_CPUS || fail "nginx make failed"
+	make DESTDIR=$BUILD_DIR install || fail "nginx make install failed"
 
 	# Clear up unused files
 	if [ "$KEEPBUILD" != 'true' ]; then
@@ -655,13 +708,13 @@ if [ "$NGINX_B" = true ]; then
 	# Move nginx directory
 	mkdir -p $BUILD_DIR_HESTIANGINX/usr/local/hestia
 	rm -rf $BUILD_DIR_HESTIANGINX/usr/local/hestia/nginx
-	mv $BUILD_DIR/usr/local/hestia/nginx $BUILD_DIR_HESTIANGINX/usr/local/hestia/
+	mv $BUILD_DIR/usr/local/hestia/nginx $BUILD_DIR_HESTIANGINX/usr/local/hestia/ || fail "nginx install output not found in $BUILD_DIR/usr/local/hestia/nginx"
 
 	# Remove original nginx.conf (will use custom)
 	rm -f $BUILD_DIR_HESTIANGINX/usr/local/hestia/nginx/conf/nginx.conf
 
 	# copy binary
-	mv $BUILD_DIR_HESTIANGINX/usr/local/hestia/nginx/sbin/nginx $BUILD_DIR_HESTIANGINX/usr/local/hestia/nginx/sbin/hestia-nginx
+	mv $BUILD_DIR_HESTIANGINX/usr/local/hestia/nginx/sbin/nginx $BUILD_DIR_HESTIANGINX/usr/local/hestia/nginx/sbin/hestia-nginx || fail "nginx binary not found"
 
 	# change permission and build the package
 	cd $BUILD_DIR
@@ -689,13 +742,15 @@ if [ "$NGINX_B" = true ]; then
 
 	# Build the package
 	echo Building Nginx DEB
-	build_deb $BUILD_DIR_HESTIANGINX
+	build_deb $BUILD_DIR_HESTIANGINX \
+		usr/local/hestia/nginx/sbin/hestia-nginx \
+		usr/local/hestia/nginx/conf/nginx.conf
 
 	rm -r $BUILD_DIR/usr
 
 	if [ "$KEEPBUILD" != 'true' ]; then
 		# Clean up the source folder
-		rm -r hestia- nginx_$NGINX_V
+		rm -r "$BUILD_DIR_HESTIANGINX"
 		rm -rf $BUILD_DIR/rpmbuild
 		if [ "$use_src_folder" == 'true' ] && [ -d $BUILD_DIR/hestiacp-$branch_dash ]; then
 			rm -r $BUILD_DIR/hestiacp-$branch_dash
@@ -737,10 +792,10 @@ if [ "$PHP_B" = true ]; then
 
 		# Download and unpack source files
 		cd $BUILD_DIR
-		download_file $PHP '-' | tar xz
+		download_extract $PHP
 
 		# Change to untarred php directory
-		cd $BUILD_DIR_PHP
+		cd $BUILD_DIR_PHP || fail "PHP source directory $BUILD_DIR_PHP not found"
 
 		# Configure PHP
 		./configure --prefix=/usr/local/hestia/php \
@@ -758,13 +813,15 @@ if [ "$PHP_B" = true ]; then
 			--with-zlib \
 			--enable-gd \
 			--with-jpeg \
-			--enable-mbstring
+			--enable-mbstring \
+			|| fail "PHP ./configure failed"
 	fi
 
-	cd $BUILD_DIR_PHP
+	cd $BUILD_DIR_PHP || fail "PHP source directory $BUILD_DIR_PHP not found"
 
 	# Create the files and install them
-	make -j $NUM_CPUS && make INSTALL_ROOT=$BUILD_DIR install
+	make -j $NUM_CPUS || fail "PHP make failed"
+	make INSTALL_ROOT=$BUILD_DIR install || fail "PHP make install failed"
 
 	# Copy local hestia source files
 	if [ "$use_src_folder" == 'true' ] && [ -d $SRC_DIR ]; then
@@ -781,11 +838,11 @@ if [ "$PHP_B" = true ]; then
 	fi
 
 	[ "$HESTIA_DEBUG" ] && echo DEBUG: mv ${BUILD_DIR}/usr/local/hestia/php ${BUILD_DIR_HESTIAPHP}/usr/local/hestia/
-	mv ${BUILD_DIR}/usr/local/hestia/php ${BUILD_DIR_HESTIAPHP}/usr/local/hestia/
+	mv ${BUILD_DIR}/usr/local/hestia/php ${BUILD_DIR_HESTIAPHP}/usr/local/hestia/ || fail "PHP install output not found in ${BUILD_DIR}/usr/local/hestia/php"
 
 	# copy binary
 	[ "$HESTIA_DEBUG" ] && echo DEBUG: cp $BUILD_DIR_HESTIAPHP/usr/local/hestia/php/sbin/php-fpm $BUILD_DIR_HESTIAPHP/usr/local/hestia/php/sbin/hestia-php
-	cp $BUILD_DIR_HESTIAPHP/usr/local/hestia/php/sbin/php-fpm $BUILD_DIR_HESTIAPHP/usr/local/hestia/php/sbin/hestia-php
+	cp $BUILD_DIR_HESTIAPHP/usr/local/hestia/php/sbin/php-fpm $BUILD_DIR_HESTIAPHP/usr/local/hestia/php/sbin/hestia-php || fail "php-fpm binary not found"
 
 	# Change permissions and build the package
 	chown -R root:root $BUILD_DIR_HESTIAPHP
@@ -818,7 +875,10 @@ if [ "$PHP_B" = true ]; then
 	# Build the package
 	echo Building PHP DEB
 	[ "$HESTIA_DEBUG" ] && echo DEBUG: dpkg-deb -Zxz --build $BUILD_DIR_HESTIAPHP $DEB_DIR
-	build_deb $BUILD_DIR_HESTIAPHP
+	build_deb $BUILD_DIR_HESTIAPHP \
+		usr/local/hestia/php/sbin/hestia-php \
+		usr/local/hestia/php/etc/php-fpm.conf \
+		usr/local/hestia/php/lib/php.ini
 
 	rm -r $BUILD_DIR/usr
 
@@ -879,7 +939,7 @@ if [ "$WEB_TERMINAL_B" = true ]; then
 	chmod +x "${BUILD_DIR_HESTIA_TERMINAL}/usr/local/hestia/web-terminal/web-terminal-session-auth.php"
 
 	cd $BUILD_DIR_HESTIA_TERMINAL/usr/local/hestia/web-terminal
-	npm ci --omit=dev
+	npm ci --omit=dev || fail "npm ci for hestia-web-terminal failed"
 
 	# Systemd service
 	[ "$HESTIA_DEBUG" ] && echo DEBUG: mkdir -p $BUILD_DIR_HESTIA_TERMINAL/etc/systemd/system
@@ -889,7 +949,10 @@ if [ "$WEB_TERMINAL_B" = true ]; then
 	# Build the package
 	echo Building Web Terminal DEB
 	[ "$HESTIA_DEBUG" ] && echo DEBUG: dpkg-deb -Zxz --build $BUILD_DIR_HESTIA_TERMINAL $DEB_DIR
-	build_deb $BUILD_DIR_HESTIA_TERMINAL
+	build_deb $BUILD_DIR_HESTIA_TERMINAL \
+		usr/local/hestia/web-terminal/server.js \
+		usr/local/hestia/web-terminal/node_modules \
+		etc/systemd/system/hestia-web-terminal.service
 
 	# clear up the source folder
 	if [ "$KEEPBUILD" != 'true' ]; then
@@ -940,15 +1003,15 @@ if [ "$HESTIA_B" = true ]; then
 		[ "$HESTIA_DEBUG" ] && echo DEBUG: cp -rf "$SRC_DIR/" $BUILD_DIR/hestiacp-$branch_dash
 		cp -rf "$SRC_DIR/" $BUILD_DIR/hestiacp-$branch_dash
 	elif [ -d $SRC_DIR ]; then
-		download_file $HESTIA_ARCHIVE_LINK '-' 'fresh' | tar xz
+		download_extract $HESTIA_ARCHIVE_LINK 'fresh'
 	fi
 
 	mkdir -p $BUILD_DIR_HESTIA/usr/local/hestia
 
 	# Build web and move needed directories
-	cd $BUILD_DIR/hestiacp-$branch_dash
-	npm ci --ignore-scripts
-	npm run build
+	cd $BUILD_DIR/hestiacp-$branch_dash || fail "Hestia source directory $BUILD_DIR/hestiacp-$branch_dash not found"
+	npm ci --ignore-scripts || fail "npm ci for hestia failed"
+	npm run build || fail "npm run build for hestia failed"
 	for BUILD_ARCH in $arch; do
 		for os in $supported_os; do
 			mkdir -p $BUILD_DIR_HESTIA/usr/local/hestia
@@ -978,7 +1041,10 @@ if [ "$HESTIA_B" = true ]; then
 			chmod +x $BUILD_DIR_HESTIA/DEBIAN/preinst
 
 			echo Building Hestia DEB
-			build_deb $BUILD_DIR_HESTIA
+			build_deb $BUILD_DIR_HESTIA \
+				usr/local/hestia/bin/v-list-sys-info \
+				usr/local/hestia/func/main.sh \
+				usr/local/hestia/web/index.php
 
 			# clear up the source folder
 			if [ "$KEEPBUILD" != 'true' ]; then

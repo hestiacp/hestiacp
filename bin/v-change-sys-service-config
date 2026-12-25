@@ -50,7 +50,9 @@ case $service in
 	exim4) dst='/etc/exim4/exim4.conf.template' ;;
 	vsftpd) dst=$(find /etc/vsftpd* -name 'vsftpd.conf') ;;
 	proftpd) dst=$(find /etc/proftpd* -name 'proftpd.conf') ;;
-	php) dst=$(find /etc/php* -name php.ini) ;;
+	# The panel edits the php.ini of PHP-FPM: keep the one of the command line, it
+	# has other limits and disabled functions (Composer needs proc_open)
+	php) dst=$(find /etc/php* -name php.ini -not -path '*/cli/*') ;;
 	mysql) dst=$(find /etc/my* -name my.cnf) ;;
 	mysqld) dst=$(find /etc/my* -name my.cnf) ;;
 	mariadb) dst=$(find /etc/my* -name my.cnf) ;;

@@ -4943,7 +4943,11 @@ EVIL='x'" > /tmp/backup_exclusions_unknownkey
     run v-change-web-domain-docroot $user $other $old app
     assert_success
     echo "location = /custom { alias $dir/$old/public_html/app/app.php; }" > $conf/$old/nginx.conf_custom
+    echo "# $conf/$old/ssl/$old.crt /etc/ssl/$old.crt" >> $conf/$old/nginx.conf_custom
     ln -s $conf/$old/nginx.conf_custom $conf/$old/nginx.ssl.conf_custom
+    # Left by an earlier rename
+    mkdir $conf/$new
+    echo '# left' > $conf/$new/nginx.conf_left
     if [ "$WEB_SYSTEM" = 'nginx' ]; then
         run v-add-fastcgi-cache $user $old 5m
         assert_success
@@ -4960,8 +4964,15 @@ EVIL='x'" > /tmp/backup_exclusions_unknownkey
 
     # The custom file is kept with the new path
     assert_file_contains $conf/$new/nginx.conf_custom "$dir/$new/public_html/app/app.php"
+    assert_file_contains $conf/$new/nginx.conf_custom "# $conf/$new/ssl/$new.crt /etc/ssl/$old.crt"
     assert_equal "$(readlink $conf/$new/nginx.ssl.conf_custom)" "$conf/$new/nginx.conf_custom"
     assert_dir_not_exist $conf/$old
+
+    # The folder that was left with the new name is kept aside
+    run cat $conf/$new.old.*/nginx.conf_left
+    assert_output '# left'
+    assert_file_not_exist $conf/$new/nginx.conf_left
+    rm -rf $conf/$new.old.*
 
     if [ "$WEB_SYSTEM" = 'nginx' ]; then
         run cat /etc/nginx/conf.d/fastcgi_cache_pool.conf

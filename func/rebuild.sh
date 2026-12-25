@@ -489,7 +489,7 @@ rebuild_web_domain_conf() {
 	htpasswd="$HOMEDIR/$user/conf/web/$domain/htpasswd"
 	docroot="$HOMEDIR/$user/web/$domain/public_html"
 	# Create the files again, they can hold deleted users or, after a rename, the
-	# path of the old domain
+	# name of the old domain
 	if [ -n "$AUTH_USER" ]; then
 		rm -f "$htpasswd" "$HOMEDIR/$user/conf/web/$domain/"{nginx,apache2}{,.ssl}.conf_htaccess
 	fi

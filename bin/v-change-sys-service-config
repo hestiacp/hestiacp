@@ -109,6 +109,11 @@ if [ "$update" = 'yes' ] && [ "$restart" != 'no' ]; then
 		fi
 	fi
 
+	# The service of ClamAV has another name than its config
+	if [ "$service" = 'clamd' ]; then
+		service='clamav-daemon'
+	fi
+
 	if [[ "$service" != "hestiaweb" ]]; then
 		$BIN/v-restart-service "$service" > /dev/null 2>&1
 		if [ $? -ne 0 ]; then

@@ -22,6 +22,7 @@ All notable changes to this project will be documented in this file.
 - Use ECDSA P-384 (`ecdsa-384`) as the recommended and default key type for new Let's Encrypt and self-signed certificates, instead of ECDSA P-256. Existing certificates keep their key type when they are renewed or reissued
 - Warn about mailboxes with an old MD5 password, mostly set with Hestia 1.5 or older, when restoring a backup and in the Debian 13 and Ubuntu 26.04 migration scripts. Dovecot 2.4 refuses these passwords by default, so the mailboxes may not be able to log in there
 - Don't fall back to an MD5 hash for new mailbox passwords. `v-add-mail-account` and `v-change-mail-account-password` now stop with an error when `doveadm` can create neither a bcrypt nor an Argon2id hash. On servers without Dovecot, they use SHA512-CRYPT
+- Remove support for the weak MD5 and DES password hashes of Hestia users. Users who still have one in `/etc/shadow` can't log in to the panel or use the API with their password until it is reset with `v-change-user-password`. Since 1.10.10, users with such a hash got a notification to change their password when they logged in. `v-generate-password-hash` no longer supports `md5` and `des`
 
 ### Bugfixes
 

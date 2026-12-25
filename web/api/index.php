@@ -131,9 +131,6 @@ function api_legacy(array $request_data) {
 		$salt = $pam[$root_user]["SALT"];
 		$method = $pam[$root_user]["METHOD"];
 
-		if ($method == "md5") {
-			$hash = crypt($password, '$1$' . $salt . '$');
-		}
 		if ($method == "sha-512") {
 			if (preg_match('/^rounds=[1-9][0-9]{3,8}\$[a-zA-Z0-9.\/]{1,16}\z/', $salt)) {
 				$hash = crypt($password, '$6$' . $salt . '$');
@@ -162,9 +159,6 @@ function api_legacy(array $request_data) {
 			$hash = $output[0];
 			fclose($fp);
 			unset($output, $fp, $v_password);
-		}
-		if ($method == "des") {
-			$hash = crypt($password, $salt);
 		}
 
 		// Send hash via tmp file

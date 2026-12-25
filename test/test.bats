@@ -1088,6 +1088,35 @@ EOF
   chmod u-w /etc/shadow
 }
 
+@test "User: DES and MD5 password hashes are rejected" {
+  local salt weak_hash salt_status password_status hash_status
+  orig_shadow=$(awk -v user="$user" -F : 'user == $1 {print $2}' /etc/shadow)
+
+  for salt in 'ab' '$1$abcdefgh$'; do
+    weak_hash=$(perl -e 'print crypt($ARGV[0], $ARGV[1])' "$userpass2" "$salt")
+    [[ "$weak_hash" == "$salt"* ]]
+
+    salt_status=0 password_status=0 hash_status=0
+    chmod u+w /etc/shadow
+    sed -i "s|^$user:[^:]*:|$user:$weak_hash:|" /etc/shadow
+    v-get-user-salt $user 192.168.2.10 json || salt_status=$?
+    v-check-user-password $user "$userpass2" 192.168.2.10 'no' || password_status=$?
+    v-check-user-hash $user "$weak_hash" 192.168.2.10 || hash_status=$?
+    # Restore the password before the checks, the next tests need it
+    sed -i "s|^$user:[^:]*:|$user:$orig_shadow:|" /etc/shadow
+    chmod u-w /etc/shadow
+
+    assert_equal "$salt_status" "$E_PASSWORD"
+    assert_equal "$password_status" "$E_PASSWORD"
+    assert_equal "$hash_status" "$E_PASSWORD"
+  done
+
+  run v-generate-password-hash des ab "$userpass2"
+  assert_failure
+  run v-generate-password-hash md5 abcdefgh "$userpass2"
+  assert_failure
+}
+
 @test "User: Log user login ipv4" {
   session="bats$(random 12)"
   run v-log-user-login $user 192.168.2.10 success "$session" "bats-agent"

@@ -81,8 +81,7 @@ else
 fi
 
 # Generating htaccess user and password
-salt=$(generate_password "$PW_MATRIX" "8")
-stats_pass=$($BIN/v-generate-password-hash md5 $salt $password)
+stats_pass=$($BIN/v-generate-password-hash htpasswd htpasswd "$password")
 printf '%s:%s\n' "$stats_user" "$stats_pass" | user_exec tee -- "$stats_dir/.htpasswd" > /dev/null \
 	|| check_result "$E_FORBIDEN" "Unable to write $stats_dir/.htpasswd"
 user_exec chmod "$stats_mode" -- "$stats_dir"
@@ -96,9 +95,11 @@ update_object_value 'web' 'DOMAIN' "$domain" '$STATS_USER' "$stats_user"
 update_object_value 'web' 'DOMAIN' "$domain" '$STATS_CRYPT' "$stats_pass"
 
 # Restarting web server
-if [ "$WEB_SYSTEM" = 'nginx' ]; then
-	$BIN/v-restart-web "$restart"
-	check_result $? "Web restart failed" > /dev/null
+$BIN/v-restart-web "$restart"
+check_result $? "Web restart failed" > /dev/null
+if [ -n "$PROXY_SYSTEM" ]; then
+	$BIN/v-restart-proxy "$restart"
+	check_result $? "Proxy restart failed" > /dev/null
 fi
 
 # Logging

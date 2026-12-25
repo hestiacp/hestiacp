@@ -150,6 +150,11 @@ if [ "$update" = 'yes' ] && [ "$restart" != 'no' ]; then
 		fi
 	fi
 
+	# The service of ClamAV has another name than its config
+	if [ "$service" = 'clamd' ]; then
+		service='clamav-daemon'
+	fi
+
 	if [[ "$service" != "hestiaweb" ]]; then
 		# A wrong configuration must not stop a running service
 		if ! errors=$(test_service_config "$service"); then

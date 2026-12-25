@@ -1584,6 +1584,28 @@ EOF
     refute_output
 }
 
+@test "WEB: HTTP auth uses the whole password" {
+    local htpasswd="$HOMEDIR/$user/conf/web/$domain/htpasswd"
+    local check='exit(password_verify($argv[1], explode(":", trim(file_get_contents($argv[2])), 2)[1]) ? 0 : 1);'
+
+    run v-add-web-domain-httpauth $user $domain guest 'Passw0rd! 2026'
+    assert_success
+    run $HESTIA/php/bin/php -r "$check" 'Passw0rd! 2026' "$htpasswd"
+    assert_success
+    run $HESTIA/php/bin/php -r "$check" 'Passw0rd!' "$htpasswd"
+    assert_failure
+
+    run v-change-web-domain-httpauth $user $domain guest 'N3wPassw0rd!2026'
+    assert_success
+    run $HESTIA/php/bin/php -r "$check" 'N3wPassw0rd!2026' "$htpasswd"
+    assert_success
+    run $HESTIA/php/bin/php -r "$check" 'N3wPassw' "$htpasswd"
+    assert_failure
+
+    run v-delete-web-domain-httpauth $user $domain guest
+    assert_success
+}
+
 @test "WEB: Add web domain stats user" {
     skip
     run v-add-web-domain-stats-user $user $domain test m3g4p4ssw0rd
@@ -4060,6 +4082,24 @@ function mysql_add_legacy_grant() {
   run v-delete-sys-smtp
   assert_success
   refute_output
+}
+
+@test "System: ClamAV accepts a new config" {
+    if [ ! -d /run/systemd/system ] || ! systemctl cat clamav-daemon > /dev/null 2>&1; then
+        skip "ClamAV is not installed"
+    fi
+    local config=$(v-list-sys-clamd-config plain) old=/tmp/clamd-5285.old
+    cp -p $config $old
+    { cat $old; echo '# test-5285'; } > /tmp/clamd-5285.new
+
+    run v-change-sys-service-config /tmp/clamd-5285.new clamd yes
+    local saved=$(tail -n1 $config)
+    cat $old > $config
+    v-restart-service clamav-daemon
+    rm -f $old /tmp/clamd-5285.new "$config.vst.back"
+
+    assert_success
+    assert_equal "$saved" '# test-5285'
 }
 
 @test "System: Set/Enable SMTP relay" {

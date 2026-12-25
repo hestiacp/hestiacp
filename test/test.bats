@@ -4946,10 +4946,8 @@ EVIL='x'" > /tmp/backup_exclusions_unknownkey
     # Both domains used the folder of the renamed domain
     assert_file_contains /etc/nginx/conf.d/domains/$new.conf "$dir/$new/public_html/app"
     assert_file_contains /etc/nginx/conf.d/domains/$other.conf "$dir/$new/public_html/app"
-    run curl --silent --resolve "$new:80:198.18.0.125" "http://$new/app.php"
-    assert_output 'Hestia Test:12'
-    run curl --silent --resolve "$other:80:198.18.0.125" "http://$other/app.php"
-    assert_output 'Hestia Test:12'
+    validate_web_domain $user $new 'Hestia Test:12' 'app.php'
+    validate_web_domain $user $other 'Hestia Test:12' 'app.php'
 
     # The custom file is kept with the new path
     assert_file_contains $conf/$new/nginx.conf_custom "$dir/$new/public_html/app/app.php"

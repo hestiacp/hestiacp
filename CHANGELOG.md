@@ -15,6 +15,7 @@ All notable changes to this project will be documented in this file.
 - Add an HTTP/3 (QUIC) option for web domains with SSL (`v-add-web-domain-ssl-http3`, `v-delete-web-domain-ssl-http3`, and a checkbox in the web domain settings). It works with every nginx web and proxy template, including custom ones, and on the IPv4 and IPv6 address of the domain
 - Add an HTTP/3 (QUIC) option for webmail of mail domains with SSL (`v-add-mail-domain-ssl-http3`, `v-delete-mail-domain-ssl-http3`, and a checkbox in the mail domain settings). It works with every webmail client
 - Show whether HTTP/3 is enabled (`SSL_HTTP3`) in `v-list-web-domain`, `v-list-web-domains`, `v-list-mail-domain` and `v-list-mail-domains`
+- Add Let's Encrypt DNS validation through the Cloudflare API for web and mail domains, so certificates can be issued and renewed on servers that Let's Encrypt can't reach over HTTP (private networks, VPNs, closed firewalls), and wildcard aliases work without hosting the zone in Hestia. Tokens can be saved per user (Edit User, `v-add-letsencrypt-dns-api`) or for the server (Server Settings, `v-add-sys-letsencrypt-dns-api`; administrators only unless `LE_DNS_API_SHARED` is `yes`). They are readable by root only, never shown again and not included in backups. Choose the validation per domain in the web and mail domain settings or with the new `CHALLENGE` argument of `v-add-letsencrypt-domain`; renewals keep it (`LETSENCRYPT_CHALLENGE`)
 
 ### Changes
 
@@ -35,6 +36,7 @@ All notable changes to this project will be documented in this file.
 - Restore the phpMyAdmin access restriction (`PMA_RESTRICT_ACCESS`) in `v-add-sys-pma-sso`. Disabling and enabling Single Sign-On again, as upgrades do, removed the restriction while it was still shown as enabled
 - Match domain names literally. A dot matched any character, so deleting, renaming or moving `a.b.com` also removed or changed `a-b.com` of the same user, excluding `a-b.com` from backups also excluded `a.b.com`, and settings of the wrong domain could be read
 - Don't store a trailing slash in custom document and PHP roots, and remove it from existing values when generating the PHP-FPM pool. Custom document roots with a PHP root produced paths like `public_html//tmp` and `public_html/:` #6185
+- Don't replace a wildcard alias (`*.example.com`) with folder names when requesting or renewing a Let's Encrypt certificate. When the command ran in a folder that contained, for example, `shop.example.com`, the request failed or the renewed certificate no longer covered the wildcard
 
 ## [1.10.11] - Service Release
 

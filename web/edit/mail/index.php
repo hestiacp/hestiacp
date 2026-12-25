@@ -116,6 +116,19 @@ if (!empty($_GET["domain"]) && empty($_GET["account"])) {
 	) {
 		$v_ssl_key_algo = $v_ssl == "yes" ? "rsa" : "ecdsa-384";
 	}
+
+	// Let's Encrypt validation: http (web server) or DNS through the Cloudflare API
+	$v_le_challenge = strtolower($data[$v_domain]["LETSENCRYPT_CHALLENGE"] ?? "");
+	if (!in_array($v_le_challenge, ["http", "cloudflare"], true)) {
+		$v_le_challenge = "http";
+	}
+	exec(HESTIA_CMD . "v-list-letsencrypt-dns-api " . $user . " json", $output, $return_var);
+	$le_dns_api = json_decode(implode("", $output), true);
+	unset($output);
+	$le_dns_api = is_array($le_dns_api) ? reset($le_dns_api) : [];
+	$v_le_dns_api_available =
+		($le_dns_api["CONFIGURED"] ?? "") == "yes" &&
+		($le_dns_api["PROVIDER"] ?? "") == "cloudflare";
 }
 
 // List mail account
@@ -220,6 +233,11 @@ if (
 		if (in_array($v_ssl_key_algo_candidate, ["ecdsa-256", "ecdsa-384", "rsa"], true)) {
 			$v_ssl_key_algo_post = $v_ssl_key_algo_candidate;
 		}
+	}
+
+	$v_le_challenge_post = "http";
+	if (($_POST["v_le_challenge"] ?? "") == "cloudflare") {
+		$v_le_challenge_post = "cloudflare";
 	}
 
 	exec(
@@ -602,7 +620,7 @@ if (
 		$v_letsencrypt == "yes" &&
 		!empty($_POST["v_letsencrypt"]) &&
 		empty($_SESSION["error_msg"]) &&
-		$v_ssl_key_algo_post != $v_ssl_key_algo
+		($v_ssl_key_algo_post != $v_ssl_key_algo || $v_le_challenge_post != $v_le_challenge)
 	) {
 		exec(
 			HESTIA_CMD .
@@ -611,13 +629,18 @@ if (
 				" " .
 				quoteshellarg($v_domain) .
 				" ' ' 'yes' " .
-				quoteshellarg($v_ssl_key_algo_post),
+				quoteshellarg($v_ssl_key_algo_post) .
+				" " .
+				quoteshellarg($v_le_challenge_post),
 			$output,
 			$return_var,
 		);
 		check_return_code($return_var, $output);
 		unset($output);
 		$v_ssl_key_algo = $v_ssl_key_algo_post;
+		if ($return_var == 0) {
+			$v_le_challenge = $v_le_challenge_post;
+		}
 		$restart_mail = "yes";
 
 		exec(
@@ -703,7 +726,9 @@ if (
 				" " .
 				quoteshellarg($v_domain) .
 				" ' ' 'yes' " .
-				quoteshellarg($v_ssl_key_algo_post),
+				quoteshellarg($v_ssl_key_algo_post) .
+				" " .
+				quoteshellarg($v_le_challenge_post),
 			$output,
 			$return_var,
 		);
@@ -712,6 +737,9 @@ if (
 		$v_letsencrypt = "yes";
 		$v_ssl = "yes";
 		$v_ssl_key_algo = $v_ssl_key_algo_post;
+		if ($return_var == 0) {
+			$v_le_challenge = $v_le_challenge_post;
+		}
 		$restart_mail = "yes";
 
 		exec(

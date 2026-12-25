@@ -55,9 +55,22 @@ trap 'rm -f "$TMP_AUTHKEY_FILE"' EXIT
 
 # ~/.ssh is owned by the user, who can replace authorized_keys with a symlink at
 # any time. Only read and write it with the user's privileges, never as root.
-user_exec cat -- "$AUTHKEY_FILE" | awk -v id="$keyid" '{
+# The key ID is the comment as v-list-user-ssh-key shows it: whatever follows
+# the key type and the base64 key, with whitespace collapsed to single spaces.
+# Lines can start with options (from="...",restrict ...) and can end in CRLF.
+user_exec cat -- "$AUTHKEY_FILE" | KEYID="$keyid" awk 'BEGIN { id = ENVIRON["KEYID"] }
+{
     value = $0
-    sub(/^[^[:space:]]+[[:space:]]+[^[:space:]]+[[:space:]]+/, "", value)
+    sub(/\r$/, "", value)
+    # Use the first key type + key, so a comment that looks like a key
+    # type ("ssh-rsa is my key") is not taken for the key itself
+    if (!match(value, /(^|[[:space:]])(ssh-(rsa|dss|ed25519)|ecdsa-sha2-nistp(256|384|521)|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com)[[:space:]]+[A-Za-z0-9+\/=]+[[:space:]]+/)) {
+        print
+        next
+    }
+    value = substr(value, RSTART + RLENGTH)
+    gsub(/[[:space:]]+/, " ", value)
+    sub(/ $/, "", value)
 
     if (value != id)
         print

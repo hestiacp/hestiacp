@@ -4219,6 +4219,48 @@ function mysql_add_legacy_grant() {
   assert_equal "$(exim -bpc)" 0
 }
 
+@test "System: Service is not restarted with an invalid config" {
+    local new=/tmp/my.cnf-5285 second=/etc/mysql/test-5285/my.cnf
+    local config=$(find /etc/my* -name my.cnf | head -n1)
+    local before=$(cat $config)
+    printf '%s\n[mysqld]\ntest_5285 = 1\n' "$before" > $new
+    # Some services have several files: this one already has the new content
+    mkdir -p /etc/mysql/test-5285
+    cp $new $second
+    local pid=$(systemctl show mysql -p MainPID)
+
+    run v-change-sys-service-config $new mysql yes
+    local after=$(cat $config) other=$(cat $second)
+    rm -rf /etc/mysql/test-5285
+
+    assert_failure $E_INVALID
+    assert_output --partial "test_5285"
+    assert_equal "$after" "$before"
+    assert_equal "$other" "$(cat $new)"
+    assert_equal "$(systemctl show mysql -p MainPID)" "$pid"
+    rm -f $new
+}
+
+@test "System: Service is started again when it refuses its new config" {
+    if [ ! -d /run/systemd/system ]; then
+        skip "Service restarts are not checked without systemd"
+    fi
+    # The test of the configuration does not notice the missing directory
+    local new=/tmp/my.cnf-5285 up=yes
+    local config=$(find /etc/my* -name my.cnf | head -n1)
+    local before=$(cat $config)
+    printf '%s\n[mysqld]\nsocket = /nonexistent-5285/mysqld.sock\n' "$before" > $new
+
+    run v-change-sys-service-config $new mysql yes
+    mysql_root_query 'SELECT 1' > /dev/null 2>&1 || up=no
+    # The next tests need the database
+    [ "$up" = yes ] || v-restart-service mysql
+
+    assert_failure $E_RESTART
+    assert_equal "$(cat $config)" "$before"
+    assert_equal "$up" yes
+    rm -f $new
+}
 
 #----------------------------------------------------------#
 #                        Firewall                          #

@@ -30,7 +30,7 @@ test_service_config() {
 	case $1 in
 		nginx) nginx -t 2>&1 ;;
 		apache2) apache2ctl configtest 2>&1 ;;
-		exim4) exim4 -C /etc/exim4/exim4.conf.template -bV 2>&1 ;;
+		exim4) { exim4 -C /etc/exim4/exim4.conf.template -bV > /dev/null; } 2>&1 ;;
 		dovecot) { doveconf -n > /dev/null; } 2>&1 ;;
 		bind9 | named) named-checkconf 2>&1 ;;
 		proftpd) proftpd -t 2>&1 ;;
@@ -53,7 +53,11 @@ test_service_config() {
 			;;
 		spamd | spamassassin) spamassassin --lint 2>&1 ;;
 		fail2ban) fail2ban-client -t 2>&1 ;;
-		ssh) sshd -t 2>&1 ;;
+		ssh)
+			# Missing until the first login if systemd starts sshd on demand
+			mkdir -p -m 755 /run/sshd
+			sshd -t 2>&1
+			;;
 	esac
 }
 
@@ -163,7 +167,8 @@ if [ "$update" = 'yes' ] && [ "$restart" != 'no' ]; then
 		# A wrong configuration must not stop a running service
 		if ! errors=$(test_service_config "$service"); then
 			restore_service_config
-			check_result "$E_INVALID" "$service configuration test failed: $(echo "$errors" | tail -n 3)"
+			errors=$(echo "$errors" | tail -n 3 | tr '\n' ' ')
+			check_result "$E_INVALID" "$service configuration test failed: $errors"
 		fi
 
 		$BIN/v-restart-service "$service" > /dev/null 2>&1

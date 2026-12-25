@@ -70,7 +70,11 @@ if [ "$authlog" = "yes" ]; then
 		(umask 117 && touch "$HESTIA/log/auth.log")
 		chmod 660 "$HESTIA/log/auth.log"
 	fi
-	echo "$date $time $user $ip46 failed to login ($reason)" >> "$HESTIA/log/auth.log"
+	if [ "$status" = "success" ]; then
+		echo "$date $time $user $ip46 successfully logged in" >> "$HESTIA/log/auth.log"
+	else
+		echo "$date $time $user $ip46 failed to login ($reason)" >> "$HESTIA/log/auth.log"
+	fi
 fi
 
 #----------------------------------------------------------#

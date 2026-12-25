@@ -174,20 +174,22 @@ if [ -f '/etc/nginx/conf.d/fastcgi_cache_pool.conf' ]; then
 fi
 rm -rf "/var/cache/nginx/micro/$domain" "/var/cache/nginx/$domain"
 
-# Move the configuration directory, it can hold custom files (*.conf_*). The
-# files of the HTTP auth users are created again by the rebuild.
+# Move the configuration directory, it can hold custom files (*.conf_*)
 old_conf="$HOMEDIR/$user/conf/web/$domain"
 new_conf="$HOMEDIR/$user/conf/web/$new_domain"
 if [ -d "$old_conf" ]; then
-	rm -rf "$new_conf"
+	# Left by an earlier rename, it can hold custom files too
+	if [ -e "$new_conf" ]; then
+		mv -T "$new_conf" "$new_conf.old.$(date +%s)"
+	fi
 	mv -T "$old_conf" "$new_conf"
-	rm -f "$new_conf/"*.conf_htaccess "$new_conf/htpasswd"
 	for file in "$new_conf/"*.conf_*; do
 		if [ -L "$file" ]; then
 			target=$(readlink "$file")
 			ln -sfn "${target/#"$old_conf/"/"$new_conf/"}" "$file"
 		elif [ -f "$file" ]; then
-			sed -i "s|/web/${domain//./[.]}/|/web/$new_domain/|g" "$file"
+			sed -i -e "s|/web/${domain//./[.]}/|/web/$new_domain/|g" \
+				-e "s|/ssl/${domain//./[.]}[.]|/ssl/$new_domain.|g" "$file"
 		fi
 	done
 fi

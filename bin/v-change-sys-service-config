@@ -35,8 +35,12 @@ test_service_config() {
 		bind9 | named) named-checkconf 2>&1 ;;
 		proftpd) proftpd -t 2>&1 ;;
 		mysql | mysqld | mariadb)
-			# Stops at the first unknown option or wrong value
-			"$(command -v mariadbd || command -v mysqld)" --verbose --help 2>&1 > /dev/null
+			# Only MySQL has --validate-config
+			if command -v mariadbd > /dev/null; then
+				mariadbd --verbose --help 2>&1 > /dev/null
+			else
+				mysqld --validate-config 2>&1
+			fi
 			;;
 		php-fpm)
 			for version in $($BIN/v-list-sys-php plain); do

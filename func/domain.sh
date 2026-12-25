@@ -107,6 +107,15 @@ is_web_alias_new() {
 	fi
 }
 
+# Check that a custom document root read from a backup is a clean path in the web
+# directory of $user, with the same characters as v-change-web-domain-docroot
+is_user_docroot_safe() {
+	[[ "$1" == "$HOMEDIR/$user/web/"* ]] || return 1
+	[[ "$1/" != *"/../"* ]] || return 1
+	[[ "$1" != *[\ \'\"\\\|\&\;\`\$\(\)\<\>\~\#\*\?\[\]\{\}\!]* ]] || return 1
+	[[ ! "$1" =~ [[:cntrl:]] ]]
+}
+
 # Prepare web backend
 prepare_web_backend() {
 	# Accept first function argument as backend template otherwise fallback to $template global variable

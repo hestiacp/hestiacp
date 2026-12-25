@@ -4938,17 +4938,19 @@ EVIL='x'" > /tmp/backup_exclusions_unknownkey
     echo "$BIN/v-backup-user $user-x yes >> $HESTIA/log/backup.log 2>&1" >> $queue
 
     run v-delete-user $user
+    # Put the queue back before the checks, no test job may stay in it
+    local jobs=$(cat $queue)
+    cat /tmp/backup.pipe-5285 > $queue
+    rm -f /tmp/backup.pipe-5285
     assert_success
     refute_output
 
     # Only the jobs of the deleted user are gone
-    run cat $queue
+    run echo "$jobs"
     refute_output --partial " $user "
     refute_output --partial "'$user'"
     assert_output --partial "v-backup-user x$user yes"
     assert_output --partial "v-backup-user $user-x yes"
-    cat /tmp/backup.pipe-5285 > $queue
-    rm -f /tmp/backup.pipe-5285
 }
 
 @test "Delete user2" {

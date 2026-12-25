@@ -31,13 +31,13 @@ test_service_config() {
 		nginx) nginx -t 2>&1 ;;
 		apache2) apache2ctl configtest 2>&1 ;;
 		exim4) exim4 -C /etc/exim4/exim4.conf.template -bV 2>&1 ;;
-		dovecot) doveconf -n 2>&1 > /dev/null ;;
+		dovecot) { doveconf -n > /dev/null; } 2>&1 ;;
 		bind9 | named) named-checkconf 2>&1 ;;
 		proftpd) proftpd -t 2>&1 ;;
 		mysql | mysqld | mariadb)
 			# Only MySQL has --validate-config
 			if command -v mariadbd > /dev/null; then
-				mariadbd --verbose --help 2>&1 > /dev/null
+				{ mariadbd --verbose --help > /dev/null; } 2>&1
 			else
 				mysqld --validate-config 2>&1
 			fi

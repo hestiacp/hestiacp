@@ -55,7 +55,7 @@ test_service_config() {
 		fail2ban) fail2ban-client -t 2>&1 ;;
 		ssh)
 			# Missing until the first login if systemd starts sshd on demand
-			mkdir -p -m 755 /run/sshd
+			mkdir -p /run/sshd
 			sshd -t 2>&1
 			;;
 	esac

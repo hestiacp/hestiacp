@@ -4920,6 +4920,55 @@ EVIL='x'" > /tmp/backup_exclusions_unknownkey
     assert_success
 }
 
+@test "Rename: Custom files and document roots follow the domain" {
+    local old=custom.$domain new=customnew.$domain other=other.$domain
+    local dir=$HOMEDIR/$user/web conf=$HOMEDIR/$user/conf/web
+    run v-add-web-domain $user $old
+    assert_success
+    run v-add-web-domain $user $other
+    assert_success
+    v-add-fs-directory $user $dir/$old/public_html/app
+    echo -e "<?php\necho 'Hestia Test:'.(4*3);" > $dir/$old/public_html/app/app.php
+    run v-change-web-domain-docroot $user $old $old app
+    assert_success
+    run v-change-web-domain-docroot $user $other $old app
+    assert_success
+    echo "location = /custom { alias $dir/$old/public_html/app/app.php; }" > $conf/$old/nginx.conf_custom
+    ln -s $conf/$old/nginx.conf_custom $conf/$old/nginx.ssl.conf_custom
+    if [ "$WEB_SYSTEM" = 'nginx' ]; then
+        run v-add-fastcgi-cache $user $old 5m
+        assert_success
+    fi
+
+    run v-change-web-domain-name $user $old $new
+    assert_success
+
+    # Both domains used the folder of the renamed domain
+    assert_file_contains /etc/nginx/conf.d/domains/$new.conf "$dir/$new/public_html/app"
+    assert_file_contains /etc/nginx/conf.d/domains/$other.conf "$dir/$new/public_html/app"
+    run curl --silent --resolve "$new:80:198.18.0.125" "http://$new/app.php"
+    assert_output 'Hestia Test:12'
+    run curl --silent --resolve "$other:80:198.18.0.125" "http://$other/app.php"
+    assert_output 'Hestia Test:12'
+
+    # The custom file is kept with the new path
+    assert_file_contains $conf/$new/nginx.conf_custom "$dir/$new/public_html/app/app.php"
+    assert_equal "$(readlink $conf/$new/nginx.ssl.conf_custom)" "$conf/$new/nginx.conf_custom"
+    assert_dir_not_exist $conf/$old
+
+    if [ "$WEB_SYSTEM" = 'nginx' ]; then
+        run cat /etc/nginx/conf.d/fastcgi_cache_pool.conf
+        refute_output --partial "=$old:"
+        assert_output --partial "=$new:"
+        assert_dir_not_exist /var/cache/nginx/micro/$old
+    fi
+
+    run v-delete-web-domain $user $other
+    assert_success
+    run v-delete-web-domain $user $new
+    assert_success
+}
+
 #----------------------------------------------------------#
 #                  Change owner scripts                    #
 #----------------------------------------------------------#

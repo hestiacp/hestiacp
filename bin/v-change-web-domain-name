@@ -167,34 +167,43 @@ if [ -n "$STATS" ] && [ "$STATS" != 'no' ]; then
 	sed -i "/ ${domain//./[.]}$/d" "$HESTIA/data/queue/webstats.pipe"
 fi
 
-# Rebuilding vhosts
-$BIN/v-rebuild-web-domains "$user" 'no'
+# Remove the caches of the old name, a new domain with that name would serve
+# the pages of this one
+if [ -f '/etc/nginx/conf.d/fastcgi_cache_pool.conf' ]; then
+	sed -i "/ keys_zone=${domain//./[.]}:/d" /etc/nginx/conf.d/fastcgi_cache_pool.conf
+fi
+rm -rf "/var/cache/nginx/micro/$domain" "/var/cache/nginx/$domain"
 
-# Remove the old configuration: its password protection would also apply to a
-# new domain with the old name
-rm -rf "$HOMEDIR/$user/conf/web/$domain"
-
-# Restarting web server
-$BIN/v-restart-web-backend "$restart"
-check_result $? "Backend restart failed" > /dev/null
-
-# PHP-FPM opens the socket of the new name a moment after its reload, see
-# v-add-web-domain-backend. Wait for it, or the first visitors get an error
-if [ -n "$BACKEND" ] && [ "$restart" != 'no' ] && [ "$restart" != 'scheduled' ] && [ "$SCHEDULED_RESTART" != 'yes' ]; then
-	listen_target=$(cat /etc/php/*/fpm/pool.d/"$new_domain.conf" 2> /dev/null | grep -oP '^listen\s*=\s*\K/.*')
-	if [ -n "$listen_target" ]; then
-		for _ in $(seq 1 50); do
-			[ -S "$listen_target" ] && break
-			sleep 0.1
-		done
-	fi
+# Move the configuration directory, it can hold custom files (*.conf_*). The
+# files of the HTTP auth users are created again by the rebuild.
+old_conf="$HOMEDIR/$user/conf/web/$domain"
+new_conf="$HOMEDIR/$user/conf/web/$new_domain"
+if [ -d "$old_conf" ]; then
+	rm -rf "$new_conf"
+	mv -T "$old_conf" "$new_conf"
+	rm -f "$new_conf/"*.conf_htaccess "$new_conf/htpasswd"
+	for file in "$new_conf/"*.conf_*; do
+		if [ -L "$file" ]; then
+			target=$(readlink "$file")
+			ln -sfn "${target/#"$old_conf/"/"$new_conf/"}" "$file"
+		elif [ -f "$file" ]; then
+			sed -i "s|/web/${domain//./[.]}/|/web/$new_domain/|g" "$file"
+		fi
+	done
 fi
 
-$BIN/v-restart-web "$restart"
-check_result $? "Web restart failed" > /dev/null
+# Update the custom document roots that point to the renamed domain
+for other in $(grep -E "CUSTOM_(DOC|PHP)ROOT='$HOMEDIR/$user/web/${domain//./[.]}[/']" "$USER_DATA/web.conf" \
+	| grep -o "^DOMAIN='[^']*'" | cut -d "'" -f 2); do
+	sed -i -E "/^DOMAIN='${other//./[.]}'/s#(CUSTOM_(DOC|PHP)ROOT='$HOMEDIR/$user/web/)${domain//./[.]}([/'])#\1$new_domain\3#g" "$USER_DATA/web.conf"
+	if [ "$other" != "$new_domain" ]; then
+		$BIN/v-rebuild-web-domain "$user" "$other" "$restart"
+	fi
+done
 
-$BIN/v-restart-proxy "$restart"
-check_result $? "Proxy restart failed" > /dev/null
+# Rebuilding vhost, this also restarts the backend, web server and proxy
+$BIN/v-rebuild-web-domain "$user" "$new_domain" "$restart"
+check_result $? "Unable to rebuild $new_domain" > /dev/null
 
 # Logging
 $BIN/v-log-action "$user" "Info" "Web" "Renamed web domain (Old Domain: $domain, New Domain: $new_domain)."

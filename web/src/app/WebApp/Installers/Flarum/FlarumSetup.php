@@ -20,9 +20,9 @@ class FlarumSetup extends BaseSetup
     protected array $config = [
         'form' => [
             'forum_title' => ['type' => 'text', 'value' => 'Flarum Forum'],
-            'admin_username' => ['value' => 'fladmin'],
-            'admin_email' => 'text',
-            'admin_password' => 'password',
+            'admin_username' => ['value' => 'fladmin', 'required' => true],
+            'admin_email' => ['type' => 'email', 'required' => true],
+            'admin_password' => ['type' => 'password', 'required' => true],
         ],
         'database' => true,
         'resources' => [

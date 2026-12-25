@@ -110,7 +110,7 @@
 								</div>
 							<?php else: ?>
 								<input
-									type="text"
+									type="<?= $field_type == "email" ? "email" : "text" ?>"
 									class="form-control"
 									name="<?= tohtml($field_name) ?>"
 									id="<?= tohtml($field_name) ?>"

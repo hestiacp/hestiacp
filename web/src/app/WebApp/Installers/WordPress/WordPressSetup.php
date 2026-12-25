@@ -20,7 +20,7 @@ class WordPressSetup extends BaseSetup {
         "form" => [
             "site_name" => ["type" => "text", "value" => "WordPress Blog"],
             "username" => ["value" => "wpadmin", "required" => true],
-            "email" => ["type" => "text", "required" => true],
+            "email" => ["type" => "email", "required" => true],
             "password" => ["type" => "password", "required" => true],
             "language" => [
                 "type" => "select",

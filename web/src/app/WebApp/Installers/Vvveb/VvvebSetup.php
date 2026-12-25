@@ -19,7 +19,7 @@ class VvvebSetup extends BaseSetup
     protected array $config = [
         'form' => [
             'vvveb_account_username' => ['value' => 'admin'],
-            'vvveb_account_email' => 'text',
+            'vvveb_account_email' => 'email',
             'vvveb_account_password' => 'password',
         ],
         'database' => true,

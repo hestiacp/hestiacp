@@ -20,7 +20,7 @@ class ClassicPressSetup extends BaseSetup {
         "form" => [
             "site_name" => ["type" => "text", "value" => "ClassicPress Blog"],
             "username" => ["value" => "cpadmin", "required" => true],
-            "email" => ["type" => "text", "required" => true],
+            "email" => ["type" => "email", "required" => true],
             "password" => ["type" => "password", "required" => true],
             "language" => [
                 "type" => "select",

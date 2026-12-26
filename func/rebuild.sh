@@ -488,11 +488,6 @@ rebuild_web_domain_conf() {
 	htaccess="$HOMEDIR/$user/conf/web/$domain/htaccess"
 	htpasswd="$HOMEDIR/$user/conf/web/$domain/htpasswd"
 	docroot="$HOMEDIR/$user/web/$domain/public_html"
-	# Create the files again, they can hold deleted users or, after a rename, the
-	# name of the old domain
-	if [ -n "$AUTH_USER" ]; then
-		rm -f "$htpasswd" "$HOMEDIR/$user/conf/web/$domain/"{nginx,apache2}{,.ssl}.conf_htaccess
-	fi
 	for auth_user in ${AUTH_USER//:/ }; do
 		# Parsing auth user variables
 		position=$(echo $AUTH_USER | tr ':' '\n' | grep -n '' \

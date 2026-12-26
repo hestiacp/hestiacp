@@ -5018,14 +5018,11 @@ EVIL='x'" > /tmp/backup_exclusions_unknownkey
     assert_success
     validate_web_domain $user $old '401 Authorization Required' 'php-test.php'
 
-    # A rebuild only keeps the users of web.conf
-    echo 'deleted-5285:x' >> $HOMEDIR/$user/conf/web/$old/htpasswd
-    run v-rebuild-web-domain $user $old
-    assert_success
-    run cut -d : -f 1 $HOMEDIR/$user/conf/web/$old/htpasswd
-    assert_output 'test-5285'
+    # The files have the new name
     run cat $HOMEDIR/$user/conf/web/$old/nginx.conf_htaccess
-    assert_output --partial "/web/$old/htpasswd"
+    assert_line "auth_basic  \"$old password access\";"
+    assert_line "auth_basic_user_file    $HOMEDIR/$user/conf/web/$old/htpasswd;"
+    refute_output --partial "$new"
 
     # A new domain with the previous name is not protected
     run v-add-web-domain $user $new

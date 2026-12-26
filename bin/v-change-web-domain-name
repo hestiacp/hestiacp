@@ -189,7 +189,8 @@ if [ -d "$old_conf" ]; then
 			ln -sfn "${target/#"$old_conf/"/"$new_conf/"}" "$file"
 		elif [ -f "$file" ]; then
 			sed -i -e "s|/web/${domain//./[.]}/|/web/$new_domain/|g" \
-				-e "s|\(/conf/web/$new_domain/ssl/\)${domain//./[.]}[.]|\1$new_domain.|g" "$file"
+				-e "s|\(/conf/web/$new_domain/ssl/\)${domain//./[.]}[.]|\1$new_domain.|g" \
+				-e "s|\"${domain//./[.]} \(password \)\{0,1\}access\"|\"$new_domain \1access\"|" "$file"
 		fi
 	done
 fi

@@ -2953,6 +2953,34 @@ function stats_ordinary_login() {
     assert_failure $E_NOTEXIST
 }
 
+@test "MAIL: Delete account deletes its autoreply message" {
+	local exim_msg="$HOMEDIR/$user/conf/mail/$domain/autoreply.away.msg"
+	local panel_msg="$HESTIA/data/users/$user/mail/away@$domain.msg"
+	local senders="/var/spool/exim4/autoreply.away@$domain"
+
+	run v-add-mail-account $user $domain away "$userpass2"
+	assert_success
+	run v-add-mail-account-autoreply $user $domain away 'Back on Monday'
+	assert_success
+	assert_file_exist "$exim_msg"
+	assert_file_exist "$panel_msg"
+
+	run v-delete-mail-account-autoreply $user $domain away
+	assert_success
+	assert_file_not_exist "$exim_msg"
+	assert_file_not_exist "$panel_msg"
+
+	run v-add-mail-account-autoreply $user $domain away 'Back on Monday'
+	assert_success
+	# Written by exim: the addresses that already got the autoreply
+	touch "$senders"
+	run v-delete-mail-account $user $domain away
+	assert_success
+	assert_file_not_exist "$exim_msg"
+	assert_file_not_exist "$panel_msg"
+	assert_file_not_exist "$senders"
+}
+
 @test "MAIL: Rebuild mail domain" {
     run v-rebuild-mail-domains $user
     assert_success
@@ -4503,9 +4531,13 @@ EVIL='x'" > /tmp/backup_exclusions_unknownkey
 #----------------------------------------------------------#
 
 @test "Mail: Delete domain" {
+    # Senders that already got an autoreply
+    touch "/var/spool/exim4/autoreply.test@$domain"
+
     run v-delete-mail-domain $user2 $domain
     assert_success
     refute_output
+    assert_file_not_exist "/var/spool/exim4/autoreply.test@$domain"
 }
 
 @test "DNS: Delete domain" {

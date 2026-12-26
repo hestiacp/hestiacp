@@ -414,6 +414,13 @@ function authenticate_user($user, $password, $twofa = "") {
 		return false;
 	}
 }
+// The password login can be disabled when OpenID Connect is used (v-add-sys-oidc)
+$password_login =
+	empty($_SESSION["OIDC_ISSUER"]) || ($_SESSION["OIDC_PASSWORD_LOGIN"] ?? "") !== "no";
+if (!$password_login) {
+	unset($_POST["user"], $_POST["password"], $_POST["twofa"], $_SESSION["login"]);
+}
+
 if (empty($_POST["user"])) {
 	$user = "";
 } else {
@@ -441,6 +448,12 @@ if (
 // Check system configuration
 load_hestia_config();
 
+// Error of the OpenID Connect login (/login/oidc/)
+if (!empty($_SESSION["oidc_error"])) {
+	$error = $_SESSION["oidc_error"];
+	unset($_SESSION["oidc_error"]);
+}
+
 // Detect language
 if (empty($_SESSION["language"])) {
 	$output = "";
@@ -452,6 +465,14 @@ if (empty($_SESSION["language"])) {
 	exec(HESTIA_CMD . "v-list-sys-languages json", $output, $return_var);
 	$languages = json_decode(implode("", $output), true);
 	$_SESSION["language"] = in_array($lang, $languages) ? $lang : "en";
+}
+
+// Only the OpenID Connect login is offered
+if (!$password_login) {
+	require_once "../templates/header.php";
+	require_once "../templates/pages/login/login_oidc.php";
+	require_once "../templates/includes/login-footer.php";
+	exit();
 }
 
 // Generate CSRF token

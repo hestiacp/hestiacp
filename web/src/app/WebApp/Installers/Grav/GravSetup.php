@@ -22,7 +22,7 @@ class GravSetup extends BaseSetup {
                 "value" => "gravadmin",
             ],
             "password" => "password",
-            "email" => "text",
+            "email" => "email",
         ],
         "database" => false,
         "resources" => [

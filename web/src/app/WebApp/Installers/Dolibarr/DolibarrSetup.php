@@ -20,8 +20,9 @@ class DolibarrSetup extends BaseSetup {
         "form" => [
             "username" => [
                 "value" => "doliadmin",
+                "required" => true,
             ],
-            "password" => "password",
+            "password" => ["type" => "password", "required" => true],
             "language" => [
                 "type" => "select",
                 "value" => "en_EN",

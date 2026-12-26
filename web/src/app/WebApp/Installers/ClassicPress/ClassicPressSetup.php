@@ -19,9 +19,9 @@ class ClassicPressSetup extends BaseSetup {
     protected array $config = [
         "form" => [
             "site_name" => ["type" => "text", "value" => "ClassicPress Blog"],
-            "username" => ["value" => "cpadmin"],
-            "email" => "text",
-            "password" => "password",
+            "username" => ["value" => "cpadmin", "required" => true],
+            "email" => ["type" => "email", "required" => true],
+            "password" => ["type" => "password", "required" => true],
             "language" => [
                 "type" => "select",
                 "value" => "en_US",
@@ -103,6 +103,19 @@ class ClassicPressSetup extends BaseSetup {
         ],
         [],
         $target->getResolveUrl());
+
+        // install.php also answers with a normal page when it refuses to install
+        try {
+            $this->appcontext->runWp($options["php_version"], [
+                "core",
+                "is-installed",
+                "--path=" . $target->getDocRoot(),
+            ]);
+        } catch (\RuntimeException) {
+            throw new \RuntimeException(
+                "ClassicPress could not be installed. Please check the username and email address.",
+            );
+        }
 
         // Disable XML-RPC
         if ($options["disable_XML-RPC?"] === "Yes") {

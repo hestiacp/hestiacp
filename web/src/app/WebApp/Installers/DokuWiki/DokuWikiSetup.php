@@ -19,11 +19,11 @@ class DokuWikiSetup extends BaseSetup
 
     protected array $config = [
         'form' => [
-            'wiki_name' => 'text',
-            'superuser' => 'text',
-            'real_name' => 'text',
-            'email' => 'text',
-            'password' => 'password',
+            'wiki_name' => ['type' => 'text', 'required' => true],
+            'superuser' => ['type' => 'text', 'required' => true],
+            'real_name' => ['type' => 'text', 'required' => true],
+            'email' => ['type' => 'email', 'required' => true],
+            'password' => ['type' => 'password', 'required' => true],
             'initial_ACL_policy' => [
                 'type' => 'select',
                 'options' => [

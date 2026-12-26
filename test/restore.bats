@@ -689,6 +689,63 @@ suspended@$domain"
     refute_line "old@$domain"
 }
 
+@test "Restore[5]: Hestia backup keeps the autoreply message of mail accounts" {
+    local domain="autoreply.hestia.com"
+    local archive_name
+
+    run v-add-mail-domain $userbk $domain
+    assert_success
+    run v-add-mail-account $userbk $domain away t3st-p4ssw0rd
+    assert_success
+    run v-add-mail-account-autoreply $userbk $domain away 'Back on Monday'
+    assert_success
+    run v-add-mail-account $userbk $domain later t3st-p4ssw0rd
+    assert_success
+
+    USER_DATA=$HESTIA/data/users/$userbk
+    run v-backup-user $userbk
+    assert_success
+    archive_name=$(grep -o "^BACKUP='[^']*'" "$USER_DATA/backup.conf" | tail -n1 | cut -d "'" -f 2)
+
+    run tar tf "$BACKUP/$archive_name"
+    assert_line "./mail/$domain/hestia/away@$domain.msg"
+
+    # Over the existing domain: autoreplies changed after the backup are gone
+    run v-add-mail-account-autoreply $userbk $domain away 'Changed'
+    assert_success
+    run v-add-mail-account-autoreply $userbk $domain later 'Not in the backup'
+    assert_success
+    run v-restore-mail-domain $userbk "$archive_name" $domain
+    assert_success
+    assert_file_not_exist "$HOMEDIR/$userbk/conf/mail/$domain/autoreply.later.msg"
+    assert_file_not_exist "$USER_DATA/mail/later@$domain.msg"
+    check_autoreply_restored
+
+    run v-delete-mail-domain $userbk $domain
+    assert_success
+    run v-restore-mail-domain $userbk "$archive_name" $domain
+    assert_success
+    check_autoreply_restored
+
+    # Older backups only have the file used by Exim
+    run tar --delete -f "$BACKUP/$archive_name" "./mail/$domain/hestia/away@$domain.msg"
+    assert_success
+    run v-delete-mail-domain $userbk $domain
+    assert_success
+    run v-restore-mail-domain $userbk "$archive_name" $domain
+    rm -f "$BACKUP/$archive_name"
+    assert_success
+    check_autoreply_restored
+}
+
+# The file used by Exim and the message shown in the panel
+function check_autoreply_restored() {
+    run cat "$HOMEDIR/$userbk/conf/mail/$domain/autoreply.away.msg"
+    assert_output 'Back on Monday'
+    run v-list-mail-account-autoreply $userbk $domain away plain
+    assert_output --partial 'Back on Monday'
+}
+
 @test "Restore[5]: Cleanup" {
     run v-delete-user $userbk
     assert_success

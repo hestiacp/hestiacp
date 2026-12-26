@@ -1650,6 +1650,41 @@ list_md5_mail_accounts() {
 	done | sed -nE "s|^.*/mail/([^/]+)\.conf:ACCOUNT='([^'<>&[:cntrl:]]+)'.*|\2@\1|p"
 }
 
+# Restore the autoreply messages of the mail domain $domain, after its accounts.
+# Older backups don't have the copy of the panel, only the files used by Exim.
+# Usage: restore_mail_autoreplies BACKUP_HESTIA_DIR BACKUP_CONF_DIR
+restore_mail_autoreplies() {
+	local account accounts msg
+	local conf="$HOMEDIR/$user/conf/mail/$domain"
+	accounts=$(search_objects "mail/$domain" 'AUTOREPLY' 'yes' 'ACCOUNT')
+
+	# Exim answers as long as the file exists, also when the autoreply was off in the backup
+	for msg in "$conf/"autoreply.*.msg; do
+		account="${msg##*/autoreply.}"
+		account="${account%.msg}"
+		if ! grep -qxF -- "$account" <<< "$accounts"; then
+			rm -f "$msg" "$USER_DATA/mail/$account@$domain.msg"
+		fi
+	done
+
+	for account in $accounts; do
+		# The names and files come from the backup, never leave its directory
+		if [[ "$account" == */* ]]; then
+			continue
+		fi
+		for msg in "$1/$account@$domain.msg" "$2/autoreply.$account.msg"; do
+			if [ ! -f "$msg" ] || [ -L "$msg" ] || [ -L "${msg%/*}" ]; then
+				continue
+			fi
+			mkdir -p "$conf"
+			cp -f "$msg" "$conf/autoreply.$account.msg"
+			cp -f "$msg" "$USER_DATA/mail/$account@$domain.msg"
+			chmod 660 "$USER_DATA/mail/$account@$domain.msg"
+			break
+		done
+	done
+}
+
 # Warn about mailboxes with an MD5 password hash. For the restored domains of a user,
 # the administrator also gets a notification in the panel
 # Usage: warn_md5_mail_accounts [USER DOMAIN...]

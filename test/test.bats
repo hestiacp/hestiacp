@@ -4990,6 +4990,111 @@ EVIL='x'" > /tmp/backup_exclusions_unknownkey
 
 
 #----------------------------------------------------------#
+#                    Rename web domain                     #
+#----------------------------------------------------------#
+
+@test "Rename: Web domain is served with its new name" {
+    local old=rename.$domain new=renamed.$domain
+    run v-add-web-domain $user $old
+    assert_success
+    run v-add-web-domain-stats $user $old awstats
+    assert_success
+    echo -e "<?php\necho 'Hestia Test:'.(4*3);" > $HOMEDIR/$user/web/$old/public_html/php-test.php
+
+    run v-change-web-domain-name $user $old $new
+    assert_success
+
+    validate_web_domain $user $new 'Hestia Test:12' 'php-test.php'
+    assert_dir_not_exist $HOMEDIR/$user/conf/web/$old
+    run ls /etc/awstats
+    refute_output --partial "awstats.$old.conf"
+}
+
+@test "Rename: Password protection follows the domain" {
+    local old=rename.$domain new=renamed.$domain
+    run v-add-web-domain-httpauth $user $new test-5285 "$(generate_password)"
+    assert_success
+    run v-change-web-domain-name $user $new $old
+    assert_success
+    validate_web_domain $user $old '401 Authorization Required' 'php-test.php'
+
+    # The files have the new name
+    run cat $HOMEDIR/$user/conf/web/$old/nginx.conf_htaccess
+    assert_line "auth_basic  \"$old password access\";"
+    assert_line "auth_basic_user_file    $HOMEDIR/$user/conf/web/$old/htpasswd;"
+    refute_output --partial "$new"
+
+    # A new domain with the previous name is not protected
+    run v-add-web-domain $user $new
+    assert_success
+    echo -e "<?php\necho 'Hestia Test:'.(4*3);" > $HOMEDIR/$user/web/$new/public_html/php-test.php
+    validate_web_domain $user $new 'Hestia Test:12' 'php-test.php'
+
+    run v-delete-web-domain $user $old
+    assert_success
+    run v-delete-web-domain $user $new
+    assert_success
+}
+
+@test "Rename: Custom files and document roots follow the domain" {
+    local old=custom.$domain new=customnew.$domain other=other.$domain
+    local dir=$HOMEDIR/$user/web conf=$HOMEDIR/$user/conf/web
+    run v-add-web-domain $user $old
+    assert_success
+    run v-add-web-domain $user $other
+    assert_success
+    v-add-fs-directory $user $dir/$old/public_html/app
+    echo -e "<?php\necho 'Hestia Test:'.(4*3);" > $dir/$old/public_html/app/app.php
+    run v-change-web-domain-docroot $user $old $old app
+    assert_success
+    run v-change-web-domain-docroot $user $other $old app
+    assert_success
+    echo "location = /custom { alias $dir/$old/public_html/app/app.php; }" > $conf/$old/nginx.conf_custom
+    echo "# $conf/$old/ssl/$old.crt /etc/ssl/$old.crt" >> $conf/$old/nginx.conf_custom
+    ln -s $conf/$old/nginx.conf_custom $conf/$old/nginx.ssl.conf_custom
+    # Left by an earlier rename
+    mkdir $conf/$new
+    echo '# left' > $conf/$new/nginx.conf_left
+    if [ "$WEB_SYSTEM" = 'nginx' ]; then
+        run v-add-fastcgi-cache $user $old 5m
+        assert_success
+    fi
+
+    run v-change-web-domain-name $user $old $new
+    assert_success
+
+    # Both domains used the folder of the renamed domain
+    assert_file_contains /etc/nginx/conf.d/domains/$new.conf "$dir/$new/public_html/app"
+    assert_file_contains /etc/nginx/conf.d/domains/$other.conf "$dir/$new/public_html/app"
+    validate_web_domain $user $new 'Hestia Test:12' 'app.php'
+    validate_web_domain $user $other 'Hestia Test:12' 'app.php'
+
+    # The custom file is kept with the new path
+    assert_file_contains $conf/$new/nginx.conf_custom "$dir/$new/public_html/app/app.php"
+    assert_file_contains $conf/$new/nginx.conf_custom "# $conf/$new/ssl/$new.crt /etc/ssl/$old.crt"
+    assert_equal "$(readlink $conf/$new/nginx.ssl.conf_custom)" "$conf/$new/nginx.conf_custom"
+    assert_dir_not_exist $conf/$old
+
+    # The folder that was left with the new name is kept aside
+    run cat $conf/$new.old.*/nginx.conf_left
+    assert_output '# left'
+    assert_file_not_exist $conf/$new/nginx.conf_left
+    rm -rf $conf/$new.old.*
+
+    if [ "$WEB_SYSTEM" = 'nginx' ]; then
+        run cat /etc/nginx/conf.d/fastcgi_cache_pool.conf
+        refute_output --partial "=$old:"
+        assert_output --partial "=$new:"
+        assert_dir_not_exist /var/cache/nginx/micro/$old
+    fi
+
+    run v-delete-web-domain $user $other
+    assert_success
+    run v-delete-web-domain $user $new
+    assert_success
+}
+
+#----------------------------------------------------------#
 #                  Change owner scripts                    #
 #----------------------------------------------------------#
 

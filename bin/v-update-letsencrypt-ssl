@@ -15,6 +15,8 @@
 source /etc/hestiacp/hestia.conf
 # shellcheck source=/usr/local/hestia/func/main.sh
 source $HESTIA/func/main.sh
+# shellcheck source=/usr/local/hestia/func/ip.sh
+source $HESTIA/func/ip.sh
 # shellcheck source=/usr/local/hestia/func/syshealth.sh
 source $HESTIA/func/syshealth.sh
 # load config file
@@ -74,7 +76,16 @@ for user in $("$BIN/v-list-users" list); do
 		now=$(date +%s)
 		seconds_valid=$((expiration - now))
 		days_valid=$((seconds_valid / 86400))
-		if [[ "$days_valid" -lt "$days_valid_setting" ]]; then
+		renew_days=$days_valid_setting
+		if [[ "$crt_data" == *"IP Address:"* ]]; then
+			# Valid for 6 days. Wait another day after each failure, because
+			# Let's Encrypt issues the same certificate only 5 times in 7 days
+			renew_days=$((4 - ${fail_counter:-0}))
+			# Renew now if the address of the website has changed, but only once
+			public_ip=$(get_dedicated_public_ip "$(get_object_value 'web' 'DOMAIN' "$domain" '$IP')" "$user")
+			[[ "$crt_data" =~ "IP Address:$public_ip"([^0-9]|$) || -z "$public_ip" || "${fail_counter:-0}" -gt 0 ]] || renew_days=7
+		fi
+		if [[ "$days_valid" -lt "$renew_days" ]]; then
 			if [ $lecounter -gt 0 ]; then
 				sleep 10
 			fi
@@ -113,6 +124,11 @@ for user in $("$BIN/v-list-users" list); do
 					f_aliases+="${alias_map[${alias,,}]},"
 				fi
 			done
+
+			# Keep the IP address, unless the website no longer has it
+			if [[ "$crt_data" == *"IP Address:"* ]]; then
+				[[ ",$ALIAS," == *",${public_ip:-none},"* ]] && f_aliases+="$public_ip,"
+			fi
 
 			# Remove trailing comma
 			f_aliases=${f_aliases%,}

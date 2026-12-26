@@ -31,6 +31,8 @@ source /etc/hestiacp/hestia.conf
 source $HESTIA/func/main.sh
 # shellcheck source=/usr/local/hestia/func/domain.sh
 source $HESTIA/func/domain.sh
+# shellcheck source=/usr/local/hestia/func/ip.sh
+source $HESTIA/func/ip.sh
 # load config file
 source_conf "$HESTIA/conf/hestia.conf"
 
@@ -129,6 +131,7 @@ if [ -z "$mail" ] || [ "$mail" = 'no' ]; then
 			fi
 		done
 	fi
+	check_ip_names "$domain,$aliases" "$IP" "$user"
 else
 	is_system_enabled "$MAIL_SYSTEM" 'MAIL_SYSTEM'
 	is_object_valid 'mail' 'DOMAIN' "$domain"
@@ -216,6 +219,7 @@ echo -e "
 # Check if dns records exist for requested domain/aliases
 if [ "$proto" = "http-01" ]; then
 	for identifier in $(echo $domain,$aliases | tr ',' '\n' | sort -u); do
+		is_ipv4_name "$identifier" && continue
 		if [[ "$identifier" = *[![:ascii:]]* ]]; then
 			identifier=$(idn2 --quiet $identifier)
 		fi
@@ -264,14 +268,21 @@ fi
 # Placing new order / STEP 2
 url="$LE_API/acme/new-order"
 payload='{"identifiers":['
+profile=''
 for identifier in $(echo $domain,$aliases | tr ',' '\n' | sort -u); do
+	type='dns'
+	if is_ipv4_name "$identifier"; then
+		# IP addresses are only accepted in certificates that are valid for 6 days
+		type='ip'
+		profile=',"profile":"shortlived"'
+	fi
 	if [[ "$identifier" = *[![:ascii:]]* ]]; then
 		identifier=$(idn2 --quiet $identifier)
 	fi
-	payload=$payload'{"type":"dns","value":"'$identifier'"},'
+	payload=$payload'{"type":"'$type'","value":"'$identifier'"},'
 done
 payload=$(echo "$payload" | sed "s/,$//")
-payload=$payload']}'
+payload=$payload']'$profile'}'
 
 answer=$(query_le_v2 "$url" "$payload" "$nonce")
 nonce=$(echo "$answer" | grep -i nonce | cut -f2 -d \  | tr -d '\r\n')
@@ -493,7 +504,9 @@ for auth in $authz; do
 done
 
 # Generating new ssl certificate
-ssl_dir=$($BIN/v-generate-ssl-cert "$domain" "info@$domain" "US" "California" \
+csr_email="info@$domain"
+is_ipv4_name "$domain" && csr_email=''
+ssl_dir=$($BIN/v-generate-ssl-cert "$domain" "$csr_email" "US" "California" \
 	"San Francisco" "Hestia" "IT" "$aliases" "shell" "$key_algo" | tail -n1 | awk '{print $2}')
 
 # Sending CSR to finalize order / STEP 6

@@ -53,6 +53,7 @@ is_object_valid 'web' 'DOMAIN' "$domain"
 is_object_unsuspended 'web' 'DOMAIN' "$domain"
 is_domain_new 'web' "$aliases"
 is_base_domain_owner "$aliases"
+check_ip_aliases "$aliases" "$user"
 
 # Perform verification if read-only mode is enabled
 check_hestia_demo_mode

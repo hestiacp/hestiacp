@@ -2283,6 +2283,285 @@ function delete_http3_firewall_rules() {
 }
 
 #----------------------------------------------------------#
+#                 Websites on an IP address                #
+#----------------------------------------------------------#
+
+function ip_https_setup() {
+    ip="198.18.0.125"
+    listener="/etc/nginx/conf.d/$ip.conf"
+    [ "${PROXY_SYSTEM:-$WEB_SYSTEM}" = 'nginx' ] || skip "nginx is not the front end"
+}
+
+# Self-signed certificate for the website $1 with the names $2, valid for $3 days
+function ip_https_cert() {
+    openssl req -x509 -newkey rsa:2048 -nodes -subj "/CN=$1" -addext "subjectAltName=$2" \
+        -days "${3:-30}" -keyout "/tmp/$1.key" -out "/tmp/$1.crt" 2> /dev/null
+}
+
+# Subject of the certificate that clients without SNI get
+function ip_https_served() {
+    sleep 1
+    openssl s_client -connect "$ip:443" -noservername < /dev/null 2> /dev/null | openssl x509 -noout -subject
+}
+
+@test "IP website: CSR and self-signed certificate have an IP address as SAN" {
+    dir=$(v-generate-ssl-cert 198.18.0.125 "" US CA "Orange County" HestiaCP IT "ip.$domain" | tail -n1 | awk '{print $2}')
+    for file in "req:csr" "x509:crt"; do
+        run openssl ${file%:*} -in "$dir/198.18.0.125.${file#*:}" -noout -text
+        assert_output --partial "IP Address:198.18.0.125"
+        assert_output --partial "DNS:ip.$domain"
+        refute_output --regexp "CN ?= ?198"
+    done
+}
+
+@test "IP website: Only the dedicated IP of the website is accepted as name" {
+    ip_https_setup
+    run v-add-web-domain $user 198.18.0.99 $ip
+    assert_failure $E_FORBIDEN
+    sed -i "s/^OWNER=.*/OWNER='admin'/" $HESTIA/data/ips/$ip
+    run v-add-web-domain $user "ip.$domain" "" yes $ip
+    assert_failure $E_FORBIDEN
+    run v-add-web-domain-alias $user $domain $ip
+    assert_failure $E_FORBIDEN
+    sed -i "s/^OWNER=.*/OWNER='$user'/" $HESTIA/data/ips/$ip
+
+    sed -i "s/^STATUS=.*/STATUS='shared'/" $HESTIA/data/ips/$ip
+    run v-add-web-domain $user $ip
+    assert_failure $E_FORBIDEN
+
+    # An alias on a shared address changes nothing
+    cp $HESTIA/data/users/$user/web.conf /tmp/ip-web.conf
+    sed -i "/^DOMAIN='$domain' /s/ ALIAS='[^']*'/ ALIAS='$ip'/" $HESTIA/data/users/$user/web.conf
+    v-restart-web no
+    cp /tmp/ip-web.conf $HESTIA/data/users/$user/web.conf
+    sed -i "s/^STATUS=.*/STATUS='dedicated'/" $HESTIA/data/ips/$ip
+    assert_file_contains $listener "$HESTIA/ssl/certificate.crt"
+    if [ -n "$PROXY_SYSTEM" ]; then
+        assert_file_contains /etc/$WEB_SYSTEM/conf.d/$ip.conf "ServerName $ip"
+    fi
+}
+
+@test "IP website: Serve its certificate without SNI" {
+    ip_https_setup
+    cp $listener /tmp/ip-listener.conf
+    ip_https_cert $ip "IP:$ip"
+
+    run v-add-web-domain $user $ip
+    assert_success
+    run v-add-web-domain-ssl $user $ip /tmp
+    assert_success
+    refute_output
+    run ip_https_served
+    assert_output --partial "$ip"
+    run curl -sk -o /dev/null -w '%{http_code}' "https://$ip/"
+    assert_output "200"
+
+    # The address keeps its configuration when the website is rebuilt
+    run v-rebuild-web-domains $user
+    assert_success
+    assert_file_exist $listener
+    assert_file_contains $listener "$HESTIA/ssl/ip/$ip.pem"
+
+    run v-delete-web-domain $user $ip
+    assert_success
+    run cmp /tmp/ip-listener.conf $listener
+    assert_success
+    assert_file_not_exist "$HESTIA/ssl/ip/$ip.pem"
+}
+
+@test "IP website: Alias of an IDN website, custom default certificate" {
+    ip_https_setup
+    mkdir -p /etc/ssl/ip-custom
+    cp $HESTIA/ssl/certificate.{crt,key} /etc/ssl/ip-custom/
+    sed -i "s|$HESTIA/ssl/certificate|/etc/ssl/ip-custom/certificate|" $listener
+    # Another server in the same file keeps its certificate
+    cat >> $listener <<CONF
+server {
+    listen $ip:443 ssl;
+    server_name admin.$domain;
+    ssl_certificate $HESTIA/ssl/certificate.crt;
+    ssl_certificate_key $HESTIA/ssl/certificate.key;
+}
+CONF
+    cp $listener /tmp/ip-custom.conf
+
+    run v-add-web-domain $user idn-tést.eu $ip yes $ip
+    assert_success
+    ip_https_cert idn-tést.eu "DNS:xn--idn-tst-fya.eu,IP:$ip"
+    run v-add-web-domain-ssl $user idn-tést.eu /tmp
+    assert_success
+    run ip_https_served
+    assert_output --partial "idn-t"
+    for url in "http://$ip/" "https://$ip/"; do
+        run curl -sk -o /dev/null -w '%{http_code}' "$url"
+        assert_output "200"
+    done
+    assert_file_contains $listener "^    ssl_certificate $HESTIA/ssl/certificate.crt;"
+
+    # A config from before the address was dedicated is rebuilt with a new certificate
+    sed -i "s/STATUS='dedicated'/STATUS='shared'/" $HESTIA/data/ips/$ip
+    run v-rebuild-web-domain $user idn-tést.eu yes
+    sed -i "s/STATUS='shared'/STATUS='dedicated'/" $HESTIA/data/ips/$ip
+    run v-update-web-domain-ssl $user idn-tést.eu /tmp
+    assert_success
+    run curl -sk -o /dev/null -w '%{http_code}' "https://$ip/"
+    assert_output "200"
+
+    # Certificate lines that can't be replaced one by one are left alone
+    sed "s|ssl_certificate_key |ssl_session_timeout 5m; &|" /tmp/ip-custom.conf > /tmp/ip-mixed.conf
+    run set_ip_conf_cert /tmp/ip-mixed.conf /tmp/x.pem
+    assert_failure
+
+    # A certificate without the address can't be used for it
+    ip_https_cert idn-tést.eu "DNS:xn--idn-tst-fya.eu"
+    run v-update-web-domain-ssl $user idn-tést.eu /tmp
+    assert_success
+    run cmp /tmp/ip-custom.conf $listener
+    assert_success
+
+    run v-delete-web-domain $user idn-tést.eu
+    assert_success
+    cp /tmp/ip-listener.conf $listener
+    rm -rf /etc/ssl/ip-custom
+}
+
+@test "IP website: The next command repairs the listener" {
+    ip_https_setup
+    ip_https_cert $ip "IP:$ip"
+    v-add-web-domain $user $ip
+
+    # The configuration of another website is broken
+    echo "bad;" > /etc/nginx/conf.d/domains/broken.conf
+    run v-add-web-domain-ssl $user $ip /tmp
+    rm /etc/nginx/conf.d/domains/broken.conf
+    run cmp /tmp/ip-listener.conf $listener
+    assert_success
+    assert_file_exist "$HOMEDIR/$user/conf/web/$ip/ssl/$ip.pem"
+
+    # The update was interrupted
+    cp /tmp/ip-listener.conf $listener
+    rm -f "$HESTIA/ssl/ip/$ip.pem"
+    run v-rebuild-web-domain $user $domain
+    assert_success
+    run ip_https_served
+    assert_output --partial "$ip"
+}
+
+@test "IP website: Renew after 3 of 6 days, one day later after each failure" {
+    ip_https_setup
+    sed -i "/^DOMAIN='$ip' /s/LETSENCRYPT='no'/LETSENCRYPT='yes'/" $HESTIA/data/users/$user/web.conf
+    USER_DATA="$HESTIA/data/users/$user"
+    add_object_key 'web' 'DOMAIN' "$ip" 'LETSENCRYPT_FAIL_COUNT' 'LETSENCRYPT'
+    local le="$HESTIA/bin/v-add-letsencrypt-domain"
+    mv $le /tmp/le-orig
+    printf '#!/bin/bash\necho "$2" >> /tmp/le-orders\n' > $le
+    chmod 755 $le
+
+    # days of validity, failures, expected orders
+    for run in "5 0 0" "4 0 1" "4 1 0" "3 1 1"; do
+        set -- $run
+        : > /tmp/le-orders
+        ip_https_cert $ip "IP:$ip" $1
+        cp /tmp/$ip.crt $HESTIA/data/users/$user/ssl/$ip.crt
+        update_object_value 'web' 'DOMAIN' "$ip" '$LETSENCRYPT_FAIL_COUNT' "$2"
+        sleep 1 # so that less than $1 days are left
+        v-update-letsencrypt-ssl || true
+        echo "$run: $(grep -cxF "$ip" /tmp/le-orders)" >> /tmp/le-result
+    done
+    mv -f /tmp/le-orig $le
+    run cat /tmp/le-result
+    rm -f /tmp/le-result /tmp/le-orders
+    assert_output "5 0 0: 0
+4 0 1: 1
+4 1 0: 0
+3 1 1: 1"
+}
+
+@test "IP website: Rename it when the address changes" {
+    ip_https_setup
+    v-delete-web-domain $user $ip
+    run v-change-sys-ip-nat $ip 203.0.113.1
+    assert_success
+    run v-add-web-domain $user 203.0.113.1
+    assert_success
+    # The old address is the beginning of the new one and of an alias
+    v-add-web-domain $user "nat.$domain" 203.0.113.1 yes "203.0.113.12,*.nat.$domain"
+    run v-change-sys-ip-nat $ip 203.0.113.10
+    assert_success
+    assert_file_contains $HESTIA/data/users/$user/web.conf "^DOMAIN='nat.$domain' IP='203.0.113.10' .* ALIAS='[^']*[*].nat.$domain[,']"
+    assert_file_contains $HESTIA/data/users/$user/web.conf "^DOMAIN='nat.$domain' .* ALIAS='[^']*203.0.113.12[,']"
+    v-delete-web-domain $user "nat.$domain"
+    assert_file_contains $HESTIA/data/users/$user/web.conf "^DOMAIN='203.0.113.10' IP='203.0.113.10' "
+
+    # A suspended website can't be renamed, that must not stop the change
+    v-suspend-web-domain $user 203.0.113.10
+    run v-change-sys-ip-nat $ip ""
+    assert_success
+    assert_file_contains $HESTIA/data/users/$user/web.conf "^DOMAIN='203.0.113.10' IP='$ip' "
+    run nginx -t
+    assert_success
+
+    v-unsuspend-web-domain $user 203.0.113.10
+    run v-delete-web-domain $user 203.0.113.10
+    assert_success
+}
+
+@test "IP website: Restore and change of owner" {
+    ip_https_setup
+    run v-add-user iptest "$userpass2" iptest@hestiacp.com
+    assert_success
+    run v-add-sys-ip 198.18.0.126 255.255.255.255 $interface iptest
+    assert_success
+
+    # The new owner can't have the alias
+    v-add-web-domain $user "own.$domain" $ip yes "*.own.$domain,$ip"
+    cd $BATS_TEST_TMPDIR
+    touch "x.own.$domain"
+    run v-change-domain-owner "own.$domain" iptest
+    assert_output --partial "Removing alias $ip"
+    assert_file_contains $HESTIA/data/users/iptest/web.conf "ALIAS='[*].own.$domain'"
+
+    ip="198.18.0.126"
+    ip_https_cert $ip "IP:$ip"
+    v-add-web-domain iptest $ip
+    v-add-web-domain-ssl iptest $ip /tmp
+    sed -i "s/^STATUS=.*/STATUS='shared'/" $HESTIA/data/ips/198.18.0.125
+    v-add-web-domain iptest "zip.$domain" $ip yes 198.18.0.125
+    run v-backup-user iptest
+    assert_success
+    backup=$(basename "$(ls /backup/iptest.*.tar | tail -n1)")
+
+    # Restoring another website, or no website, leaves it alone
+    for web in "zip.$domain" no; do
+        run v-restore-user iptest "$backup" "$web" no no no no no yes
+        assert_success
+        run ip_https_served
+        assert_output --partial "$ip"
+    done
+
+    # The address now belongs to another user
+    v-delete-web-domain iptest $ip
+    v-delete-web-domain iptest "zip.$domain"
+    sed -i "s/^OWNER=.*/OWNER='$user'/" $HESTIA/data/ips/$ip
+    run v-restore-user iptest "$backup"
+    assert_success
+    assert_output --partial "Skipping $ip"
+    # The alias on a shared address stays
+    assert_file_contains $HESTIA/data/users/iptest/web.conf "^DOMAIN='zip.$domain' .* ALIAS='198.18.0.125'"
+    sed -i "s/^STATUS=.*/STATUS='dedicated'/" $HESTIA/data/ips/198.18.0.125
+    run v-list-web-domains iptest plain
+    assert_output --partial "zip.$domain"
+    refute_line --regexp "^$ip"
+
+    sed -i "s/^OWNER=.*/OWNER='iptest'/" $HESTIA/data/ips/$ip
+    run v-delete-user iptest yes
+    assert_success
+    run v-delete-sys-ip $ip
+    assert_success
+    rm -f /backup/iptest.*
+}
+
+#----------------------------------------------------------#
 #                      MULTIPHP                            #
 #----------------------------------------------------------#
 

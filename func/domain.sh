@@ -361,6 +361,18 @@ add_web_config() {
 		process_quic_reuseport_domain "$conf" "$local_ip" "$tpl_ipv6" "$tpl_ip"
 	fi
 
+	# An IP address can't be sent as TLS server name, so Apache would answer
+	# "421 Misdirected Request". Let the proxy ask for a host name instead.
+	if [[ "$2" =~ stpl$ ]] && [ "$PROXY_SYSTEM" = 'nginx' ]; then
+		local sni="$domain_idn" public_ip
+		public_ip=$(get_dedicated_public_ip "$local_ip" "$user")
+		if [ -n "$public_ip" ] && [[ ",$domain_idn,$aliases_idn," == *",$public_ip,"* ]]; then
+			is_ipv4_name "$sni" && sni="ip-${sni//./-}.invalid"
+			sed -i -e "s/\(proxy_ssl_name\s\+\)\$host;/\1$sni;/" \
+				-e "s/^\(\s*\)ServerName\s.*/&\n\1ServerAlias $sni/" "$conf"
+		fi
+	fi
+
 	chown root:$user $conf
 	chmod 640 $conf
 
@@ -1361,7 +1373,7 @@ get_base_domain() {
 
 is_base_domain_owner() {
 	for object in ${1//,/ }; do
-		if [ "$object" != "none" ]; then
+		if [ "$object" != "none" ] && ! is_ipv4_name "$object"; then
 			get_base_domain $object
 			web=$(grep -F -H -h "DOMAIN='$basedomain'" $HESTIA/data/users/*/web.conf)
 			if [ "$ENFORCE_SUBDOMAIN_OWNERSHIP" = "yes" ]; then
@@ -1444,10 +1456,12 @@ is_quic_port_free() {
 # Add "listen <ip>:<port> quic reuseport;" to a per-IP config, next to its
 # default SSL listener. Does nothing if nginx has no HTTP/3 module, the file
 # already has a QUIC listener or another service uses the UDP port.
-process_quic_reuseport_ip() {
+process_quic_reuseport_ip() (
 	local conf="$1" backup listen
 	[ -f "$conf" ] || return 0
 	is_nginx_http3_supported || return 0
+	# update_ip_https changes the same file
+	exec 9< /etc/nginx/conf.d && flock -w 10 9
 	grep -qE '^\s*listen\s+\S+\s+quic\b' "$conf" && return 0
 	listen=$(grep -E '^\s*listen\s.*\bdefault_server\b' "$conf" | grep -m1 -E '\bssl\b' | awk '{print $2}')
 	# Only "address:port" listeners: a bare port can't be split into both
@@ -1466,7 +1480,7 @@ process_quic_reuseport_ip() {
 		cat "$backup" > "$conf"
 	fi
 	rm -f "$backup"
-}
+)
 
 # Per-IP nginx config of a listen address ("192.0.2.1" or "[2001:db8::1]")
 get_nginx_ip_conf() {

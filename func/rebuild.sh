@@ -276,11 +276,11 @@ rebuild_web_domain_conf() {
 		exit 0
 	) || return $?
 
-	# Remove old web configuration files
-	if [ -f /etc/$WEB_SYSTEM/conf.d/$domain.conf ]; then
+	# Remove old web configuration files, but not the one of an IP address
+	if ! is_ipv4_name "$domain" && [ -f /etc/$WEB_SYSTEM/conf.d/$domain.conf ]; then
 		rm -f /etc/$WEB_SYSTEM/conf.d/$domain*.conf
 	fi
-	if [ -f /etc/$PROXY_SYSTEM/conf.d/$domain.conf ]; then
+	if ! is_ipv4_name "$domain" && [ -f /etc/$PROXY_SYSTEM/conf.d/$domain.conf ]; then
 		rm -f /etc/$PROXY_SYSTEM/conf.d/$domain*.conf
 	fi
 

@@ -1372,6 +1372,11 @@ is_alias_format_valid() {
 	done
 }
 
+# Check if a domain or alias is written as an IPv4 address
+is_ipv4_name() {
+	[[ "$1" =~ ^[0-9]+(\.[0-9]+){3}$ ]]
+}
+
 # IP format validator
 is_ip_format_valid() {
 	object_name=${2-ip}

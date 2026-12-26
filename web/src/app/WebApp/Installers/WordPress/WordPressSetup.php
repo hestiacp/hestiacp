@@ -19,9 +19,9 @@ class WordPressSetup extends BaseSetup {
     protected array $config = [
         "form" => [
             "site_name" => ["type" => "text", "value" => "WordPress Blog"],
-            "username" => ["value" => "wpadmin"],
-            "email" => "text",
-            "password" => "password",
+            "username" => ["value" => "wpadmin", "required" => true],
+            "email" => ["type" => "email", "required" => true],
+            "password" => ["type" => "password", "required" => true],
             "language" => [
                 "type" => "select",
                 "value" => "en_US",
@@ -94,6 +94,19 @@ class WordPressSetup extends BaseSetup {
             [],
             $target->getResolveUrl()
         );
+
+        // install.php also answers with a normal page when it refuses to install
+        try {
+            $this->appcontext->runWp($options["php_version"], [
+                "core",
+                "is-installed",
+                "--path=" . $target->getDocRoot(),
+            ]);
+        } catch (\RuntimeException) {
+            throw new \RuntimeException(
+                "WordPress could not be installed. Please check the username and email address.",
+            );
+        }
 
         // If en_US was downloaded as a fallback, install and activate the selected language
         if ($options["language"] !== "en_US") {

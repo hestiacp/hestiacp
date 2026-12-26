@@ -23,6 +23,53 @@ source $HESTIA/func/main.sh
 # load config file
 source_conf "$HESTIA/conf/hestia.conf"
 
+# Test the written configuration with the service's own check and print its
+# errors. A service without such a check is only tested by its restart.
+test_service_config() {
+	local version output
+	case $1 in
+		nginx) nginx -t 2>&1 ;;
+		apache2) apache2ctl configtest 2>&1 ;;
+		exim4) { exim4 -C /etc/exim4/exim4.conf.template -bV > /dev/null; } 2>&1 ;;
+		dovecot) { doveconf -n > /dev/null; } 2>&1 ;;
+		bind9 | named) named-checkconf 2>&1 ;;
+		proftpd) proftpd -t 2>&1 ;;
+		mysql | mysqld | mariadb)
+			# Only MySQL has --validate-config
+			if command -v mariadbd > /dev/null; then
+				{ mariadbd --verbose --help > /dev/null; } 2>&1
+			else
+				mysqld --validate-config 2>&1
+			fi
+			;;
+		php-fpm)
+			for version in $($BIN/v-list-sys-php plain); do
+				# A syntax error in php.ini is only a message, the test still succeeds
+				if ! output=$("php-fpm$version" -t 2>&1) || [[ "$output" == *"syntax error"* ]]; then
+					echo "$output"
+					return 1
+				fi
+			done
+			;;
+		spamd | spamassassin) spamassassin --lint 2>&1 ;;
+		fail2ban) fail2ban-client -t 2>&1 ;;
+		ssh)
+			# Missing until the first login if systemd starts sshd on demand
+			mkdir -p /run/sshd
+			sshd -t 2>&1
+			;;
+	esac
+}
+
+# Put back the files that were changed, the others have no backup
+restore_service_config() {
+	local config
+	for config in $changed; do
+		cat "$config.vst.back" > "$config"
+		rm -f "$config.vst.back"
+	done
+}
+
 #----------------------------------------------------------#
 #                    Verifications                         #
 #----------------------------------------------------------#
@@ -85,12 +132,14 @@ for config in $dst; do
 done
 
 # Checking diff between src and dst configs
+changed=''
 for config in $dst; do
 	diff -q "$src" "$config" > /dev/null
 
 	if [ $? -ne 0 ]; then
 		cp "$config" "$config.vst.back"
 		cp "$src" "$config"
+		changed="$changed $config"
 		update="yes"
 	fi
 done
@@ -109,13 +158,24 @@ if [ "$update" = 'yes' ] && [ "$restart" != 'no' ]; then
 		fi
 	fi
 
+	# The service of ClamAV has another name than its config
+	if [ "$service" = 'clamd' ]; then
+		service='clamav-daemon'
+	fi
+
 	if [[ "$service" != "hestiaweb" ]]; then
+		# A wrong configuration must not stop a running service
+		if ! errors=$(test_service_config "$service"); then
+			restore_service_config
+			errors=$(echo "$errors" | tail -n 3 | tr '\n' ' ')
+			check_result "$E_INVALID" "$service configuration test failed: $errors"
+		fi
+
 		$BIN/v-restart-service "$service" > /dev/null 2>&1
 		if [ $? -ne 0 ]; then
-			for config in $dst; do
-				cat "$config.vst.back" > "$config"
-				rm -f "$config.vst.back"
-			done
+			restore_service_config
+			# The service may be down: start it again with the old configuration
+			$BIN/v-restart-service "$service" > /dev/null 2>&1
 			check_result "$E_RESTART" "ERROR: $service failed to start with new configuration."
 		fi
 	else

@@ -20,7 +20,7 @@ class ShopwareSetup extends BaseSetup {
     protected array $config = [
         "form" => [
             "shop_name" => ["value" => "Shopware"],
-            "shop_email" => "text",
+            "shop_email" => "email",
             "shop_locale" => [
                 "type" => "select",
                 "value" => "en-GB",
@@ -75,7 +75,7 @@ class ShopwareSetup extends BaseSetup {
             "username" => ["value" => "shopadmin"],
             "first_name" => "text",
             "last_name" => "text",
-            "email" => "text",
+            "email" => "email",
             "password" => "password",
         ],
         "database" => true,

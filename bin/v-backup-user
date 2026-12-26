@@ -512,8 +512,8 @@ if [ -n "$MAIL_SYSTEM" ] && [ "$MAIL" != '*' ]; then
 		conf="$USER_DATA/mail.conf"
 		grep -F "DOMAIN='$domain'" $conf > hestia/mail.conf
 		cp $USER_DATA/mail/$domain.* hestia/
-		if [ -n "$(ls $USER_DATA/mail/ | grep *@$domain)" ]; then
-			cp $USER_DATA/mail/*@$domain.* hestia/
+		if ls "$USER_DATA/mail/"*"@$domain.msg" > /dev/null 2>&1; then
+			cp "$USER_DATA/mail/"*"@$domain.msg" hestia/
 		fi
 
 		# Backup emails

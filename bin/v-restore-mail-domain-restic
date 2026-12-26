@@ -204,7 +204,8 @@ for domain in "${domains[@]}"; do
 
 		# Restoring email accounts
 		cp -f "$tmpdir/home/$user/backup/mail/$domain/hestia/$domain.conf" "$USER_DATA/mail/"
-		restore_mail_autoreplies "$tmpdir/home/$user/backup/mail/$domain/conf"
+		restore_mail_autoreplies "$tmpdir/home/$user/backup/mail/$domain/hestia" \
+			"$tmpdir/home/$user/backup/mail/$domain/conf"
 
 		domain_idn=$domain
 		format_domain_idn

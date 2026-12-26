@@ -791,8 +791,9 @@ if [ "$mail" != 'no' ] && [ -n "$MAIL_SYSTEM" ]; then
 		cp -f "$tmpdir/mail/$domain/$backup_system/$domain.conf" "$USER_DATA/mail/"
 		# Not from $tmpdir, see restore_user_tarball
 		autoreply_dir=$(mktemp -p "$BACKUP_TEMP" -d)
-		tar xf "$BACKUP/$backup" -C "$autoreply_dir" --no-wildcards "./mail/$domain/conf" 2> /dev/null
-		restore_mail_autoreplies "$autoreply_dir/mail/$domain/conf"
+		tar xf "$BACKUP/$backup" -C "$autoreply_dir" --no-wildcards \
+			"./mail/$domain/$backup_system" "./mail/$domain/conf" 2> /dev/null
+		restore_mail_autoreplies "$autoreply_dir/mail/$domain/$backup_system" "$autoreply_dir/mail/$domain/conf"
 		rm -rf "$autoreply_dir"
 
 		domain_idn=$domain

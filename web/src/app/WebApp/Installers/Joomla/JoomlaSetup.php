@@ -34,7 +34,7 @@ class JoomlaSetup extends BaseSetup {
                 "value" => "",
             ],
             "email" => [
-                "type" => "text",
+                "type" => "email",
                 "value" => "",
             ],
         ],

@@ -20,7 +20,7 @@ class ThirtyBeesSetup extends BaseSetup {
             "store_name" => ["value" => "thirty bees"],
             "first_name" => ["value" => ""],
             "last_name" => ["value" => ""],
-            "email" => "text",
+            "email" => "email",
             "password" => "password",
         ],
         "database" => true,

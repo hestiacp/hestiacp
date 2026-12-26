@@ -45,6 +45,7 @@
 							? htmlentities($form_control["label"])
 							: ucwords(str_replace([".","_"], " ", $form_name));
 					$field_placeholder = "";
+					$field_required = is_array($form_control) && !empty($form_control["required"]);
 					if (is_array($form_control)) {
 						$field_type = !empty($form_control["type"]) ? $form_control["type"] : "text";
 						$field_value = !empty($form_control["value"]) ? $form_control["value"] : "";
@@ -101,6 +102,7 @@
 										name="<?= tohtml($field_name) ?>"
 										id="<?= tohtml($field_name) ?>"
 										placeholder="<?= tohtml($field_placeholder) ?>"
+										<?= $field_required ? "required" : "" ?>
 									>
 									<div class="password-meter">
 										<meter max="4" class="password-meter-input js-password-meter"></meter>
@@ -108,12 +110,13 @@
 								</div>
 							<?php else: ?>
 								<input
-									type="text"
+									type="<?= $field_type == "email" ? "email" : "text" ?>"
 									class="form-control"
 									name="<?= tohtml($field_name) ?>"
 									id="<?= tohtml($field_name) ?>"
 									placeholder="<?= tohtml($field_placeholder) ?>"
 									value="<?= tohtml($field_value) ?>"
+									<?= $field_required ? "required" : "" ?>
 								>
 							<?php endif; ?>
 						<?php endif; ?>

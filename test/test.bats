@@ -865,6 +865,9 @@ EOF
   run v-change-user-sort-order $user "name"
   assert_success
   refute_output
+
+  run tail -n 1 "$HESTIA/data/users/$user/history.log"
+  assert_output --partial "Default sort order changed (Value: name)."
 }
 
 @test "User: Change user theme" {
@@ -1444,6 +1447,8 @@ EOF
 
     run v-add-web-domain-httpauth $user $domain guest 'Passw0rd! 2026'
     assert_success
+    run tail -n 1 "$HESTIA/data/users/$user/history.log"
+    assert_output --partial "(Domain: $domain, Username: guest)"
     run $HESTIA/php/bin/php -r "$check" 'Passw0rd! 2026' "$htpasswd"
     assert_success
     run $HESTIA/php/bin/php -r "$check" 'Passw0rd!' "$htpasswd"
@@ -1451,6 +1456,8 @@ EOF
 
     run v-change-web-domain-httpauth $user $domain guest 'N3wPassw0rd!2026'
     assert_success
+    run tail -n 1 "$HESTIA/data/users/$user/history.log"
+    assert_output --partial "(User: guest, Domain: $domain)"
     run $HESTIA/php/bin/php -r "$check" 'N3wPassw0rd!2026' "$htpasswd"
     assert_success
     run $HESTIA/php/bin/php -r "$check" 'N3wPassw' "$htpasswd"

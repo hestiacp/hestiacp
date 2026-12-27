@@ -96,6 +96,9 @@ echo "$auth_user:$auth_hash" >> $htpasswd
 #                       Hestia                             #
 #----------------------------------------------------------#
 
+# Keep the new user name for the log, auth_user becomes the full list below
+httpauth_user="$auth_user"
+
 # Preparing web.conf keys
 if [ -n "$AUTH_USER" ]; then
 	auth_user="$AUTH_USER:$auth_user"

@@ -37,6 +37,7 @@ All notable changes to this project will be documented in this file.
 - Match domain names literally. A dot matched any character, so deleting, renaming or moving `a.b.com` also removed or changed `a-b.com` of the same user, excluding `a-b.com` from backups also excluded `a.b.com`, and settings of the wrong domain could be read
 - Don't store a trailing slash in custom document and PHP roots, and remove it from existing values when generating the PHP-FPM pool. Custom document roots with a PHP root produced paths like `public_html//tmp` and `public_html/:` #6185
 - Set mode 440 on `/etc/sudoers.d/hestiaweb` when upgrading. The 1.9.0 upgrade could leave it at 0644, so `visudo -c` reported bad permissions
+- Log the missing names in the activity log. The HTTP auth user, the removed backup host and the domains restored with restic were left blank, changing DNSSEC was logged as a new SOA expiration date, and a full restic restore was logged as a restored mail domain
 
 ## [1.10.11] - Service Release
 

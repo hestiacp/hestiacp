@@ -40,6 +40,14 @@ check_hestia_demo_mode
 #                       Action                             #
 #----------------------------------------------------------#
 
+# Reading the host name for the log before the config is deleted
+host=""
+if [ -f "$HESTIA/conf/$type.backup.conf" ]; then
+	source_conf "$HESTIA/conf/$type.backup.conf"
+	# Backblaze B2 stores the bucket name instead of a host
+	host="${HOST:-$BUCKET}"
+fi
+
 # Deleting host config
 rm -f $HESTIA/conf/$type.backup.conf
 
@@ -56,7 +64,7 @@ bckp=$(echo "$BACKUP_SYSTEM" \
 sed -i "s/BACKUP_SYSTEM=.*/BACKUP_SYSTEM='$bckp'/g" $HESTIA/conf/hestia.conf
 
 # Logging
-$BIN/v-log-action "system" "Info" "Backup" "Removed remote backup host (Host: $host, Type: $type)."
+$BIN/v-log-action "system" "Info" "Backup" "Removed remote backup host (${host:+Host: $host, }Type: $type)."
 log_event "$OK" "$ARGUMENTS"
 
 exit

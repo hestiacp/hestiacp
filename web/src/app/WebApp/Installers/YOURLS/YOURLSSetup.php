@@ -11,13 +11,20 @@ use RuntimeException;
 
 use function bin2hex;
 use function file_exists;
+use function filter_var;
 use function glob;
+use function in_array;
+use function parse_url;
+use function preg_match;
 use function random_bytes;
 use function rtrim;
 use function str_replace;
 use function str_starts_with;
 use function strtolower;
 use function trim;
+
+use const FILTER_VALIDATE_URL;
+use const PHP_URL_SCHEME;
 
 class YOURLSSetup extends BaseSetup
 {
@@ -89,6 +96,10 @@ class YOURLSSetup extends BaseSetup
             $siteUrl = $target->getUrl();
         }
         $siteUrl = rtrim(strtolower($siteUrl), '/');
+        $siteScheme = strtolower((string) parse_url($siteUrl, PHP_URL_SCHEME));
+        if (filter_var($siteUrl, FILTER_VALIDATE_URL) === false || !in_array($siteScheme, ['http', 'https'], true)) {
+            throw new RuntimeException('Invalid Site URL: must be a valid http:// or https:// URL.');
+        }
 
         $adminUser = trim((string) ($options['admin_username'] ?? 'admin'));
         if ($adminUser === '') {
@@ -103,6 +114,9 @@ class YOURLSSetup extends BaseSetup
         if ($hoursOffset === '') {
             $hoursOffset = '+8';
         }
+        if (preg_match('/^[+-]?(?:1[0-4]|\d)(?:\.\d{1,2})?$/', $hoursOffset) !== 1) {
+            throw new RuntimeException('Invalid Hours Offset: expected a numeric offset like +8, -5, or 0.');
+        }
 
         $privateOption = (string) ($options['private_mode'] ?? 'true');
         $isPrivate = str_starts_with($privateOption, 'false') ? 'false' : 'true';
@@ -110,6 +124,9 @@ class YOURLSSetup extends BaseSetup
         $dbPrefix = trim((string) ($options['db_prefix'] ?? 'yourls_'));
         if ($dbPrefix === '') {
             $dbPrefix = 'yourls_';
+        }
+        if (preg_match('/^[A-Za-z0-9_]+$/', $dbPrefix) !== 1) {
+            throw new RuntimeException('Invalid DB Prefix: only letters, numbers, and underscores are allowed.');
         }
 
         $cookieKey = bin2hex(random_bytes(32));

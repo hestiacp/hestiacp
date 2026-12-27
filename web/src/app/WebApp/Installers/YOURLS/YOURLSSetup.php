@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace Hestia\WebApp\Installers\YOURLS;
 
-use Hestia\System\Util;
 use Hestia\WebApp\BaseSetup;
 use Hestia\WebApp\InstallationTarget\InstallationTarget;
 use RuntimeException;
+use Throwable;
 
 use function bin2hex;
 use function file_exists;
@@ -18,10 +18,12 @@ use function parse_url;
 use function preg_match;
 use function random_bytes;
 use function rtrim;
+use function sprintf;
 use function str_replace;
 use function str_starts_with;
 use function strtolower;
 use function trim;
+use function var_export;
 
 use const FILTER_VALIDATE_URL;
 use const PHP_URL_SCHEME;
@@ -40,15 +42,20 @@ class YOURLSSetup extends BaseSetup
             'admin_username' => [
                 'type' => 'text',
                 'value' => 'admin',
+                'required' => true,
             ],
-            'admin_password' => 'password',
+            'admin_password' => [
+                'type' => 'password',
+                'required' => true,
+            ],
             'site_url' => [
                 'type' => 'text',
                 'placeholder' => 'Leave blank to use domain URL (e.g. https://short.example.com)',
             ],
             'hours_offset' => [
                 'type' => 'text',
-                'value' => '+8',
+                'value' => '+0',
+                'required' => true,
             ],
             'private_mode' => [
                 'type' => 'select',
@@ -73,7 +80,7 @@ class YOURLSSetup extends BaseSetup
                 'template' => 'yourls',
             ],
             'php' => [
-                'supported' => ['8.1', '8.2', '8.3', '8.4'],
+                'supported' => ['8.1', '8.2', '8.3', '8.4', '8.5', '8.6'],
             ],
         ],
     ];
@@ -101,21 +108,19 @@ class YOURLSSetup extends BaseSetup
             throw new RuntimeException('Invalid Site URL: must be a valid http:// or https:// URL.');
         }
 
-        $adminUser = trim((string) ($options['admin_username'] ?? 'admin'));
+        $adminUser = trim((string) ($options['admin_username'] ?? ''));
         if ($adminUser === '') {
-            $adminUser = 'admin';
-        }
-        $adminPass = (string) ($options['admin_password'] ?? '');
-        if ($adminPass === '') {
-            $adminPass = Util::generateString(20, false);
+            throw new RuntimeException('Admin username is required.');
         }
 
-        $hoursOffset = trim((string) ($options['hours_offset'] ?? '+8'));
-        if ($hoursOffset === '') {
-            $hoursOffset = '+8';
+        $adminPass = (string) ($options['admin_password'] ?? '');
+        if ($adminPass === '') {
+            throw new RuntimeException('Admin password is required.');
         }
+
+        $hoursOffset = trim((string) ($options['hours_offset'] ?? ''));
         if (preg_match('/^[+-]?(?:1[0-4]|\d)(?:\.\d{1,2})?$/', $hoursOffset) !== 1) {
-            throw new RuntimeException('Invalid Hours Offset: expected a numeric offset like +8, -5, or 0.');
+            throw new RuntimeException('Invalid Hours Offset: expected a numeric offset like +0, -5, or +8.');
         }
 
         $privateOption = (string) ($options['private_mode'] ?? 'true');
@@ -160,26 +165,34 @@ class YOURLSSetup extends BaseSetup
         $this->appcontext->createFile($target->getDocRoot('user/config.php'), $configContent);
         $this->appcontext->changeFilePermissions($target->getDocRoot('user/config.php'), '640');
 
-        if (($_SESSION['WEB_SYSTEM'] ?? '') !== 'nginx') {
-            $htaccess = "# BEGIN YOURLS\n"
-                . "<IfModule mod_rewrite.c>\n"
-                . "RewriteEngine On\n"
-                . "RewriteBase /\n"
-                . "RewriteCond %{REQUEST_FILENAME} !-f\n"
-                . "RewriteCond %{REQUEST_FILENAME} !-d\n"
-                . "RewriteRule ^.*$ /yourls-loader.php [L]\n"
-                . "</IfModule>\n"
-                . "# END YOURLS\n";
-
-            $this->appcontext->createFile($target->getDocRoot('.htaccess'), $htaccess);
-        }
-
-        // Run YOURLS database installer automatically
+        // Run YOURLS database installer (also writes .htaccess automatically on Apache)
         $this->appcontext->sendPostRequest(
             $target->getUrl() . '/admin/install.php',
             ['install' => 'Install YOURLS'],
             ['Content-Type: application/x-www-form-urlencoded'],
             $target->getResolveUrl(),
         );
+
+        // sendPostRequest() ignores HTTP status codes (e.g. 503 on wrong DB password),
+        // so verify that the core YOURLS table was actually created.
+        $checkScript = sprintf(
+            '$m = @new mysqli(%s, %s, %s, %s); '
+            . 'if ($m->connect_errno) { exit(1); } '
+            . '$r = $m->query("SHOW TABLES LIKE \x27" . $m->real_escape_string(%s) . "\x27"); '
+            . 'exit(($r && $r->num_rows > 0) ? 0 : 1);',
+            var_export($target->database->host, true),
+            var_export($target->database->user, true),
+            var_export($target->database->password, true),
+            var_export($target->database->name, true),
+            var_export($dbPrefix . 'url', true),
+        );
+
+        try {
+            $this->appcontext->runPHP($options['php_version'], ['-r', $checkScript]);
+        } catch (Throwable) {
+            throw new RuntimeException(
+                'YOURLS could not be installed. Please check the database credentials and try again.',
+            );
+        }
     }
 }

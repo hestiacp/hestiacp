@@ -1192,7 +1192,7 @@ trap 'rm -f /usr/sbin/policy-rc.d' EXIT
 echo "The installer is now downloading and installing all required packages."
 echo -ne "NOTE: This process may take 10 to 15 minutes to complete, please wait... "
 echo
-apt-get -y install $software > $LOG
+apt-get -y install $software > $LOG &
 BACK_PID=$!
 
 # Check if package installation is done, print a spinner

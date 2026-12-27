@@ -147,6 +147,12 @@ if [ -n "$MAIL_SYSTEM" ]; then
 	done
 fi
 
+# The 1.9.0 upgrade copied the sudoers file of hestiaweb without setting its mode,
+# so upgraded servers could keep 0644 and "visudo -c" reports bad permissions.
+if [ -f /etc/sudoers.d/hestiaweb ]; then
+	chmod 440 /etc/sudoers.d/hestiaweb
+fi
+
 # Update the www pool (phpMyAdmin, phpPgAdmin, webmail): its session folder only works
 # with the "files" session handler, so do not use another one set in the global php.ini.
 # PHP-FPM is restarted at the end of the upgrade by upgrade_restart_services

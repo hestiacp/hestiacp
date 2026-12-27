@@ -28,6 +28,7 @@ All notable changes to this project will be documented in this file.
 - Take mail domains with a non-ASCII name offline when they or their user are suspended, and make their SMTP relay work. The upgrade fixes domains that are already suspended
 - Keep all records of a DNS zone that was rebuilt while it was suspended. They were missing after unsuspending until the next rebuild, so the domain didn't resolve. A rebuild also no longer takes a zone offline when only its last record is suspended, and works for non-ASCII names without a UTF-8 locale
 - Set mode 440 on `/etc/sudoers.d/hestiaweb` when upgrading. The 1.9.0 upgrade could leave it at 0644, so `visudo -c` reported bad permissions
+- Send mail forwarded by mail accounts and catchalls through the SMTP relay. It was always delivered directly, even with a global or per-domain relay. The relay of the domain that forwards the mail is used, and on Exim 4.95 or newer the envelope sender is rewritten (SRS) as for direct delivery. The upgrade updates existing Exim configurations, unless these parts were customized #6107
 
 ## [1.10.11] - Service Release
 

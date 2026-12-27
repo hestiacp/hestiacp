@@ -29,6 +29,7 @@ All notable changes to this project will be documented in this file.
 - Set the nginx `quic reuseport` option once per IP address instead of in the first HTTP/3 domain, so HTTP/3 connections no longer stall when several domains share an IP or that domain is removed. nginx now listens on UDP 443 on every IP when it supports HTTP/3; browsers only use it on domains with HTTP/3 enabled #6021
 - Fix misaligned columns in the `plain` and `csv` output of `v-list-mail-domains` and the `csv` output of `v-list-mail-domain`
 - Adapt the listen ports of `hestia-nginx` before restarting Hestia in the `hestia-php` package. On servers without IPv6, updates stopped with an error when `hestia-php` was configured before `hestia-nginx`
+- Lock suspended users out of SSH, SFTP and FTP completely, and end their open sessions. Only the password was locked, so a login with an SSH key still worked. The upgrade also locks users that are already suspended. Suspended users can still log in when `POLICY_USER_VIEW_SUSPENDED` is `yes`
 - Match complete IP addresses when counting the domains on an IP address. `10.0.0.1` was also counted for domains on `10.0.0.10`, so the counters were wrong and an address could be reported as still in use #5808
 - Remove the blank line in front of the address in `/etc/network/interfaces` in `v-delete-sys-ip`. Every time an address was added and deleted, one more blank line was left behind #5808
 - Don't print a `sed` error in `v-delete-firewall-chain` when no IP address has been banned yet #5808

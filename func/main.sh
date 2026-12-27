@@ -525,6 +525,31 @@ is_object_suspended() {
 	fi
 }
 
+# Print the system accounts of a user: the user and its FTP accounts, which share
+# the UID. The prefix is not enough, "web_shop" can be a user next to "web".
+get_user_logins() {
+	awk -F : -v uid="$(id -u "$1")" '$3 == uid {print $1}' /etc/passwd
+}
+
+# Refuse SSH, SFTP and FTP logins of a suspended user, unless the policy allows them.
+# A locked password doesn't stop a login with an SSH key, an expired account does.
+lock_user_login() {
+	local login status=0
+	[ "$POLICY_USER_VIEW_SUSPENDED" = 'yes' ] && return 0
+	for login in $(get_user_logins "$1"); do
+		/usr/sbin/usermod --lock --expiredate 1 "$login" > /dev/null 2>&1 || status=1
+	done
+	return "$status"
+}
+
+# Allow logins again. The policy may have changed since the user was suspended.
+unlock_user_login() {
+	local login
+	for login in $(get_user_logins "$1"); do
+		/usr/sbin/usermod --unlock --expiredate '' "$login" > /dev/null 2>&1
+	done
+}
+
 # Check if object is unsupended
 is_object_unsuspended() {
 	if [ $2 = 'USER' ]; then

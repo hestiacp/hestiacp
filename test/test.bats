@@ -68,6 +68,11 @@ function teardown() {
     stats_symlink_cleanup
 }
 
+# Print the password lock and the expiry date of a system account
+function login_state() {
+    awk -F : -v login="$1" '$1 == login {print ($2 ~ /^!/ ? "locked" : "unlocked") " expire=" $8}' /etc/shadow
+}
+
 function validate_web_domain() {
     local user=$1
     local domain=$2
@@ -4925,6 +4930,12 @@ EVIL='x'" > /tmp/backup_exclusions_unknownkey
     assert_failure $E_INVALID
 }
 
+@test "Suspend: Add FTP account" {
+    run v-add-web-domain-ftp $user $domain suspend "$userpass2"
+    assert_success
+    assert_equal "$(login_state "${user}_suspend")" "unlocked expire="
+}
+
 @test "Suspend: Suspend user" {
     run v-suspend-user $user
     assert_success
@@ -4940,6 +4951,27 @@ EVIL='x'" > /tmp/backup_exclusions_unknownkey
 @test "Suspend: Check if login is disabled" {
     run v-get-user-salt $user
     assert_failure $E_SUSPENDED
+}
+
+@test "Suspend: Check if SSH and FTP login is disabled" {
+    assert_equal "$(login_state "$user")" "locked expire=1"
+    assert_equal "$(login_state "${user}_suspend")" "locked expire=1"
+}
+
+@test "Suspend: Rebuild disables the login again" {
+    unlock_user_login "$user"
+    assert_equal "$(login_state "$user")" "unlocked expire="
+
+    run bash -c 'user=$1
+        source /etc/hestiacp/hestia.conf
+        source "$HESTIA/func/main.sh"
+        source "$HESTIA/func/domain.sh"
+        source "$HESTIA/func/rebuild.sh"
+        source "$HESTIA/func/syshealth.sh"
+        source_conf "$HESTIA/conf/hestia.conf"
+        rebuild_user_conf' _ "$user"
+    assert_equal "$(login_state "$user")" "locked expire=1"
+    assert_equal "$(login_state "${user}_suspend")" "locked expire=1"
 }
 
 @test "Suspend: Check if web domain is disabled" {
@@ -4970,6 +5002,11 @@ EVIL='x'" > /tmp/backup_exclusions_unknownkey
     assert_success
 }
 
+@test "Unsuspend: Check if SSH and FTP login is enabled" {
+    assert_equal "$(login_state "$user")" "unlocked expire="
+    assert_equal "$(login_state "${user}_suspend")" "unlocked expire="
+}
+
 @test "Unsuspend: Check if web domain is enabled" {
     run v-list-web-domain $user $domain
     assert_success
@@ -4986,6 +5023,33 @@ EVIL='x'" > /tmp/backup_exclusions_unknownkey
     run v-list-database $user $database
     assert_success
     assert_output --regexp "SUSPENDED:[[:space:]]+no"
+}
+
+@test "Suspend: Login follows POLICY_USER_VIEW_SUSPENDED" {
+    policy="$POLICY_USER_VIEW_SUSPENDED"
+
+    # Unsuspend enables the login, also when the policy was changed in between
+    run v-change-sys-config-value POLICY_USER_VIEW_SUSPENDED no
+    run v-suspend-user $user
+    suspended="$(login_state "$user"), $(login_state "${user}_suspend")"
+    run v-change-sys-config-value POLICY_USER_VIEW_SUSPENDED yes
+    run v-unsuspend-user $user
+    unsuspended="$(login_state "$user"), $(login_state "${user}_suspend")"
+
+    # Suspended users can still log in with the policy "yes"
+    run v-suspend-user $user
+    allowed="$(login_state "$user"), $(login_state "${user}_suspend")"
+    run v-unsuspend-user $user
+    run v-change-sys-config-value POLICY_USER_VIEW_SUSPENDED "${policy:-no}"
+
+    assert_equal "$suspended" "locked expire=1, locked expire=1"
+    assert_equal "$unsuspended" "unlocked expire=, unlocked expire="
+    assert_equal "$allowed" "unlocked expire=, unlocked expire="
+}
+
+@test "Suspend: Delete FTP account" {
+    run v-delete-web-domain-ftp $user $domain "${user}_suspend"
+    assert_success
 }
 
 

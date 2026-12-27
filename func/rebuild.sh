@@ -96,6 +96,9 @@ rebuild_user_conf() {
 	chmod u+w /etc/shadow
 	sed -i "s|^$user:[^:]*:|$user:$MD5:|" /etc/shadow
 	chmod u-w /etc/shadow
+	if [ "$SUSPENDED" = 'yes' ]; then
+		lock_user_login "$user"
+	fi
 
 	# Building directory tree
 	if [ -e "$HOMEDIR/$user/conf" ]; then

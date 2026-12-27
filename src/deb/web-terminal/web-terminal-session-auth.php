@@ -61,6 +61,15 @@ if (
 	deny("read-only protected admin session");
 }
 
+// The shell is started without PAM, so refuse suspended users here, like the panel does
+$userConfig = @file_get_contents($hestia . "/data/users/" . $user . "/user.conf");
+if (
+	($config["POLICY_USER_VIEW_SUSPENDED"] ?? "") !== "yes" &&
+	($userConfig === false || preg_match("/^SUSPENDED='yes'/m", $userConfig) === 1)
+) {
+	deny("user is suspended");
+}
+
 echo json_encode(
 	["ok" => true, "user" => $user, "look" => $look],
 	JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR,

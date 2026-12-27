@@ -117,3 +117,9 @@ if [ "$PROXY_SYSTEM" = "nginx" ] && [ "$WEB_SYSTEM" = "apache2" ]; then
 	done
 	unset proxy_bytes proxy_log proxy_logs_used
 fi
+
+# The 1.9.0 upgrade copied the sudoers file of hestiaweb without setting its mode,
+# so upgraded servers could keep 0644 and "visudo -c" reports bad permissions.
+if [ -f /etc/sudoers.d/hestiaweb ]; then
+	chmod 440 /etc/sudoers.d/hestiaweb
+fi

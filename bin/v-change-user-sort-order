@@ -46,6 +46,6 @@ $BIN/v-change-user-config-value "$user" 'PREF_UI_SORT' "$sort_order"
 #----------------------------------------------------------#
 
 # Logging
-$BIN/v-log-action "$user" "Warning" "System" "Change user setting ($key)"
+$BIN/v-log-action "$user" "Warning" "System" "Default sort order changed (Value: $sort_order)."
 
 exit

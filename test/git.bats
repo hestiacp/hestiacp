@@ -277,6 +277,117 @@ function git_value() {
 	v-unsuspend-web-domain $user $domain
 }
 
+# Send body $1 to the webhook of $domain, more arguments go to curl. Prints the
+# HTTP status and the answer.
+function webhook() {
+	local body="$1"
+	shift
+	curl -sk -m 20 -w '\n%{http_code}' --data-binary "$body" "$@" \
+		-H "Content-Type: ${hooktype:-application/json}" \
+		"https://127.0.0.1:$BACKEND_PORT/webhook/git/?domain=${hookdomain:-$domain}"
+}
+
+# The same with the signature and event of GitHub, for event $1
+function github() {
+	local event="$1" body="$2" signature
+	shift 2
+	signature=$(printf '%s' "$body" | openssl dgst -sha256 -hmac "$(git_value SECRET)" -r | cut -d ' ' -f 1)
+	webhook "$body" -H "X-GitHub-Event: $event" -H "X-Hub-Signature-256: sha256=$signature" "$@"
+}
+
+# Wait until the deployed commit is the last one of the repository
+function wait_for_deploy() {
+	for _ in $(seq 1 60); do
+		[ "$(git_value COMMIT)" = "$(head_commit)" ] && return 0
+		sleep 0.5
+	done
+	return 1
+}
+
+@test "GIT: Webhook refuses requests without a valid signature" {
+	body='{"ref": "refs/heads/main"}'
+	commit=$(git_value COMMIT)
+	count=$(git_value 'HISTORY | length')
+	fake=$(printf '0%.0s' {1..64})
+	run webhook "$body" -H 'X-GitHub-Event: push'
+	assert_line 401
+	refused="$output"
+	run webhook "$body" -H 'X-GitHub-Event: push' -H "X-Hub-Signature-256: sha256=$fake"
+	assert_output "$refused"
+	run webhook "$body" -H 'X-Gitlab-Event: Push Hook' -H 'X-Gitlab-Token: wrong'
+	assert_output "$refused"
+	run webhook "$body" -H 'X-Gitlab-Event: Push Hook' -H 'X-Gitlab-Token;'
+	assert_output "$refused"
+	# A valid signature of another body
+	signature=$(printf '%s' "$body" | openssl dgst -sha256 -hmac "$(git_value SECRET)" -r | cut -d ' ' -f 1)
+	run webhook "$body " -H 'X-GitHub-Event: push' -H "X-Hub-Signature-256: sha256=$signature"
+	assert_output "$refused"
+	# Domains without a deployment have no secret: an HMAC without key is no way in
+	empty=$(printf '%s' "$body" | openssl dgst -sha256 -mac HMAC -macopt hexkey: -r 2> /dev/null | cut -d ' ' -f 1)
+	for hookdomain in $domain2 unknown-5285.hestiacp.com '$(id)' "x'%3Bid" ''; do
+		run webhook "$body" -H 'X-GitHub-Event: push' -H "X-Hub-Signature-256: sha256=${empty:-$fake}"
+		assert_output "$refused"
+	done
+	hookdomain=''
+	run curl -sk -o /dev/null -w '%{http_code}' "https://127.0.0.1:$BACKEND_PORT/webhook/git/?domain=$domain"
+	assert_output 405
+	assert_equal "$(git_value COMMIT)" "$commit"
+	assert_equal "$(git_value 'HISTORY | length')" "$count"
+}
+
+@test "GIT: Webhook deploys pushes to the branch" {
+	run v-change-web-domain-git $user $domain '' '' '' auto
+	assert_success
+	v-deploy-web-domain-git $user $domain yes
+	count=$(git_value 'HISTORY | length')
+
+	# Valid requests that don't deploy
+	run github ping '{"zen": "x"}'
+	assert_line 200
+	run github push '{"ref": "refs/heads/other"}'
+	assert_line --partial 'not the branch'
+	run github push '{"ref": "refs/tags/main"}'
+	assert_line --partial 'not the branch'
+	run github workflow_dispatch '{"ref": "refs/heads/main"}'
+	assert_line --partial 'not a push'
+	run github push '{"ref": "refs/heads/main", "after": "0000000000000000000000000000000000000000"}'
+	assert_line --partial 'was deleted'
+	run github push '{"ref": ["refs/heads/main"]}'
+	assert_line 400
+	run github push 'no json'
+	assert_line 400
+	v-change-web-domain-git $user $domain '' '' '' manual
+	run github push '{"ref": "refs/heads/main"}'
+	assert_line --partial 'automatic deployment is off'
+	v-change-web-domain-git $user $domain '' '' '' auto
+	v-suspend-web-domain $user $domain
+	run github push '{"ref": "refs/heads/main"}'
+	assert_line 202
+	sleep 2
+	v-unsuspend-web-domain $user $domain
+	assert_equal "$(git_value 'HISTORY | length')" "$count"
+
+	# GitHub with JSON and with a form, GitLab
+	push "Webhook JSON"
+	run github push '{"ref": "refs/heads/main"}'
+	assert_line 202
+	run wait_for_deploy
+	assert_success
+	push "Webhook form"
+	hooktype=application/x-www-form-urlencoded
+	run github push 'payload=%7B%22ref%22%3A%22refs%2Fheads%2Fmain%22%7D'
+	assert_line 202
+	run wait_for_deploy
+	assert_success
+	hooktype=''
+	push "Webhook GitLab"
+	run webhook '{"ref": "refs/heads/main"}' -H 'X-Gitlab-Event: Push Hook' -H "X-Gitlab-Token: $(git_value SECRET)"
+	assert_line 202
+	run wait_for_deploy
+	assert_success
+	assert_equal "$(git_value 'HISTORY[0].RESULT')" success
+}
+
 @test "GIT: List formats" {
 	run v-add-web-domain-git $user $domain2 https://github.com/hestiacp/hestiacp.git release public_html off 'echo "a,b" \ x'
 	assert_success

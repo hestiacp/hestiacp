@@ -26,6 +26,8 @@ source $HESTIA/func/main.sh
 source $HESTIA/func/domain.sh
 # shellcheck source=/usr/local/hestia/func/app.sh
 source $HESTIA/func/app.sh
+# shellcheck source=/usr/local/hestia/func/git.sh
+source $HESTIA/func/git.sh
 # shellcheck source=/usr/local/hestia/func/ip.sh
 source $HESTIA/func/ip.sh
 # load config file
@@ -81,6 +83,10 @@ fi
 # Perform verification if read-only mode is enabled
 check_hestia_demo_mode
 
+if git_exists "$user" "$domain"; then
+	lock_git_deploy
+fi
+
 #----------------------------------------------------------#
 #                       Action                             #
 #----------------------------------------------------------#
@@ -112,6 +118,12 @@ new_alias=$(echo "$ALIAS,$domain" \
 # Updating domain alias
 if [ -n "$ALIAS" ] && [ "$ALIAS" != "$new_alias" ]; then
 	sed -i "s/ALIAS='$ALIAS'/ALIAS='$new_alias'/" $USER_DATA/web.conf
+fi
+
+# Moving git deployment
+if git_exists "$user" "$domain"; then
+	rename_git "$new_domain"
+	exec 9>&-
 fi
 
 # Moving domain logs

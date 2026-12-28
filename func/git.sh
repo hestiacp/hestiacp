@@ -131,6 +131,16 @@ update_git_values() {
 	done
 }
 
+# Append the line of $domain from the GIT_* variables. Callers must hold the lock.
+add_git_conf() {
+	is_git_new "$domain"
+	echo "DOMAIN='$domain' GIT_REPO='$GIT_REPO' GIT_BRANCH='$GIT_BRANCH' GIT_PATH='$GIT_PATH'\
+ GIT_MODE='$GIT_MODE' GIT_SECRET='$GIT_SECRET'\
+ GIT_ACTION='$(app_conf_encode "$GIT_ACTION")' GIT_COMMIT='$GIT_COMMIT'\
+ TIME='$(date +%T)' DATE='$(date +%F)'" >> "$USER_DATA/git.conf"
+	chmod 660 "$USER_DATA/git.conf"
+}
+
 create_git_data_dir() {
 	mkdir -p "$USER_DATA/git"
 	chmod 750 "$USER_DATA/git"
@@ -146,8 +156,45 @@ create_git_key() {
 	check_result $? "unable to create the deploy key" "$E_DISK"
 }
 
+# The user can replace a key file with a FIFO or a link to an endless device
+read_git_key_file() {
+	user_exec timeout 5 head -c 16384 -- "$1" 2> /dev/null
+}
+
 print_git_public_key() {
-	user_exec head -n 1 -- "$(git_key_file "$1" "$2").pub" 2> /dev/null | tr -d '[:cntrl:]'
+	read_git_key_file "$(git_key_file "$1" "$2").pub" | head -n 1 | tr -d '[:cntrl:]'
+}
+
+# Make sure that no deployment of $domain runs until fd 9 is closed
+lock_git_deploy() {
+	exec 9> "$USER_DATA/git/$domain.lock"
+	flock -n 9
+	check_result $? "a deployment of $domain is running" "$E_INUSE"
+}
+
+# Move settings, key, history and repository of $domain to the name $1.
+# Callers must hold the deployment lock.
+rename_git() {
+	local new="$1" old_key new_key old_repo new_repo file
+	old_key=$(git_key_file "$user" "$domain")
+	new_key=$(git_key_file "$user" "$new")
+	old_repo=$(git_repo_dir "$user" "$domain")
+	new_repo=$(git_repo_dir "$user" "$new")
+
+	with_git_conf_lock sed -i "s/^DOMAIN='${domain//./[.]}' /DOMAIN='$new' /" "$USER_DATA/git.conf"
+	for file in history log; do
+		if [ -f "$USER_DATA/git/$domain.$file" ]; then
+			mv -f "$USER_DATA/git/$domain.$file" "$USER_DATA/git/$new.$file"
+		fi
+	done
+	user_exec mv -f -T -- "$old_key" "$new_key"
+	user_exec mv -f -T -- "$old_key.pub" "$new_key.pub"
+	# Without it the next deployment clones the repository again
+	if user_exec test -d "$old_repo"; then
+		user_exec rm -rf -- "$new_repo"
+		user_exec mv -T -- "$old_repo" "$new_repo"
+	fi
+	rm -f "$USER_DATA/git/$domain.wait" "$USER_DATA/git/$domain.lock"
 }
 
 # Remove everything but the deployed files
@@ -191,12 +238,17 @@ git_exec() {
 		git --git-dir="$(git_repo_dir "$user" "$domain")" "$@" < /dev/null 8>&- 9>&-
 }
 
-# Whether commit $1 is available, fetched by its id when it isn't (the
-# repository was cloned again after a restore and the branch was rewritten)
+fetch_git_branch() {
+	git_exec fetch --quiet --no-tags "$GIT_REPO" "+refs/heads/$GIT_BRANCH:refs/hestia/branch"
+}
+
+# Whether commit $1 is available. It is fetched when it isn't (the repository
+# was cloned again after a restore): by its id, which also finds commits that
+# are no longer in the branch, or with the branch when the server refuses that.
 git_has_commit() {
-	git_exec cat-file -e "$1^{commit}" 2> /dev/null \
-		|| { git_exec fetch --quiet --no-tags "$GIT_REPO" "$1" \
-			&& git_exec cat-file -e "$1^{commit}"; } 2> /dev/null
+	git_exec cat-file -e "$1^{commit}" 2> /dev/null && return 0
+	{ git_exec fetch --quiet --no-tags "$GIT_REPO" "$1" || fetch_git_branch; } 2> /dev/null
+	git_exec cat-file -e "$1^{commit}" 2> /dev/null
 }
 
 # Sort the files in the target folder $1: untouched files of the web domain
@@ -235,7 +287,7 @@ git_deploy_steps() {
 
 	if [ -z "$commit" ]; then
 		echo "Fetching branch $GIT_BRANCH of $GIT_REPO"
-		if ! git_exec fetch --quiet --no-tags "$GIT_REPO" "+refs/heads/$GIT_BRANCH:refs/hestia/branch"; then
+		if ! fetch_git_branch; then
 			echo "Error: unable to fetch branch $GIT_BRANCH"
 			return "$E_CONNECT"
 		fi

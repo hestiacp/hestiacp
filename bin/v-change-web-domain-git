@@ -71,9 +71,7 @@ check_hestia_demo_mode
 #----------------------------------------------------------#
 
 # A running deployment stores the commit of the old path when it ends
-exec 9> "$USER_DATA/git/$domain.lock"
-flock -n 9
-check_result $? "a deployment of $domain is running" "$E_INUSE"
+lock_git_deploy
 
 update_git_values "$domain" '$GIT_REPO' "$repo" '$GIT_BRANCH' "$branch" \
 	'$GIT_PATH' "$path" '$GIT_MODE' "$mode" '$GIT_ACTION' "$action"

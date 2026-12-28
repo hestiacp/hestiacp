@@ -5393,17 +5393,17 @@ msgstr ""
 msgid "Netmask / Prefix Length"
 msgstr ""
 
-#: ../../web/update/web-git/index.php:42
+#: ../../web/update/web/git/index.php:42
 msgid "The deployment has finished."
 msgstr ""
 
-#: ../../web/update/web-git/index.php:46
+#: ../../web/update/web/git/index.php:46
 msgid ""
 "The directory already has files that do not come from the repository. "
 "Nothing has been changed."
 msgstr ""
 
-#: ../../web/update/web-git/index.php:51
+#: ../../web/update/web/git/index.php:51
 #, php-format
 msgid "The deployment failed (error code %s). See the log below."
 msgstr ""

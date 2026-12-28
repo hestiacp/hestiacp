@@ -20,7 +20,7 @@
 			<?php if ($v_can_deploy) { ?>
 				<a
 					class="button data-controls js-confirm-action"
-					href="/update/web-git/?<?= tohtml(http_build_query($action_query)) ?>"
+					href="/update/web/git/?<?= tohtml(http_build_query($action_query)) ?>"
 					data-confirm-title="<?= tohtml( _("Deploy Now")) ?>"
 					data-confirm-message="<?= tohtml(sprintf(_("Deploy the last commit of branch %s now? This can take a few minutes."), tohtml($git["BRANCH"]))) ?>"
 				>
@@ -42,7 +42,7 @@
 			<div class="u-mb20">
 				<a
 					class="button button-secondary button-danger data-controls js-confirm-action"
-					href="/update/web-git/?<?= tohtml(http_build_query(array_merge($action_query, ["overwrite" => "yes"]))) ?>"
+					href="/update/web/git/?<?= tohtml(http_build_query(array_merge($action_query, ["overwrite" => "yes"]))) ?>"
 					data-confirm-title="<?= tohtml( _("Overwrite Files")) ?>"
 					data-confirm-message="<?= tohtml(sprintf(_("Files in %s that are also in the repository will be overwritten. The others are kept. Continue?"), tohtml($git["PATH"]))) ?>"
 				>
@@ -119,7 +119,7 @@
 									<li class="units-table-row-action" data-key-action="js">
 										<a
 											class="units-table-row-action-link data-controls js-confirm-action"
-											href="/update/web-git/?<?= tohtml(http_build_query(array_merge($action_query, ["commit" => $value["COMMIT"]]))) ?>"
+											href="/update/web/git/?<?= tohtml(http_build_query(array_merge($action_query, ["commit" => $value["COMMIT"]]))) ?>"
 											title="<?= tohtml( _("Return to this commit")) ?>"
 											data-confirm-title="<?= tohtml( _("Return to this commit")) ?>"
 											data-confirm-message="<?= tohtml(sprintf(_("Return the files to commit %s? Changes made to the database are not reverted."), $commit)) ?>"

@@ -53,5 +53,5 @@ if ($return_var == 0) {
 	);
 }
 
-header("Location: /list/web-git/?" . http_build_query($query));
+header("Location: /list/web/git/?" . http_build_query($query));
 exit();

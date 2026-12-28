@@ -304,7 +304,7 @@
 								<li class="units-table-row-action" data-key-action="href">
 									<a
 										class="units-table-row-action-link"
-										href="/list/web-git/?<?= tohtml(http_build_query(["domain" => $key])) ?>"
+										href="/list/web/git/?<?= tohtml(http_build_query(["domain" => $key])) ?>"
 										title="<?= tohtml( _("Git Deployments")) ?>"
 									>
 										<i class="fas fa-code-branch icon-green"></i>

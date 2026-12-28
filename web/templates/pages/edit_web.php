@@ -16,7 +16,7 @@
 				</a>
 			<?php } ?>
 			<?php if (!empty($git)) { ?>
-				<a href="/list/web-git/?<?= tohtml(http_build_query(["domain" => $v_domain, "user" => $user_plain])) ?>" class="button button-secondary">
+				<a href="/list/web/git/?<?= tohtml(http_build_query(["domain" => $v_domain, "user" => $user_plain])) ?>" class="button button-secondary">
 					<i class="fas fa-code-branch icon-green"></i><?= tohtml( _("Git Deployments")) ?>
 				</a>
 			<?php } ?>

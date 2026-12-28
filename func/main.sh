@@ -971,6 +971,9 @@ restic_check_staged_tree() {
 	if [ ! -e "$path" ]; then
 		return 0
 	fi
+	# v-add-letsencrypt-domain creates this link in the configuration of mail
+	# domains. A restore doesn't need it, so drop it instead of refusing the backup
+	find "$path" -type l -name 'nginx.ssl.conf_letsencrypt' -delete || return "$E_FORBIDEN"
 	found=$(find "$path" ! -type f ! -type d -print -quit) || return "$E_FORBIDEN"
 	if [ -n "$found" ]; then
 		echo "Error: ${found#"$1"} is not a regular file or directory in the snapshot, not restored"

@@ -130,7 +130,8 @@ jobs:
             done
           '
 
-      - name: Run BATS test suite
+      - name: Prepare BATS
+        id: prepare-bats
         run: |
           docker exec hestia-ci bash -lc '
             set -euxo pipefail
@@ -141,8 +142,38 @@ jobs:
             # test/restore.bats expects the domain of its test backups to
             # resolve locally
             grep -q "test.hestia.com" /etc/hosts || echo "127.0.0.1 test.hestia.com" >> /etc/hosts
-            bats test/mysql_grants.bats test/pgsql_import.bats test/scheduled_restarts.bats test/test.bats test/ipv6.bats test/apps.bats test/upgrade/1.10.6.bats test/upgrade/1.10.7.bats test/upgrade/1.11.0.bats test/restore.bats test/checks.bats
           '
+
+      # One step per group, so the job shows how long each group takes; --timing
+      # adds the duration of each test. The groups share one container and run in
+      # this order. A failing group does not stop the groups after it.
+      - name: "BATS: unit"
+        if: ${{ !cancelled() && steps.prepare-bats.outcome == 'success' }}
+        run: docker exec hestia-ci bash -lc 'cd /hestiacp-git && bats --timing test/mysql_grants.bats test/pgsql_import.bats test/scheduled_restarts.bats'
+
+      - name: "BATS: main"
+        if: ${{ !cancelled() && steps.prepare-bats.outcome == 'success' }}
+        run: docker exec hestia-ci bash -lc 'cd /hestiacp-git && bats --timing test/test.bats'
+
+      - name: "BATS: IPv6"
+        if: ${{ !cancelled() && steps.prepare-bats.outcome == 'success' }}
+        run: docker exec hestia-ci bash -lc 'cd /hestiacp-git && bats --timing test/ipv6.bats'
+
+      - name: "BATS: web apps"
+        if: ${{ !cancelled() && steps.prepare-bats.outcome == 'success' }}
+        run: docker exec hestia-ci bash -lc 'cd /hestiacp-git && bats --timing test/apps.bats'
+
+      - name: "BATS: upgrade"
+        if: ${{ !cancelled() && steps.prepare-bats.outcome == 'success' }}
+        run: docker exec hestia-ci bash -lc 'cd /hestiacp-git && bats --timing test/upgrade/1.10.6.bats test/upgrade/1.10.7.bats test/upgrade/1.11.0.bats'
+
+      - name: "BATS: restore"
+        if: ${{ !cancelled() && steps.prepare-bats.outcome == 'success' }}
+        run: docker exec hestia-ci bash -lc 'cd /hestiacp-git && bats --timing test/restore.bats'
+
+      - name: "BATS: checks"
+        if: ${{ !cancelled() && steps.prepare-bats.outcome == 'success' }}
+        run: docker exec hestia-ci bash -lc 'cd /hestiacp-git && bats --timing test/checks.bats'
 
       - name: Collect logs on failure
         if: failure()

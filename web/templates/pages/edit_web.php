@@ -350,9 +350,32 @@
 						<option value="off" <?= $v_git_mode === "off" ? "selected" : "" ?>><?= tohtml( _("Off")) ?></option>
 					</select>
 					<small class="hint">
-						<?= tohtml( _("Automatic deploys on every push to the branch, manual only with the button. Off blocks both.")) ?>
+						<?= tohtml( _("Automatic deploys on every push to the branch and needs a webhook, which is shown here after saving. Manual deploys only with the button. Off blocks both.")) ?>
 					</small>
 				</div>
+				<?php if (!empty($git) && $git["MODE"] === "auto") { ?>
+					<div class="u-mb10">
+						<label for="v_git_webhook" class="form-label"><?= tohtml( _("Webhook URL")) ?></label>
+						<div class="clipboard">
+							<input type="text" class="form-control clipboard-input js-copy-input" id="v_git_webhook" value="<?= tohtml("https://" . $_SERVER["HTTP_HOST"] . "/webhook/git/?" . http_build_query(["domain" => $v_domain])) ?>" readonly>
+							<button type="button" class="clipboard-button js-copy-button" title="<?= tohtml( _("Copy to clipboard")) ?>">
+								<i class="fas fa-copy"></i>
+							</button>
+						</div>
+					</div>
+					<div class="u-mb10">
+						<label for="v_git_secret" class="form-label"><?= tohtml( _("Webhook Secret")) ?></label>
+						<div class="clipboard">
+							<input type="text" class="form-control clipboard-input js-copy-input" id="v_git_secret" value="<?= tohtml($git["SECRET"]) ?>" readonly>
+							<button type="button" class="clipboard-button js-copy-button" title="<?= tohtml( _("Copy to clipboard")) ?>">
+								<i class="fas fa-copy"></i>
+							</button>
+						</div>
+						<small class="hint">
+							<?= tohtml( _("Add a webhook for push events with this URL and secret to the repository in GitHub, GitLab, Gitea or Forgejo.")) ?>
+						</small>
+					</div>
+				<?php } ?>
 				<div class="u-mb20">
 					<label for="v_git_action" class="form-label">
 						<?= tohtml( _("Command After Deployment")) ?> <span class="optional">(<?= tohtml( _("Optional")) ?>)</span>

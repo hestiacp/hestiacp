@@ -5545,8 +5545,8 @@ msgstr ""
 
 #: ../../web/templates/pages/edit_web.php:353
 msgid ""
-"Automatic deploys on every push to the branch, manual only with the button. "
-"Off blocks both."
+"Automatic deploys on every push to the branch and needs a webhook, which is "
+"shown here after saving. Manual deploys only with the button. Off blocks both."
 msgstr ""
 
 #: ../../web/templates/pages/edit_web.php:358
@@ -5557,4 +5557,18 @@ msgstr ""
 msgid ""
 "Runs in the directory as the owner of the domain after every deployment and "
 "rollback."
+msgstr ""
+
+#: ../../web/templates/pages/edit_web.php:358
+msgid "Webhook URL"
+msgstr ""
+
+#: ../../web/templates/pages/edit_web.php:367
+msgid "Webhook Secret"
+msgstr ""
+
+#: ../../web/templates/pages/edit_web.php:375
+msgid ""
+"Add a webhook for push events with this URL and secret to the repository in "
+"GitHub, GitLab, Gitea or Forgejo."
 msgstr ""

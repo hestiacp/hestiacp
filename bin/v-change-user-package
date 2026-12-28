@@ -28,6 +28,7 @@ is_package_available() {
 	source_conf "$USER_DATA/user.conf"
 
 	WEB_DOMAINS='0'
+	WEB_APPS='0'
 	DATABASES='0'
 	MAIL_DOMAINS='0'
 	DNS_DOMAINS='0'
@@ -40,6 +41,12 @@ is_package_available() {
 	if [ "$WEB_DOMAINS" != 'unlimited' ]; then
 		if [ "$WEB_DOMAINS" -lt "$U_WEB_DOMAINS" ]; then
 			check_result "$E_LIMIT" "Package doesn't cover WEB_DOMAIN usage"
+		fi
+	fi
+	if [ "$WEB_APPS" != 'unlimited' ]; then
+		web_apps=$(grep -cs "^DOMAIN=" "$USER_DATA/app.conf")
+		if [ "$WEB_APPS" -lt "${web_apps:-0}" ]; then
+			check_result "$E_LIMIT" "Package doesn't cover WEB_APPS usage"
 		fi
 	fi
 	if [ "$DNS_DOMAINS" != 'unlimited' ]; then
@@ -79,6 +86,7 @@ change_user_package() {
 	# Keep user creation date and time saved
 	creation_time="$TIME"
 	creation_date="$DATE"
+	WEB_APPS='0'
 	source_conf "$HESTIA/data/packages/$package.pkg"
 	echo "NAME='$NAME'
 PACKAGE='$package'
@@ -88,6 +96,7 @@ PROXY_TEMPLATE='$PROXY_TEMPLATE'
 DNS_TEMPLATE='$DNS_TEMPLATE'
 WEB_DOMAINS='$WEB_DOMAINS'
 WEB_ALIASES='$WEB_ALIASES'
+WEB_APPS='$WEB_APPS'
 DNS_DOMAINS='$DNS_DOMAINS'
 DNS_RECORDS='$DNS_RECORDS'
 MAIL_DOMAINS='$MAIL_DOMAINS'

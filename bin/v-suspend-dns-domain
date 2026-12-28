@@ -55,7 +55,7 @@ if [[ "$DNS_SYSTEM" =~ named|bind ]]; then
 		dns_conf='/etc/bind/named.conf'
 	fi
 
-	sed -i "/\/$user\/conf\/dns\/$domain.db\"/d" $dns_conf
+	sed -i "/\/$user\/conf\/dns\/${domain//./[.]}[.]db\"/d" $dns_conf
 fi
 
 #----------------------------------------------------------#

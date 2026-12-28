@@ -41,6 +41,7 @@ $v_proxy_template = $data[$v_package]["PROXY_TEMPLATE"];
 $v_dns_template = $data[$v_package]["DNS_TEMPLATE"];
 $v_web_domains = $data[$v_package]["WEB_DOMAINS"];
 $v_web_aliases = $data[$v_package]["WEB_ALIASES"];
+$v_web_apps = $data[$v_package]["WEB_APPS"];
 $v_dns_domains = $data[$v_package]["DNS_DOMAINS"];
 $v_dns_records = $data[$v_package]["DNS_RECORDS"];
 $v_mail_domains = $data[$v_package]["MAIL_DOMAINS"];
@@ -166,6 +167,9 @@ if (!empty($_POST["save"])) {
 	if (!isset($_POST["v_web_aliases"])) {
 		$errors[] = _("Web Aliases");
 	}
+	if (!isset($_POST["v_web_apps"])) {
+		$errors[] = _("Web Apps");
+	}
 	if (!isset($_POST["v_dns_domains"])) {
 		$errors[] = _("DNS Zones");
 	}
@@ -254,6 +258,7 @@ if (!empty($_POST["save"])) {
 	}
 	$v_web_domains = quoteshellarg($_POST["v_web_domains"]);
 	$v_web_aliases = quoteshellarg($_POST["v_web_aliases"]);
+	$v_web_apps = quoteshellarg($_POST["v_web_apps"]);
 	$v_dns_domains = quoteshellarg($_POST["v_dns_domains"]);
 	$v_dns_records = quoteshellarg($_POST["v_dns_records"]);
 	$v_mail_domains = quoteshellarg($_POST["v_mail_domains"]);
@@ -313,6 +318,7 @@ if (!empty($_POST["save"])) {
 	$pkg .= "DNS_TEMPLATE=" . $v_dns_template . "\n";
 	$pkg .= "WEB_DOMAINS=" . $v_web_domains . "\n";
 	$pkg .= "WEB_ALIASES=" . $v_web_aliases . "\n";
+	$pkg .= "WEB_APPS=" . $v_web_apps . "\n";
 	$pkg .= "DNS_DOMAINS=" . $v_dns_domains . "\n";
 	$pkg .= "DNS_RECORDS=" . $v_dns_records . "\n";
 	$pkg .= "MAIL_DOMAINS=" . $v_mail_domains . "\n";

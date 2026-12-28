@@ -18,7 +18,7 @@ class OpenCartSetup extends BaseSetup {
     protected array $config = [
         "form" => [
             "username" => ["value" => "ocadmin"],
-            "email" => "text",
+            "email" => "email",
             "password" => "password",
         ],
         "database" => true,

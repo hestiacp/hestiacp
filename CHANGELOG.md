@@ -14,6 +14,10 @@ All notable changes to this project will be documented in this file.
 
 - Add IPv6 support: web domains can listen on IPv4 and IPv6 (dual-stack) or on IPv6 only, DNS zones get AAAA records for the IPv6 address of the domain, and an IPv6 firewall (ip6tables) runs next to the IPv4 one, with fail2ban bans for both. IPv6 bans block the whole /64 network of the address (`FIREWALL_IPV6_BAN_PREFIX`). IPv6 addresses can be added in the panel and with `v-add-sys-ip`, and set per domain with `v-change-web-domain-ipv6` and `v-change-dns-domain-ipv6`. The installer registers the primary IPv6 address of the server, and `install/upgrade/manual/add_ipv6.sh` adds IPv6 to existing servers. Servers without IPv4 need NAT64 to download from GitHub #5808
 - Add `v-list-network` to list the network interfaces with their IPv4 and IPv6 addresses #5808
+- Add web domain applications: run Node.js, Python or custom-command apps per web domain as systemd services under the domain owner, proxied by nginx (new `app` template), with PM2-style start/stop/restart, live CPU/memory/uptime/restarts, logs, `.env` editor and dependency install from the panel (`v-*-web-domain-app*`)
+- Add `v-add-sys-nodejs`, `v-delete-sys-nodejs` and `v-list-sys-nodejs` to install additional Node.js versions for web domain applications
+- Include web domain applications (settings and environment) in user and restic backups and restore them
+- Add a package limit for web domain applications (`WEB_APPS`, `0` for existing packages after an upgrade) and a server-wide switch (`v-add-sys-web-apps`, `v-delete-sys-web-apps`)
 - Add an HTTP/3 (QUIC) option for web domains with SSL (`v-add-web-domain-ssl-http3`, `v-delete-web-domain-ssl-http3`, and a checkbox in the web domain settings). It works with every nginx web and proxy template, including custom ones, and on the IPv4 and IPv6 address of the domain
 - Add an HTTP/3 (QUIC) option for webmail of mail domains with SSL (`v-add-mail-domain-ssl-http3`, `v-delete-mail-domain-ssl-http3`, and a checkbox in the mail domain settings). It works with every webmail client
 - Show whether HTTP/3 is enabled (`SSL_HTTP3`) in `v-list-web-domain`, `v-list-web-domains`, `v-list-mail-domain` and `v-list-mail-domains`
@@ -22,15 +26,24 @@ All notable changes to this project will be documented in this file.
 
 - Remove the `wordpress-http3`, `wordpress-disable-xmlrpc-http3` and `wordpress_mu_subdir-http3` templates from new installations. Use the matching template without `-http3` with the HTTP/3 option instead. Existing servers keep their copies, which are no longer updated
 - Use ECDSA P-384 (`ecdsa-384`) as the recommended and default key type for new Let's Encrypt and self-signed certificates, instead of ECDSA P-256. Existing certificates keep their key type when they are renewed or reissued
+- Warn about mailboxes with an old MD5 password, mostly set with Hestia 1.5 or older, when restoring a backup and in the Debian 13 and Ubuntu 26.04 migration scripts. Dovecot 2.4 refuses these passwords by default, so the mailboxes may not be able to log in there
+- Don't fall back to an MD5 hash for new mailbox passwords. `v-add-mail-account` and `v-change-mail-account-password` now stop with an error when `doveadm` can create neither a bcrypt nor an Argon2id hash. On servers without Dovecot, they use SHA512-CRYPT
 
 ### Bugfixes
 
 - Open UDP port 443 in the firewall when HTTP/3 is used. Only TCP was open, so QUIC packets were dropped and browsers showed QUIC errors before falling back to HTTP/2. Rebuilding a web or mail domain with HTTP/3 enabled adds the rule again if it was deleted
 - Set the nginx `quic reuseport` option once per IP address instead of in the first HTTP/3 domain, so HTTP/3 connections no longer stall when several domains share an IP or that domain is removed. nginx now listens on UDP 443 on every IP when it supports HTTP/3; browsers only use it on domains with HTTP/3 enabled #6021
 - Fix misaligned columns in the `plain` and `csv` output of `v-list-mail-domains` and the `csv` output of `v-list-mail-domain`
+- Adapt the listen ports of `hestia-nginx` before restarting Hestia in the `hestia-php` package. On servers without IPv6, updates stopped with an error when `hestia-php` was configured before `hestia-nginx`
 - Match complete IP addresses when counting the domains on an IP address. `10.0.0.1` was also counted for domains on `10.0.0.10`, so the counters were wrong and an address could be reported as still in use #5808
 - Remove the blank line in front of the address in `/etc/network/interfaces` in `v-delete-sys-ip`. Every time an address was added and deleted, one more blank line was left behind #5808
 - Don't print a `sed` error in `v-delete-firewall-chain` when no IP address has been banned yet #5808
+- Restore the phpMyAdmin access restriction (`PMA_RESTRICT_ACCESS`) in `v-add-sys-pma-sso`. Disabling and enabling Single Sign-On again, as upgrades do, removed the restriction while it was still shown as enabled
+- Send mail forwarded by mail accounts and catchalls through the SMTP relay. It was always delivered directly, even with a global or per-domain relay. The relay of the domain that forwards the mail is used, and on Exim 4.95 or newer the envelope sender is rewritten (SRS) as for direct delivery. The upgrade updates existing Exim configurations, unless these parts were customized #6107
+- Match domain names literally. A dot matched any character, so deleting, renaming or moving `a.b.com` also removed or changed `a-b.com` of the same user, excluding `a-b.com` from backups also excluded `a.b.com`, and settings of the wrong domain could be read
+- Don't store a trailing slash in custom document and PHP roots, and remove it from existing values when generating the PHP-FPM pool. Custom document roots with a PHP root produced paths like `public_html//tmp` and `public_html/:` #6185
+- Set mode 440 on `/etc/sudoers.d/hestiaweb` when upgrading. The 1.9.0 upgrade could leave it at 0644, so `visudo -c` reported bad permissions
+- Log the missing names in the activity log. The HTTP auth user, the removed backup host and the domains restored with restic were left blank, changing DNSSEC was logged as a new SOA expiration date, and a full restic restore was logged as a restored mail domain
 
 ## [1.10.11] - Service Release
 

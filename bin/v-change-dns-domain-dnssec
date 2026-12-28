@@ -70,7 +70,7 @@ fi
 
 syshealth_repair_dns_config
 
-# Changing exp
+# Changing DNSSEC status
 update_object_value 'dns' 'DOMAIN' "$domain" '$DNSSEC' "$status"
 
 # Update serial
@@ -101,7 +101,7 @@ fi
 #----------------------------------------------------------#
 
 # Logging
-$BIN/v-log-action "$user" "Info" "DNS" "Updated DNS SOA expiration date (Domain: $domain, Value: $exp)."
+$BIN/v-log-action "$user" "Info" "DNS" "DNSSEC status changed (Domain: $domain, Status: $status)."
 log_event "$OK" "$ARGUMENTS"
 
 exit

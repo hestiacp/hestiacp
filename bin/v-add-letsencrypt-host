@@ -60,7 +60,7 @@ get_domain_values 'web'
 
 # Load domain data
 unset SSL_KEY_ALGO
-parse_object_kv_list $(grep "DOMAIN='$domain'" $USER_DATA/web.conf)
+parse_object_kv_list $(grep -F "DOMAIN='$domain'" $USER_DATA/web.conf)
 
 # Set ssl installation to yes
 add_ssl="yes"

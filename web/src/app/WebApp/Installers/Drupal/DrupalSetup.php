@@ -21,7 +21,7 @@ class DrupalSetup extends BaseSetup {
         "form" => [
             "username" => ["type" => "text", "value" => "admin"],
             "password" => "password",
-            "email" => "text",
+            "email" => "email",
         ],
         "database" => true,
         "resources" => [

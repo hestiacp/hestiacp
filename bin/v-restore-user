@@ -34,6 +34,8 @@ source /etc/hestiacp/hestia.conf
 source $HESTIA/func/main.sh
 # shellcheck source=/usr/local/hestia/func/backup.sh
 source $HESTIA/func/backup.sh
+# shellcheck source=/usr/local/hestia/func/app.sh
+source $HESTIA/func/app.sh
 # shellcheck source=/usr/local/hestia/func/domain.sh
 source $HESTIA/func/domain.sh
 # shellcheck source=/usr/local/hestia/func/ip.sh
@@ -261,7 +263,7 @@ if [ "$web" != 'no' ] && [ -n "$WEB_SYSTEM" ]; then
 		unset -v DOMAIN IP IP6 ALIAS TPL SSL SSL_HOME SSL_KEY_ALGO SSL_HTTP3 LETSENCRYPT FTP_USER FTP_MD5 BACKEND PROXY PROXY_EXT STATS STATS_USER STATS_CRYPT U_DISK CUSTOM_DOCROOT CUSTOM_PHPROOT
 
 		# Checking domain existence
-		check_config=$(grep "DOMAIN='$domain'" $USER_DATA/web.conf)
+		check_config=$(grep -F "DOMAIN='$domain'" $USER_DATA/web.conf)
 		if [ -z "$check_config" ]; then
 			check_new=$(is_domain_new 'web' $domain)
 			if [ -n "$check_new" ]; then
@@ -470,6 +472,10 @@ if [ "$web" != 'no' ] && [ -n "$WEB_SYSTEM" ]; then
 			chown_user_dir_files "$user" "web/$domain" "$user:$user" -user "$old_uid"
 		fi
 
+		# Restoring web domain application (started by the rebuild below)
+		restore_app_conf "$user" "$domain" "$tmpdir/web/$domain/$backup_system" \
+			| tee -a "$tmpdir/restore.log"
+
 		# Rebuilding web config for the second time to make sure ftp users keep working
 		rebuild_web_domain_conf
 	done
@@ -516,7 +522,7 @@ if [ "$dns" != 'no' ] && [ -n "$DNS_SYSTEM" ]; then
 		unset -v DOMAIN IP TPL TTL EXP SOA RECORDS DNSSEC KEY SLAVE MASTER
 
 		# Checking domain existence
-		check_config=$(grep "DOMAIN='$domain'" $USER_DATA/dns.conf)
+		check_config=$(grep -F "DOMAIN='$domain'" $USER_DATA/dns.conf)
 		if [ -z "$check_config" ]; then
 			check_new=$(is_domain_new 'dns' $domain)
 			if [ -n "$check_new" ]; then
@@ -658,7 +664,7 @@ if [ "$mail" != 'no' ] && [ -n "$MAIL_SYSTEM" ]; then
 		echo -e "$(date "+%F %T") $domain" | tee -a $tmpdir/restore.log
 
 		# Checking domain existence
-		check_config=$(grep "DOMAIN='$domain'" $USER_DATA/mail.conf)
+		check_config=$(grep -F "DOMAIN='$domain'" $USER_DATA/mail.conf)
 		if [ -z "$check_config" ]; then
 			check_new=$(is_domain_new 'mail' $domain)
 			if [ -n "$check_new" ]; then
@@ -693,7 +699,7 @@ if [ "$mail" != 'no' ] && [ -n "$MAIL_SYSTEM" ]; then
 		fi
 
 		# Restore SSL
-		check_config=$(grep "DOMAIN='$domain'" $USER_DATA/mail.conf | grep -o "SSL='yes'")
+		check_config=$(grep -F "DOMAIN='$domain'" $USER_DATA/mail.conf | grep -o "SSL='yes'")
 		if [ -n "$check_config" ]; then
 			if [ ! -e "$HESTIA/data/users/$user/ssl/" ]; then
 				mkdir -p $HESTIA/data/users/$user/ssl/
@@ -829,6 +835,7 @@ if [ "$mail" != 'no' ] && [ -n "$MAIL_SYSTEM" ]; then
 		"$BIN"/v-rebuild-mail-domain "$user" "$domain"
 
 	done
+	warn_md5_mail_accounts "$user" $domains | tee -a $tmpdir/restore.log
 
 	# Restarting web server
 	"$BIN"/v-restart-web

@@ -17,10 +17,10 @@
 ####### You can use \n within the string to create new lines.                   #######
 #######################################################################################
 
-upgrade_config_set_value 'UPGRADE_UPDATE_WEB_TEMPLATES' 'false'
+upgrade_config_set_value 'UPGRADE_UPDATE_WEB_TEMPLATES' 'true'
 upgrade_config_set_value 'UPGRADE_UPDATE_DNS_TEMPLATES' 'false'
 upgrade_config_set_value 'UPGRADE_UPDATE_MAIL_TEMPLATES' 'false'
-upgrade_config_set_value 'UPGRADE_REBUILD_USERS' 'false'
+upgrade_config_set_value 'UPGRADE_REBUILD_USERS' 'true'
 upgrade_config_set_value 'UPGRADE_UPDATE_FILEMANAGER_CONFIG' 'false'
 
 # HTTP/3 (QUIC): set "reuseport" once per IP in /etc/nginx/conf.d/<ip>.conf instead of in
@@ -119,6 +119,14 @@ if [[ -f "$_KEX_CONF" ]] && "$HESTIA/php/bin/php" -m 2> /dev/null | grep -qx 'so
 	rm -f "$_KEX_CONF"
 fi
 
+# v-add-fastcgi-cache created the FastCGI cache directory of each domain with
+# mode 0640, so nginx could not use it and the domain returned HTTP 500 after a
+# rebuild until nginx was reloaded.
+if [ -d /var/cache/nginx/micro ]; then
+	echo "[ * ] Fixing permissions of FastCGI cache directories"
+	find /var/cache/nginx/micro -mindepth 1 -maxdepth 1 -type d -exec chmod 700 {} +
+fi
+
 # The 1.10.11 upgrade gave smtp_relay.conf of every mail domain to root:mail 640.
 # The smtp transport reads it as the exim user without its supplementary groups,
 # so relayed mail was deferred with "Permission denied". Give it back to the exim
@@ -137,6 +145,12 @@ if [ -n "$MAIL_SYSTEM" ]; then
 			) || true
 		done
 	done
+fi
+
+# The 1.9.0 upgrade copied the sudoers file of hestiaweb without setting its mode,
+# so upgraded servers could keep 0644 and "visudo -c" reports bad permissions.
+if [ -f /etc/sudoers.d/hestiaweb ]; then
+	chmod 440 /etc/sudoers.d/hestiaweb
 fi
 
 # Update the www pool (phpMyAdmin, phpPgAdmin, webmail): its session folder only works
@@ -170,3 +184,181 @@ if [ -d "$HESTIA/data/keys" ]; then
 	echo "[ * ] Removing legacy API keys"
 	rm -rf "$HESTIA/data/keys"
 fi
+# Web domain applications (Node.js, Python): packages have a new limit, WEB_APPS.
+# Existing packages and users start with 0, so no user gets the feature before the
+# administrator allows it.
+echo "[ * ] Adding the web app limit to packages and users"
+for web_apps_conf in "$HESTIA"/data/packages/*.pkg "$HESTIA"/data/users/*/user.conf; do
+	[ -f "$web_apps_conf" ] || continue
+	grep -q '^WEB_APPS=' "$web_apps_conf" && continue
+	if grep -q '^WEB_ALIASES=' "$web_apps_conf"; then
+		sed -i "/^WEB_ALIASES=/a WEB_APPS='0'" "$web_apps_conf"
+	else
+		echo "WEB_APPS='0'" >> "$web_apps_conf"
+	fi
+done
+unset web_apps_conf
+add_upgrade_message "Web apps: web domains can now run Node.js, Python and other applications. The feature is off for existing packages. To allow it, set the Web Apps limit in the package settings."
+
+# Ensure ProFTPD AppArmor local rules allow listing ~/web and capability chown (#6047)
+if [[ "$FTP_SYSTEM" =~ proftpd ]] && [ -f /etc/apparmor.d/proftpd ]; then
+	(
+		source "$HESTIA/func/syshealth.sh"
+		add_proftpd_apparmor_rules --restart
+	) || true
+fi
+
+# With nginx as proxy in front of Apache, the suspended templates logged to
+# /var/log/nginx/domains instead of the web server's folder, and those logs stayed
+# there when the domain was deleted. Domains of suspended users are not rebuilt at the
+# end of the upgrade, so change the path in their existing configs, then remove the old
+# logs. Only web domains have a .bytes file, so webmail logs in the same folder are
+# kept, and so are logs another config still uses (a custom template for example).
+if [ "$PROXY_SYSTEM" = "nginx" ] && [ "$WEB_SYSTEM" = "apache2" ]; then
+	echo "[ * ] Removing old logs of suspended web domains"
+	grep -rlsZF --include='nginx*.conf' "$HESTIA/data/templates/web/suspend" "$HOMEDIR"/*/conf/web \
+		| xargs -0r sed -i 's|/var/log/nginx/domains/|/var/log/apache2/domains/|'
+	proxy_logs_used="$(grep -rahosE "/var/log/nginx/domains/[^[:space:];\"']+" /etc/nginx "$HOMEDIR"/*/conf)"
+	for proxy_bytes in /var/log/nginx/domains/*.bytes; do
+		[ -f "$proxy_bytes" ] || continue
+		for proxy_log in "${proxy_bytes%.bytes}".{bytes,log,error.log}; do
+			if ! grep -qxF "$proxy_log" <<< "$proxy_logs_used"; then
+				rm -f "$proxy_log" "$proxy_log"[.-]*
+			fi
+		done
+	done
+	unset proxy_bytes proxy_log proxy_logs_used
+fi
+
+# Start sending forwarded mail through the SMTP relay
+# Mail forwarded by a mail account or catchall started at the dnslookup router, after
+# the SMTP relay routers, so it was always delivered directly. Start at the relay routers
+# (without a relay they still pass the mail on to dnslookup) and look up the relay by the
+# domain that forwards the mail, as the sender is usually an external address.
+fix_exim_forward_smtp_relay() {
+	local _xfr_conf="${1:-/etc/exim4/exim4.conf.template}"
+	local _xfr_old _xfr_domain _xfr_srs='no' _xfr_new _xfr_status=0
+
+	_xfr_old='RELAY_SENDER_DOMAIN = ${if eq{$sender_address_domain}{}{${extract{2}{@}{$authenticated_id}}}{$sender_address_domain}}'
+	_xfr_domain='RELAY_SENDER_DOMAIN = ${if and{{!eq{$original_domain}{}}{!eq{$local_part@$domain}{$original_local_part@$original_domain}}}{$original_domain}{${if eq{$sender_address_domain}{}{${extract{2}{@}{$authenticated_id}}}{$sender_address_domain}}}}'
+
+	# Already applied: stay silent
+	if [ ! -f "$_xfr_conf" ] || grep -qxF "$_xfr_domain" "$_xfr_conf"; then
+		return 0
+	fi
+
+	# Exim 4.95 and newer rewrite the envelope sender of forwarded mail (SRS)
+	if grep -q '^remote_forwarded_smtp:' "$_xfr_conf"; then
+		_xfr_srs='yes'
+	fi
+
+	_xfr_new=$(mktemp) || return 1
+
+	# Change all of the default lines or none: awk exits with 3 when one of them is missing
+	# or was customized. redirect_router may already point to the relay router, as that
+	# is a known workaround. The values go through ENVIRON to keep backslashes.
+	OLD="$_xfr_old" NEW="$_xfr_domain" SRS="$_xfr_srs" awk '
+		function forwarded_transport(name) {
+			print name ":"
+			print "  driver = smtp"
+			print "  hosts_require_auth = $host_address"
+			print "  hosts_require_tls = $host_address"
+		}
+		BEGIN { srs = (ENVIRON["SRS"] == "yes") }
+		/^[A-Za-z0-9_]+:[ \t]*$/ {
+			section = $1
+			if (section ~ /^smtp_relay_forwarded_(null_)?smtp:$/) custom = 1
+		}
+		section == "smtp_relay_smtp:" { relay_transport = relay_transport $0 "\n" }
+		$0 == ENVIRON["OLD"] { print ENVIRON["NEW"]; domain++; next }
+		section ~ /^(aliases|catchall):$/ && /^[ \t]*redirect_router[ \t]*=/ {
+			if ($3 != "dnslookup" && $3 != "send_via_unauthenticated_smtp_relay") custom = 1
+			print "  redirect_router = send_via_unauthenticated_smtp_relay"
+			redirect[section]++
+			next
+		}
+		section == "send_via_unauthenticated_smtp_relay:" && /^[ \t]*transport[ \t]*=/ {
+			if ($0 != "  transport = remote_smtp") custom = 1
+			if (srs) {
+				print "  # forwarded mail needs a rewritten envelope sender (SRS), use an alternate transport"
+				print "  transport = ${if or {{eq {$local_part@$domain} {$original_local_part@$original_domain}} \\"
+				print "                       {eq {$sender_address} {}}} \\"
+				print "                      {remote_smtp} {remote_forwarded_smtp}}"
+			} else print
+			unauthenticated++
+			next
+		}
+		section == "send_via_smtp_relay:" && /^[ \t]*transport[ \t]*=/ {
+			if ($0 != "  transport = smtp_relay_smtp") custom = 1
+			if (srs) print "  # forwarded mail needs a rewritten envelope sender (SRS), use an alternate transport"
+			else print "  # forwarded mail uses the login of the domain that forwards it, use an alternate transport"
+			print "  transport = ${if eq {$local_part@$domain} \\"
+			print "                      {$original_local_part@$original_domain} \\"
+			if (srs) {
+				print "                      {smtp_relay_smtp} \\"
+				print "                      {${if eq {$sender_address} {} {smtp_relay_forwarded_null_smtp} {smtp_relay_forwarded_smtp}}}}"
+			} else print "                      {smtp_relay_smtp} {smtp_relay_forwarded_smtp}}"
+			authenticated++
+			next
+		}
+		section == "remote_forwarded_smtp:" && $0 == "  return_path = ${srs_encode {SRS_SECRET} {$return_path} {$original_domain}}" { return_path++ }
+		{ print }
+		section == "smtp_relay_smtp:" && /^[ \t]*$/ && !added {
+			forwarded_transport("smtp_relay_forwarded_smtp")
+			print "  # one recipient per connection, so the login of the forwarding domain is used"
+			print "  max_rcpt = 1"
+			print "  connection_max_messages = 1"
+			if (srs) {
+				print "  # modify the envelope from, for mails that we forward"
+				print "  return_path = ${srs_encode {SRS_SECRET} {$return_path} {$original_domain}}"
+				print ""
+				print "# bounces have no envelope sender to rewrite, srs_encode fails on them in Exim 4.95"
+				forwarded_transport("smtp_relay_forwarded_null_smtp")
+				print "  max_rcpt = 1"
+				print "  connection_max_messages = 1"
+			}
+			print ""
+			added = 1
+		}
+		END {
+			if (custom || domain != 1 || redirect["aliases:"] != 1 || redirect["catchall:"] != 1 \
+				|| unauthenticated != 1 || authenticated != 1 || added != 1 \
+				|| (srs && return_path != 1) \
+				|| relay_transport !~ /^smtp_relay_smtp:\n  driver = smtp\n  hosts_require_auth = \$host_address\n  hosts_require_tls = \$host_address\n[ \t\n]*$/) exit 3
+		}
+	' "$_xfr_conf" > "$_xfr_new" || _xfr_status=$?
+	if [ "$_xfr_status" -eq 3 ]; then
+		rm -f "$_xfr_new"
+		echo "[ ! ] The Exim configuration is customized, not changing how forwarded mail uses the SMTP relay"
+		return 0
+	elif [ "$_xfr_status" -ne 0 ]; then
+		rm -f "$_xfr_new"
+		echo "[ ! ] The Exim configuration could not be updated, nothing was changed"
+		return 1
+	fi
+
+	echo "[ * ] Sending forwarded mail through the SMTP relay in Exim"
+
+	# Check the new configuration before using it
+	if ! exim4 -C "$_xfr_new" -bV > /dev/null 2>&1; then
+		rm -f "$_xfr_new"
+		echo "[ ! ] Exim does not accept the new SMTP relay configuration, nothing was changed"
+		return 1
+	fi
+
+	# Keeps a copy in exim4.conf.template.vst.back and puts it back if Exim
+	# fails to restart
+	if ! "$BIN/v-change-sys-service-config" "$_xfr_new" exim4 yes > /dev/null 2>&1; then
+		rm -f "$_xfr_new"
+		echo "[ ! ] The new SMTP relay configuration for Exim could not be installed, the previous configuration was kept"
+		"$BIN/v-restart-service" exim4 > /dev/null 2>&1
+		return 1
+	fi
+	rm -f "$_xfr_new"
+	return 0
+}
+
+if [ "$MAIL_SYSTEM" = "exim4" ] && ! fix_exim_forward_smtp_relay; then
+	add_upgrade_message "Exim could not be updated to send forwarded mail through the SMTP relay. Forwarded mail is still delivered directly, as before. Check the upgrade log for details."
+fi
+unset -f fix_exim_forward_smtp_relay 2> /dev/null || true

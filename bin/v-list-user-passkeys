@@ -1,0 +1,115 @@
+#!/bin/bash
+# info: list passkeys of a user
+# options: USER [FORMAT]
+#
+# example: v-list-user-passkeys admin json
+#
+# This function lists the passkeys a user can log in to the Control Panel with.
+
+#----------------------------------------------------------#
+#                Variables & Functions                     #
+#----------------------------------------------------------#
+
+# Argument definition
+user=$1
+format=${2-shell}
+
+# Includes
+# shellcheck source=/etc/hestiacp/hestia.conf
+source /etc/hestiacp/hestia.conf
+# shellcheck source=/usr/local/hestia/func/main.sh
+source $HESTIA/func/main.sh
+# load config file
+source_conf "$HESTIA/conf/hestia.conf"
+
+# Reads the passkeys, one line per passkey
+passkey_lines() {
+	if [ -f "$USER_DATA/passkeys.conf" ] && [ ! -L "$USER_DATA/passkeys.conf" ]; then
+		grep "^ID='[0-9]*' " "$USER_DATA/passkeys.conf"
+	fi
+}
+
+# JSON list function
+json_list() {
+	IFS=$'\n'
+	i=1
+	objects=$(passkey_lines | wc -l)
+	echo "{"
+	while read -r str; do
+		parse_object_kv_list "$str"
+		echo -n '    "'$ID'": {
+        "NAME": "'$NAME'",
+        "CREDENTIAL_ID": "'$CREDENTIAL_ID'",
+        "USER_HANDLE": "'$USER_HANDLE'",
+        "RP_ID": "'$RP_ID'",
+        "SIGN_COUNT": "'$SIGN_COUNT'",
+        "LAST_USED": "'$LAST_USED'",
+        "TIME": "'$TIME'",
+        "DATE": "'$DATE'"
+    }'
+		if [ "$i" -lt "$objects" ]; then
+			echo ','
+		else
+			echo
+		fi
+		((i++))
+	done < <(passkey_lines)
+	echo '}'
+}
+
+# SHELL list function
+shell_list() {
+	IFS=$'\n'
+	list="ID\tNAME\tRP_ID\tLAST_USED\tDATE\n"
+	list+="--\t----\t-----\t---------\t----\n"
+	while read -r str; do
+		parse_object_kv_list "$str"
+		list+="$ID\t$NAME\t$RP_ID\t${LAST_USED:--}\t$DATE\n"
+	done < <(passkey_lines)
+	echo -e "$list" | column -t -s $'\t'
+}
+
+# PLAIN list function
+plain_list() {
+	IFS=$'\n'
+	while read -r str; do
+		parse_object_kv_list "$str"
+		echo -e "$ID\t$NAME\t$RP_ID\t$LAST_USED\t$TIME\t$DATE"
+	done < <(passkey_lines)
+}
+
+# CSV list function
+csv_list() {
+	IFS=$'\n'
+	echo "ID,NAME,RP_ID,LAST_USED,TIME,DATE"
+	while read -r str; do
+		parse_object_kv_list "$str"
+		echo "$ID,\"$NAME\",$RP_ID,$LAST_USED,$TIME,$DATE"
+	done < <(passkey_lines)
+}
+
+#----------------------------------------------------------#
+#                    Verifications                         #
+#----------------------------------------------------------#
+
+check_args '1' "$#" 'USER [FORMAT]'
+is_format_valid 'user' 'format'
+is_object_valid 'user' 'USER' "$user"
+
+#----------------------------------------------------------#
+#                       Action                             #
+#----------------------------------------------------------#
+
+# Listing data
+case $format in
+	json) json_list ;;
+	plain) plain_list ;;
+	csv) csv_list ;;
+	shell) shell_list ;;
+esac
+
+#----------------------------------------------------------#
+#                       Hestia                             #
+#----------------------------------------------------------#
+
+exit

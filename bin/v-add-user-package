@@ -31,6 +31,11 @@ is_package_consistent() {
 	if [ "$WEB_ALIASES" != 'unlimited' ]; then
 		is_int_format_valid "$WEB_ALIASES" 'WEB_ALIASES'
 	fi
+	# Packages made without this key don't allow web domain applications
+	WEB_APPS="${WEB_APPS:-0}"
+	if [ "$WEB_APPS" != 'unlimited' ]; then
+		is_int_format_valid "$WEB_APPS" 'WEB_APPS'
+	fi
 	if [ "$DNS_DOMAINS" != 'unlimited' ]; then
 		is_int_format_valid "$DNS_DOMAINS" 'DNS_DOMAINS'
 	fi
@@ -134,6 +139,7 @@ BACKEND_TEMPLATE='$BACKEND_TEMPLATE'
 DNS_TEMPLATE='$DNS_TEMPLATE'
 WEB_DOMAINS='$WEB_DOMAINS'
 WEB_ALIASES='$WEB_ALIASES'
+WEB_APPS='$WEB_APPS'
 DNS_DOMAINS='$DNS_DOMAINS'
 DNS_RECORDS='$DNS_RECORDS'
 MAIL_DOMAINS='$MAIL_DOMAINS'

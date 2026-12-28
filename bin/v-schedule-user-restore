@@ -51,7 +51,9 @@ check_hestia_demo_mode
 log="$HESTIA/log/restore.log"
 queue_file="$HESTIA/data/queue/backup.pipe"
 # Store a safely serialized command line for the legacy Bash queue consumer.
-printf 'nice -n 19 ionice -c 3 %q %q %q %q %q %q %q %q %q yes >> %q 2>&1\n' \
+# The user may be deleted before the job runs, v-restore-user would create it again.
+printf '[ -d %q ] && nice -n 19 ionice -c 3 %q %q %q %q %q %q %q %q %q yes >> %q 2>&1\n' \
+	"$HESTIA/data/users/$user" \
 	"$BIN/v-restore-user" \
 	"$user" \
 	"$backup" \

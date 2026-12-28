@@ -61,7 +61,7 @@ fi
 
 # Flush domain
 if [ "$flush" != 'no' ]; then
-	sed -i "/DOMAIN='$DOMAIN'/d" $USER_DATA/dns.conf 2> /dev/null
+	sed -i "/DOMAIN='${DOMAIN//./[.]}'/d" $USER_DATA/dns.conf 2> /dev/null
 fi
 
 # Generating timestamp

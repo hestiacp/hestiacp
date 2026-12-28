@@ -162,7 +162,7 @@ if [ "$db_restore_status" -ne 0 ]; then
 	$BIN/v-log-action "$user" "Error" "Backup" "User restored, but restoring databases failed (User: $user, Snapshot: $snapshot)."
 	check_result "$db_restore_status" "User restored, but restoring databases failed"
 fi
-$BIN/v-log-action "system" "Info" "Backup" "Mail domain successfully restored (User: $user, Snapshot: $snapshot, Databse: $database)."
-$BIN/v-log-action "$user" "Info" "Backup" "Mail domain successfully restored (User: $user, Snapshot: $snapshot, Databse: $database)."
+$BIN/v-log-action "system" "Info" "Backup" "User successfully restored (User: $user, Snapshot: $snapshot)."
+$BIN/v-log-action "$user" "Info" "Backup" "User successfully restored (User: $user, Snapshot: $snapshot)."
 log_event "$OK" "$ARGUMENTS"
 exit

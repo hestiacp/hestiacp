@@ -95,6 +95,17 @@
 						</div>
 					</div>
 					<div class="u-mb10">
+						<label for="v_web_apps" class="form-label">
+							<?= tohtml( _("Web Apps")) ?> <span class="optional">(<?= tohtml( _("0 to disable")) ?>)</span>
+						</label>
+						<div class="u-pos-relative">
+							<input type="text" class="form-control" name="v_web_apps" id="v_web_apps" value="<?= tohtml(trim($v_web_apps, "'")) ?>">
+							<button type="button" class="unlimited-toggle js-unlimited-toggle" title="<?= tohtml( _("Unlimited")) ?>">
+								<i class="fas fa-infinity"></i>
+							</button>
+						</div>
+					</div>
+					<div class="u-mb10">
 						<label for="v_web_template" class="form-label">
 							<?= tohtml( _("Web Template")) ?> <span class="optional"><?= tohtml(strtoupper($_SESSION["WEB_SYSTEM"])) ?></span>
 						</label>

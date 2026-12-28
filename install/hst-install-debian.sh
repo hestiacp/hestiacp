@@ -2376,12 +2376,9 @@ fi
 #----------------------------------------------------------#
 
 if [ "$api" = "yes" ]; then
-	# Disable legacy API on default installation even if API is set to yes
-	write_config_value "API" "no"
 	write_config_value "API_SYSTEM" "1"
 	write_config_value "API_ALLOWED_IP" ""
 else
-	write_config_value "API" "no"
 	write_config_value "API_SYSTEM" "0"
 	write_config_value "API_ALLOWED_IP" ""
 	$HESTIA/bin/v-change-sys-api disable

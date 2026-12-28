@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Breaking changes
+
+- Remove the legacy API. The API no longer accepts the admin username and password or keys generated with `v-generate-api-key`; use access keys (`v-add-access-key`) instead. A DNS cluster that still syncs with a username and password or an old key stops syncing until its hosts are added again with an access key. Syncing from Hestia to a Vesta or myVesta slave with a username and password still works
+- Remove `v-generate-api-key`, `v-check-api-key` and `v-revoke-api-key`, the `legacy` option of `v-change-sys-api`, and the "Enable legacy API access" option in the server settings
+- Remove the `API` setting from `hestia.conf` and from the output of `v-list-sys-config`. In the `plain` and `csv` output its column now holds `API_SYSTEM`. The upgrade removes the setting and the old key store (`$HESTIA/data/keys`), and warns when phpMyAdmin single sign-on still uses an old key
+
 ### Features
 
 - Add IPv6 support: web domains can listen on IPv4 and IPv6 (dual-stack) or on IPv6 only, DNS zones get AAAA records for the IPv6 address of the domain, and an IPv6 firewall (ip6tables) runs next to the IPv4 one, with fail2ban bans for both. IPv6 bans block the whole /64 network of the address (`FIREWALL_IPV6_BAN_PREFIX`). IPv6 addresses can be added in the panel and with `v-add-sys-ip`, and set per domain with `v-change-web-domain-ipv6` and `v-change-dns-domain-ipv6`. The installer registers the primary IPv6 address of the server, and `install/upgrade/manual/add_ipv6.sh` adds IPv6 to existing servers. Servers without IPv4 need NAT64 to download from GitHub #5808

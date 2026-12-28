@@ -3570,10 +3570,6 @@ msgstr ""
 msgid "Enabled for all users"
 msgstr ""
 
-#: ../../web/templates/pages/edit_server.php:1109
-msgid "Enable legacy API access"
-msgstr ""
-
 #: ../../web/templates/pages/edit_server.php:1123
 msgid "Allowed IP addresses for API"
 msgstr ""

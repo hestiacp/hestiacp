@@ -300,6 +300,18 @@
 									</li>
 								<?php } ?>
 							<?php } ?>
+							<?php if (isset($git_domains[$key])) { ?>
+								<li class="units-table-row-action" data-key-action="href">
+									<a
+										class="units-table-row-action-link"
+										href="/list/web-git/?<?= tohtml(http_build_query(["domain" => $key])) ?>"
+										title="<?= tohtml( _("Git Deployments")) ?>"
+									>
+										<i class="fas fa-code-branch icon-green"></i>
+										<span class="u-hide-desktop"><?= tohtml( _("Git Deployments")) ?></span>
+									</a>
+								</li>
+							<?php } ?>
 							<li class="units-table-row-action shortcut-l" data-key-action="href">
 								<a
 									class="units-table-row-action-link"

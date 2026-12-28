@@ -173,6 +173,21 @@ if ($v_suspended == "yes") {
 $v_time = $data[$v_domain]["TIME"];
 $v_date = $data[$v_domain]["DATE"];
 
+// Git deployment
+exec(
+	HESTIA_CMD . "v-list-web-domain-git " . $user . " " . quoteshellarg($v_domain) . " json",
+	$output,
+	$return_var,
+);
+$git = $return_var == 0 ? json_decode(implode("", $output), true)[$v_domain] : [];
+unset($output);
+$v_git = !empty($git);
+$v_git_repo = $git["REPO"] ?? "";
+$v_git_branch = $git["BRANCH"] ?? "main";
+$v_git_path = $git["PATH"] ?? "public_html";
+$v_git_mode = $git["MODE"] ?? "manual";
+$v_git_action = $git["ACTION"] ?? "";
+
 // List IP addresses — split into IPv4 and IPv6 for separate dropdowns
 exec(HESTIA_CMD . "v-list-user-ips " . $user . " json", $output, $return_var);
 $ips = json_decode(implode("", $output), true);
@@ -1831,6 +1846,63 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 		exec(HESTIA_CMD . "v-restart-dns", $output, $return_var);
 		check_return_code($return_var, $output);
 		unset($output);
+	}
+
+	// Delete git deployment
+	if (!empty($git) && empty($_POST["v_git"]) && empty($_SESSION["error_msg"])) {
+		exec(
+			HESTIA_CMD . "v-delete-web-domain-git " . $user . " " . quoteshellarg($v_domain),
+			$output,
+			$return_var,
+		);
+		check_return_code($return_var, $output);
+		unset($output);
+	}
+
+	// Add or change git deployment
+	$v_git = !empty($_POST["v_git"]);
+	if ($v_git) {
+		$v_git_repo = trim($_POST["v_git_repo"] ?? "");
+		$v_git_branch = trim($_POST["v_git_branch"] ?? "") ?: "main";
+		$v_git_path = trim($_POST["v_git_path"] ?? "") ?: "public_html";
+		$v_git_mode = $_POST["v_git_mode"] ?? "manual";
+		$v_git_action = trim($_POST["v_git_action"] ?? "");
+		$git_changed =
+			empty($git) ||
+			$v_git_repo !== $git["REPO"] ||
+			$v_git_branch !== $git["BRANCH"] ||
+			$v_git_path !== $git["PATH"] ||
+			$v_git_mode !== $git["MODE"] ||
+			$v_git_action !== $git["ACTION"];
+
+		if ($v_git_repo === "" && empty($_SESSION["error_msg"])) {
+			$_SESSION["error_msg"] = sprintf(_('Field "%s" can not be blank.'), _("Repository"));
+		}
+		if ($git_changed && empty($_SESSION["error_msg"])) {
+			// An empty argument keeps the current command, "none" removes it
+			$git_action = $v_git_action === "" && !empty($git) ? "none" : $v_git_action;
+			exec(
+				HESTIA_CMD .
+					(empty($git) ? "v-add-web-domain-git " : "v-change-web-domain-git ") .
+					$user .
+					" " .
+					quoteshellarg($v_domain) .
+					" " .
+					quoteshellarg($v_git_repo) .
+					" " .
+					quoteshellarg($v_git_branch) .
+					" " .
+					quoteshellarg($v_git_path) .
+					" " .
+					quoteshellarg($v_git_mode) .
+					" " .
+					quoteshellarg($git_action),
+				$output,
+				$return_var,
+			);
+			check_return_code($return_var, $output);
+			unset($output);
+		}
 	}
 
 	// Set success message

@@ -543,3 +543,104 @@ print_git_rows() {
 	[ "$format" = 'json' ] && echo -e '\n}'
 	return 0
 }
+
+#----------------------------------------------------------#
+#                    Backup & restore                      #
+#----------------------------------------------------------#
+
+# Copy the Git settings, history and deploy key of $user/$domain into $3 (the
+# "hestia" folder of the domain in a backup). The repository can be fetched
+# again.
+backup_git_conf() {
+	local user="$1" domain="$2" dst="$3" data="$HESTIA/data/users/$1"
+	git_exists "$user" "$domain" || return 0
+	# v-backup-user-config stages below the user home: never write through a
+	# file or symlink that is already there
+	rm -f -- "$dst/git.conf" "$dst/git.history" "$dst/git.key"
+	app_conf_line "$data/git.conf" "$domain" > "$dst/git.conf"
+	if [ -f "$data/git/$domain.history" ]; then
+		cp "$data/git/$domain.history" "$dst/git.history"
+	fi
+	read_git_key_file "$(git_key_file "$user" "$domain")" > "$dst/git.key"
+	chmod 600 "$dst/git.conf" "$dst/git.history" "$dst/git.key" 2> /dev/null
+	return 0
+}
+
+# Restore the deploy key from file $1 as the user, its public part is derived
+# from it. Returns 1 when it isn't a usable key.
+restore_git_key() {
+	local key
+	key=$(git_key_file "$user" "$domain")
+	[ -f "$1" ] && [ ! -L "$1" ] || return 1
+	user_exec mkdir -p -m 700 -- "${key%/*}" \
+		&& user_exec rm -f -- "$key" "$key.pub" \
+		&& (umask 077 && user_exec tee -- "$key" < "$1" > /dev/null) \
+		&& user_exec ssh-keygen -y -P '' -f "$key" 2> /dev/null \
+		| user_exec tee -- "$key.pub" | grep -q '^ssh-ed25519 '
+}
+
+# Register the Git deployment of $user/$domain from the "hestia" folder $3 of a
+# backup. Backup content is not trusted (restic backups pass through the user
+# home), so every value is validated again. Nothing here may end the restore of
+# the domain (check_result exits). Call it after the domain data was restored.
+restore_git_conf() {
+	local user="$1" domain="$2" src="$3" tmpconf valid='no' history
+	local GIT_REPO='' GIT_BRANCH='' GIT_PATH='' GIT_MODE='' GIT_SECRET='' GIT_ACTION='' GIT_COMMIT=''
+
+	if [ -f "$src/git.conf" ] && [ ! -L "$src/git.conf" ]; then
+		tmpconf=$(mktemp)
+		app_conf_line "$src/git.conf" "$domain" > "$tmpconf"
+		if [ -s "$tmpconf" ] && parse_untrusted_conf_file "$tmpconf" \
+			GIT_REPO GIT_BRANCH GIT_PATH GIT_MODE GIT_SECRET GIT_ACTION GIT_COMMIT; then
+			valid='yes'
+		fi
+		rm -f "$tmpconf"
+	fi
+	GIT_ACTION="${GIT_ACTION//%quote%/\'}"
+	[[ "$GIT_COMMIT" =~ ^[0-9a-f]{40,64}$ ]] || GIT_COMMIT=''
+
+	if git_exists "$user" "$domain"; then
+		# Like web.conf, the settings of a domain that still exists are kept. The
+		# files are the ones of the backup, so the next deployment has to start
+		# from the commit in the backup.
+		if [ "$GIT_PATH" != "$(get_object_value 'git' 'DOMAIN' "$domain" '$GIT_PATH')" ]; then
+			GIT_COMMIT=''
+		fi
+		if (update_git_values "$domain" '$GIT_COMMIT' "$GIT_COMMIT"); then
+			echo "$(date "+%F %T") git deployment of $domain kept, its files are at commit ${GIT_COMMIT:-unknown}"
+		fi
+		return 0
+	fi
+	[ -f "$src/git.conf" ] || return 0
+
+	if [ "$valid" = 'no' ] \
+		|| ! (is_git_repo_valid "$GIT_REPO") > /dev/null \
+		|| ! (is_git_branch_valid "$GIT_BRANCH") > /dev/null 2>&1 \
+		|| ! (is_git_path_valid "$GIT_PATH") > /dev/null \
+		|| ! (is_git_mode_valid "$GIT_MODE") > /dev/null \
+		|| ! (is_app_command_valid "$GIT_ACTION" 'action') > /dev/null; then
+		echo "$(date "+%F %T") skipping git deployment of $domain: invalid settings in backup"
+		return 0
+	fi
+	[[ "$GIT_SECRET" =~ ^[0-9a-f]{64}$ ]] || GIT_SECRET=$(openssl rand -hex 32)
+
+	create_git_data_dir
+	if ! (with_git_conf_lock add_git_conf); then
+		echo "$(date "+%F %T") skipping git deployment of $domain: git configuration is locked"
+		return 0
+	fi
+	if ! restore_git_key "$src/git.key"; then
+		echo "$(date "+%F %T") deploy key of $domain could not be restored, add the new one to the repository"
+		(create_git_key "$domain")
+	fi
+
+	# Only complete lines in the format of add_git_history
+	history="$USER_DATA/git/$domain.history"
+	if [ -f "$src/git.history" ] && [ ! -L "$src/git.history" ]; then
+		LC_ALL=C tr -d '\000-\011\013-\037\177' < "$src/git.history" | iconv -c -f UTF-8 -t UTF-8 \
+			| grep -E "^COMMIT='([0-9a-f]{40,64})?' SUBJECT='[^']*' TYPE='(deploy|rollback)' RESULT='(success|failed)' TIME='[0-9:]{8}' DATE='[0-9-]{10}'$" \
+			| tail -n "$GIT_HISTORY_LIMIT" > "$history"
+		chmod 660 "$history"
+	fi
+	echo "$(date "+%F %T") git deployment of $domain restored ($GIT_REPO, branch $GIT_BRANCH, $GIT_MODE)"
+}

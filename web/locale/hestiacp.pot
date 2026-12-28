@@ -5353,6 +5353,7 @@ msgstr ""
 
 #: ../../web/templates/pages/edit_mail.php:134
 msgid "Enable HTTP/3 (QUIC) for webmail"
+msgstr ""
 
 #: ../../web/templates/pages/list_firewall.php:20
 msgid "IPv6 Firewall"

@@ -15,6 +15,7 @@ function setup() {
 	user=gitbats-5285
 	domain=git-5285.hestiacp.com
 	domain2=git2-5285.hestiacp.com
+	renamed=git3-5285.hestiacp.com
 	source $HESTIA/func/main.sh
 	source $HESTIA/conf/hestia.conf
 	gituser=gitbatssrv
@@ -298,6 +299,157 @@ function git_value() {
 	assert_equal "$(echo "$output" | jq -c .)" '{}'
 }
 
+@test "GIT: Rename web domain" {
+	run v-deploy-web-domain-git $user $domain yes
+	assert_success
+	oldkey=$(cat $key)
+	run v-change-web-domain-name $user $domain $renamed
+	assert_success
+	run v-list-web-domain-git $user $domain
+	assert_failure $E_NOTEXIST
+	assert_not_exist $mirror
+	assert_not_exist $key
+	assert_not_exist $data/git/$domain.history
+	assert_not_exist $data/git/$domain.lock
+	assert_dir_exist $HOMEDIR/$user/.local/share/hestia-git/$renamed.git
+	assert_equal "$(cat $HOMEDIR/$user/.ssh/hestia-git-$renamed)" "$oldkey"
+
+	echo renamed > $work/index.php
+	push "After rename"
+	run v-deploy-web-domain-git $user $renamed
+	assert_success
+	assert_file_contains $HOMEDIR/$user/web/$renamed/public_html/index.php renamed
+	run v-rollback-web-domain-git $user $renamed
+	assert_success
+	assert_file_contains $HOMEDIR/$user/web/$renamed/public_html/index.php rewritten
+
+	run v-change-web-domain-name $user $renamed $domain
+	assert_success
+	run v-deploy-web-domain-git $user $domain
+	assert_success
+	# The other domain keeps its settings
+	run v-list-web-domain-git $user $domain2
+	assert_success
+}
+
+@test "GIT: No rename during a deployment" {
+	v-change-web-domain-git $user $domain '' '' '' '' 'sleep 5'
+	v-deploy-web-domain-git $user $domain > /dev/null 2>&1 3>&- &
+	sleep 2
+	run v-change-web-domain-name $user $domain $renamed
+	assert_failure $E_INUSE
+	assert_dir_exist $docroot
+	wait
+	v-change-web-domain-git $user $domain '' '' '' '' "echo 'deployed' > /dev/null"
+}
+
+@test "GIT: Owner of a domain with git can't be changed" {
+	run v-change-domain-owner $domain $ROOT_USER
+	assert_failure $E_INUSE
+	assert_dir_exist $docroot
+}
+
+@test "GIT: Backup and restore keep the deployment" {
+	run v-deploy-web-domain-git $user $domain
+	assert_success
+	v-list-web-domain-git $user $domain json > $BATS_FILE_TMPDIR/before.json
+	rm -f $BACKUP/$user.*.tar
+	run v-backup-user $user
+	assert_success
+	backup=$(ls -t $BACKUP/$user.*.tar | head -n1)
+	run bash -c "tar tf $backup | grep -c 'web/$domain/hestia/git'"
+	assert_output 3
+
+	run v-delete-user $user
+	assert_success
+	run v-restore-user $user "$(basename $backup)"
+	assert_success
+	assert_output --partial "git deployment of $domain restored"
+	assert_equal "$(stat -c '%U %a' $key)" "$user 600"
+	for value in REPO BRANCH PATH MODE SECRET ACTION COMMIT KEY HISTORY; do
+		assert_equal "$(git_value $value)" "$(jq -r ".[\"$domain\"].$value" $BATS_FILE_TMPDIR/before.json)"
+	done
+
+	# Without the repository everything is fetched again, also for a rollback
+	rm -rf $mirror
+	run v-rollback-web-domain-git $user $domain
+	assert_success
+	rm $work/index.php
+	echo new > $work/new.php
+	push "After restore"
+	run v-deploy-web-domain-git $user $domain
+	assert_success
+	assert_file_exist $docroot/new.php
+	assert_file_not_exist $docroot/index.php
+}
+
+@test "GIT: Restore of an existing domain keeps the settings" {
+	backup=$(ls -t $BACKUP/$user.*.tar | head -n1)
+	commit=$(jq -r ".[\"$domain\"].COMMIT" $BATS_FILE_TMPDIR/before.json)
+	v-change-web-domain-git $user $domain '' '' '' manual
+	run v-restore-user $user "$(basename $backup)" $domain no no no no no
+	assert_success
+	assert_equal "$(git_value MODE)" manual
+	assert_equal "$(git_value COMMIT)" "$commit"
+	assert_file_exist $docroot/index.php
+	# Files of the backup that are gone in the repository are removed again
+	run v-deploy-web-domain-git $user $domain
+	assert_success
+	assert_file_not_exist $docroot/index.php
+	rm -f "$backup"
+}
+
+@test "GIT: Untrusted settings can't change a restore" {
+	src=$BATS_TEST_TMPDIR/hestia
+	mkdir $src
+	line=$(grep "^DOMAIN='$domain2' " $data/git.conf)
+	v-delete-web-domain-git $user $domain2
+	restore() {
+		bash -c "source /etc/hestiacp/hestia.conf; source $HESTIA/func/main.sh; source_conf $HESTIA/conf/hestia.conf
+			source $HESTIA/func/git.sh; user=$user; USER_DATA=$data
+			restore_git_conf $user $domain2 $src; echo survived"
+	}
+	for bad in "s|GIT_REPO='[^']*'|GIT_REPO='ext::sh -c id'|" "s|GIT_BRANCH='[^']*'|GIT_BRANCH='-x'|" \
+		"s|GIT_PATH='[^']*'|GIT_PATH='../../x'|" "s|GIT_MODE='[^']*'|GIT_MODE='.*'|" \
+		"s|GIT_MODE='[^']*'|GIT_MODE='\$(touch $src/pwned)'|" "s|GIT_REPO='[^']*'|GIT_REPO=|"; do
+		sed "$bad" <<< "$line" > $src/git.conf
+		run restore
+		assert_output --partial 'invalid settings in backup'
+		assert_output --partial 'survived'
+	done
+	assert_not_exist $src/pwned
+	run v-list-web-domain-git $user $domain2
+	assert_failure $E_NOTEXIST
+
+	# A link instead of a key and foreign lines in the history
+	echo "$line" > $src/git.conf
+	ln -s /etc/shadow $src/git.key
+	c=$(printf 'a%.0s' {1..40})
+	{
+		echo "COMMIT='$c' SUBJECT='ok' TYPE='deploy' RESULT='success' TIME='10:00:00' DATE='2026-01-01'"
+		echo "COMMIT='\$(id)' SUBJECT='bad' TYPE='deploy' RESULT='success' TIME='10:00:00' DATE='2026-01-01'"
+		echo "COMMIT='$c' SUBJECT='bad' TYPE='deploy' RESULT='success' TIME='10:00:00' DATE='2026-01-01' USER='x'"
+	} > $src/git.history
+	run restore
+	assert_output --partial 'add the new one to the repository'
+	assert_output --partial "git deployment of $domain2 restored"
+	run bash -c "v-list-web-domain-git $user $domain2 json | jq -r '.[].HISTORY[].SUBJECT, .[].KEY'"
+	assert_line ok
+	refute_line bad
+	assert_line --partial 'ssh-ed25519 '
+}
+
+@test "GIT: Delete web domain" {
+	key2=$HOMEDIR/$user/.ssh/hestia-git-$domain2
+	assert_file_exist $key2
+	run v-delete-web-domain $user $domain2
+	assert_success
+	assert_not_exist $key2
+	assert_not_exist $data/git/$domain2.history
+	run grep -c "DOMAIN='$domain2'" $data/git.conf
+	assert_output 0
+}
+
 @test "GIT: Delete deployment" {
 	run v-delete-web-domain-git $user $domain
 	assert_success
@@ -307,12 +459,9 @@ function git_value() {
 	assert_not_exist $key.pub
 	assert_not_exist $data/git/$domain.history
 	assert_not_exist $data/git/$domain.log
-	assert_file_exist $docroot/index.php
+	assert_file_exist $docroot/new.php
 	run v-list-web-domain-git $user $domain
 	assert_failure $E_NOTEXIST
-	# The other domain is not affected
-	run v-list-web-domain-git $user $domain2
-	assert_success
 }
 
 @test "GIT: Cleanup" {

@@ -1603,12 +1603,17 @@ if (!empty($_POST["save"])) {
 		$_POST["v_api_allowed_ip"] != $_SESSION["API_ALLOWED_IP"]
 	) {
 		if (empty($_SESSION["error_msg"])) {
-			if ($_POST["v_api_system"] === 0) {
+			// Form values arrive as strings, so compare loosely: "0" === 0 is
+			// false and would run "enable" when the admin chose Disabled.
+			if ((int) $_POST["v_api_system"] === 0 && $_SESSION["API_SYSTEM"] != 0) {
 				exec(HESTIA_CMD . "v-change-sys-api 'disable'", $output, $return_var);
 				check_return_code($return_var, $output);
 				unset($output);
 			}
-			if ($_POST["v_api_system"] !== 0 && $_POST["v_api_system"] != $_SESSION["API_SYSTEM"]) {
+			if (
+				(int) $_POST["v_api_system"] !== 0 &&
+				$_POST["v_api_system"] != $_SESSION["API_SYSTEM"]
+			) {
 				exec(HESTIA_CMD . "v-change-sys-api 'enable'", $output, $return_var);
 				check_return_code($return_var, $output);
 				unset($output);

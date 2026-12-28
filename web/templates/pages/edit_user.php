@@ -168,9 +168,11 @@
 						<p class="hint"><?= tohtml(sprintf(_("You can't add more than %d passkeys. Delete one that you no longer use."), PASSKEY_LIMIT)) ?></p>
 					<?php } elseif ($read_only !== true) { ?>
 						<p class="hint u-hidden js-passkey-unsupported"><?= tohtml( _("Your browser does not support passkeys.")) ?></p>
+						<p class="hint u-hidden js-passkey-unavailable"><?= tohtml(passkey_unavailable_message()) ?></p>
 						<div
 							class="u-hidden js-passkey-register"
 							data-url="/add/passkey/"
+							data-origin="<?= tohtml($passkey_rp["origin"]) ?>"
 							data-redirect="/edit/user/?<?= tohtml(http_build_query(["token" => $_SESSION["token"]])) ?>"
 							data-error="<?= tohtml( _("Unable to add the passkey.")) ?>"
 							data-error-exists="<?= tohtml( _("This passkey has already been added.")) ?>"

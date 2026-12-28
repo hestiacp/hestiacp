@@ -124,7 +124,8 @@ if (!is_array($passkeys)) {
 unset($output);
 // Passkeys need the domain name of the Control Panel, they don't work with an IP address
 require_once $_SERVER["DOCUMENT_ROOT"] . "/inc/passkeys.php";
-$passkeys_available = passkey_relying_party() !== null;
+$passkey_rp = passkey_relying_party();
+$passkeys_available = $passkey_rp !== null;
 
 if (empty($v_phpcli)) {
 	$v_phpcli = substr(DEFAULT_PHP_VERSION, 4);

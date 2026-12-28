@@ -350,7 +350,8 @@ $_SESSION["token"] = $token;
 
 // Passkeys need the domain name of the Control Panel, they don't work with an IP address
 require_once $_SERVER["DOCUMENT_ROOT"] . "/inc/passkeys.php";
-$passkeys_available = passkey_relying_party() !== null;
+$passkey_rp = passkey_relying_party();
+$passkeys_available = $passkey_rp !== null;
 
 require_once "../templates/header.php";
 if (!empty($_SESSION["login"]["password"])) {

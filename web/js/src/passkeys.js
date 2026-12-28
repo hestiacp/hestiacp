@@ -21,6 +21,13 @@ function passkeysSupported() {
 	);
 }
 
+// The server expects the origin it builds from the request. It can't see the address in the
+// browser: behind a proxy that passes on the Host header with the port of the Control Panel
+// the two differ, and the server would refuse a passkey after the device has created it.
+function originMatches(container) {
+	return container.dataset.origin === window.location.origin;
+}
+
 function bufferToBase64url(buffer) {
 	let binary = '';
 	for (const byte of new Uint8Array(buffer)) {
@@ -108,7 +115,7 @@ function passkeyErrorMessage(error, fallbackMessage, notAllowedMessage = '') {
 
 function handlePasskeyLogin() {
 	const container = document.querySelector('.js-passkey-login');
-	if (!container || !passkeysSupported()) {
+	if (!container || !passkeysSupported() || !originMatches(container)) {
 		return;
 	}
 
@@ -222,6 +229,10 @@ function handlePasskeyRegistration() {
 	}
 	if (!passkeysSupported()) {
 		document.querySelector('.js-passkey-unsupported')?.classList.remove('u-hidden');
+		return;
+	}
+	if (!originMatches(container)) {
+		document.querySelector('.js-passkey-unavailable')?.classList.remove('u-hidden');
 		return;
 	}
 

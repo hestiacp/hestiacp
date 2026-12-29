@@ -392,7 +392,9 @@ function wait_for_deploy() {
 	conf=$HOMEDIR/$user/conf/web/$domain/nginx.ssl.conf_git
 	body='{"ref": "refs/heads/main"}'
 	hookurl="https://$domain/.well-known/git"
-	resolve="$domain:443:$(get_object_value 'web' 'DOMAIN' "$domain" '$IP')"
+	source $HESTIA/func/ip.sh
+	# Behind NAT web.conf has the public address
+	resolve="$domain:443:$(get_real_ip "$(get_object_value 'web' 'DOMAIN' "$domain" '$IP')")"
 	assert_file_contains $conf "127.0.0.1:$BACKEND_PORT/"
 
 	ssl=$(v-generate-ssl-cert $domain info@$domain US CA City Hestia IT | tail -n1 | awk '{print $2}')

@@ -96,8 +96,10 @@ echo "$auth_user:$auth_hash" >> $htpasswd
 #                       Hestia                             #
 #----------------------------------------------------------#
 
+# Keep the new user name for the log, auth_user becomes the full list below
+httpauth_user="$auth_user"
+
 # Preparing web.conf keys
-added_user="$auth_user"
 if [ -n "$AUTH_USER" ]; then
 	auth_user="$AUTH_USER:$auth_user"
 	auth_hash="$AUTH_HASH:$auth_hash"
@@ -111,7 +113,8 @@ fi
 update_object_value 'web' 'DOMAIN' "$domain" '$AUTH_USER' "$auth_user"
 update_object_value 'web' 'DOMAIN' "$domain" '$AUTH_HASH' "$auth_hash"
 
-if [ "$restart_required" = 'yes' ]; then
+# Restarting web server
+if [ "$restart" != 'no' ] && [ "$restart_required" = 'yes' ]; then
 	$BIN/v-restart-web
 	check_result $? "Web restart failed" > /dev/null
 	if [ -n "$PROXY_SYSTEM" ]; then
@@ -121,7 +124,7 @@ if [ "$restart_required" = 'yes' ]; then
 fi
 
 # Logging
-$BIN/v-log-action "$user" "Info" "Web" "Password protection enabled (Domain: $domain, Username: $added_user)."
+$BIN/v-log-action "$user" "Info" "Web" "Password protection enabled (Domain: $domain, Username: $httpauth_user)."
 log_event "$OK" "$ARGUMENTS"
 
 exit

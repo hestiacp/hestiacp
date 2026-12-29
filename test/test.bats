@@ -1613,6 +1613,23 @@ EOF
     refute_output
 }
 
+@test "WEB: Web domain stats user uses the whole password" {
+    local htpasswd="$HOMEDIR/$user/web/$domain/stats/.htpasswd"
+    local check='exit(password_verify($argv[1], explode(":", trim(file_get_contents($argv[2])), 2)[1]) ? 0 : 1);'
+
+    run v-add-web-domain-stats-user $user $domain statsuser 'P$ssw0rd 2026' no
+    assert_success
+    run grep -c '^statsuser:\$6\$' "$htpasswd"
+    assert_output "1"
+    run $HESTIA/php/bin/php -r "$check" 'P$ssw0rd 2026' "$htpasswd"
+    assert_success
+    run $HESTIA/php/bin/php -r "$check" 'P$ssw0rd' "$htpasswd"
+    assert_failure
+
+    run v-delete-web-domain-stats-user $user $domain no
+    assert_success
+}
+
 # The statistics directory is inside the directory of the user who owns the web
 # domain, so the user can replace it or an entry inside it with a symlink at any
 # time. These tests plant such a link and check that the root-run scripts refuse

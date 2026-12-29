@@ -32,6 +32,7 @@ All notable changes to this project will be documented in this file.
 - Match complete IP addresses when counting the domains on an IP address. `10.0.0.1` was also counted for domains on `10.0.0.10`, so the counters were wrong and an address could be reported as still in use #5808
 - Remove the blank line in front of the address in `/etc/network/interfaces` in `v-delete-sys-ip`. Every time an address was added and deleted, one more blank line was left behind #5808
 - Don't print a `sed` error in `v-delete-firewall-chain` when no IP address has been banned yet #5808
+- Use the whole password for the web statistics login. A password with a space was cut at the first space, so `P$ssword 2026` was saved as `P$ssword`. New passwords are also hashed with SHA-512 instead of MD5. Existing passwords don't change until they are set again
 - Restore the phpMyAdmin access restriction (`PMA_RESTRICT_ACCESS`) in `v-add-sys-pma-sso`. Disabling and enabling Single Sign-On again, as upgrades do, removed the restriction while it was still shown as enabled
 - Match domain names literally. A dot matched any character, so deleting, renaming or moving `a.b.com` also removed or changed `a-b.com` of the same user, excluding `a-b.com` from backups also excluded `a.b.com`, and settings of the wrong domain could be read
 - Don't store a trailing slash in custom document and PHP roots, and remove it from existing values when generating the PHP-FPM pool. Custom document roots with a PHP root produced paths like `public_html//tmp` and `public_html/:` #6185

@@ -95,11 +95,9 @@ update_object_value 'web' 'DOMAIN' "$domain" '$STATS_USER' "$stats_user"
 update_object_value 'web' 'DOMAIN' "$domain" '$STATS_CRYPT' "$stats_pass"
 
 # Restarting web server
-$BIN/v-restart-web "$restart"
-check_result $? "Web restart failed" > /dev/null
-if [ -n "$PROXY_SYSTEM" ]; then
-	$BIN/v-restart-proxy "$restart"
-	check_result $? "Proxy restart failed" > /dev/null
+if [ "$WEB_SYSTEM" = 'nginx' ]; then
+	$BIN/v-restart-web "$restart"
+	check_result $? "Web restart failed" > /dev/null
 fi
 
 # Logging

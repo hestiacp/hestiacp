@@ -7,44 +7,64 @@
 #===========================================================================#
 
 # Local storage
+# Report a failed local backup. The queue entry is removed, or it would run again
+# on every pass of the queue.
+local_backup_failed() {
+	echo "$2" | $SENDMAIL -s "$subj" "$email" "yes"
+	sed -i "/ $user /d" $HESTIA/data/queue/backup.pipe
+	echo "Error: $2"
+	log_event "$1" "$ARGUMENTS"
+	errorcode="$1"
+}
+
 # Defining local storage function
 local_backup() {
+	local archive="$BACKUP/$user.$backup_new_date.tar"
+	local partial
+	localbackup='no'
 
-	rm -f $BACKUP/$user.$backup_new_date.tar
+	# Checking disk space
+	disk_usage=$(df "$BACKUP" | tail -n1 | tr ' ' '\n' | grep % | cut -f 1 -d %)
+	if [ "$disk_usage" -ge "$BACKUP_DISK_LIMIT" ]; then
+		local_backup_failed "$E_DISK" "Not enough disk space"
+		return "$E_DISK"
+	fi
+	if [ -e "$archive" ]; then
+		local_backup_failed "$E_EXISTS" "Backup $archive already exists"
+		return "$E_EXISTS"
+	fi
 
-	# Checking retention
+	# Creating final tarball. It gets its name only once it is complete, readable
+	# and has the right owner.
+	if ! partial=$(mktemp "$BACKUP/.$user.$backup_new_date.XXXXXX") \
+		|| ! tar -cf "$partial" -C "$tmpdir" . \
+		|| ! tar -tf "$partial" > /dev/null 2>&1 \
+		|| ! chmod 640 "$partial" \
+		|| ! chown "hestiaweb:$user" "$partial" \
+		|| ! mv -- "$partial" "$archive"; then
+		[ -z "$partial" ] || rm -f -- "$partial"
+		local_backup_failed "$E_BACKUP" "Can't create local backup $archive"
+		return "$E_BACKUP"
+	fi
+	localbackup='yes'
+	echo -e "$(date "+%F %T") Local: $archive" | tee -a $BACKUP/$user.log
+
+	# Checking retention, now that the new backup is safe
 	backup_list=$(ls -lrt $BACKUP/ | awk '{print $9}' | grep -E "^${user}\.[0-9]{4}-.+\.tar$" | sort)
 	backups_count=$(echo "$backup_list" | wc -l)
-	if [ "$BACKUPS" -le "$backups_count" ]; then
-		backups_rm_number=$((backups_count - BACKUPS + 1))
+	if [ "$backups_count" -gt "$BACKUPS" ]; then
+		backups_rm_number=$((backups_count - BACKUPS))
 
 		# Removing old backup
 		for backup in $(echo "$backup_list" | head -n $backups_rm_number); do
+			# The backup that was just made always stays
+			[ "$BACKUP/$backup" = "$archive" ] && continue
 			backup_date=$(echo $backup | sed -e "s/$user.//" -e "s/.tar$//")
 			echo -e "$(date "+%F %T") Rotated: $backup_date" \
 				| tee -a $BACKUP/$user.log
 			rm -f $BACKUP/$backup
 		done
 	fi
-
-	# Checking disk space
-	disk_usage=$(df $BACKUP | tail -n1 | tr ' ' '\n' | grep % | cut -f 1 -d %)
-	if [ "$disk_usage" -ge "$BACKUP_DISK_LIMIT" ]; then
-		rm -rf $tmpdir
-		rm -f $BACKUP/$user.log
-		sed -i "/ $user /d" $HESTIA/data/queue/backup.pipe
-		echo "Not enough disk space" | $SENDMAIL -s "$subj" "$email" "yes"
-		check_result "$E_DISK" "Not enough dsk space"
-	fi
-
-	# Creating final tarball
-	cd $tmpdir
-	tar -cf $BACKUP/$user.$backup_new_date.tar .
-	chmod 640 $BACKUP/$user.$backup_new_date.tar
-	chown "hestiaweb":"$user" $BACKUP/$user.$backup_new_date.tar
-	localbackup='yes'
-	echo -e "$(date "+%F %T") Local: $BACKUP/$user.$backup_new_date.tar" \
-		| tee -a $BACKUP/$user.log
 }
 
 # FTP Functions

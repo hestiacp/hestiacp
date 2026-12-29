@@ -353,15 +353,26 @@
 						<?= tohtml( _("Automatic deploys on every push to the branch and needs a webhook, which is shown here after saving. Manual deploys only with the button. Off blocks both.")) ?>
 					</small>
 				</div>
-				<?php if (!empty($git) && $git["MODE"] === "auto") { ?>
+				<?php if (!empty($git) && $git["MODE"] === "auto") {
+					// nginx passes this address to the panel, see write_git_webhook_conf in func/git.sh
+					$git_webhook_ssl = $v_ssl == "yes" && ($_SESSION["WEB_SYSTEM"] === "nginx" || !empty($v_proxy));
+					$git_webhook = $git_webhook_ssl
+						? "https://" . $v_domain . "/.well-known/git"
+						: "https://" . $_SERVER["HTTP_HOST"] . "/webhook/git/?" . http_build_query(["domain" => $v_domain]);
+					?>
 					<div class="u-mb10">
 						<label for="v_git_webhook" class="form-label"><?= tohtml( _("Webhook URL")) ?></label>
 						<div class="clipboard">
-							<input type="text" class="form-control clipboard-input js-copy-input" id="v_git_webhook" value="<?= tohtml("https://" . $_SERVER["HTTP_HOST"] . "/webhook/git/?" . http_build_query(["domain" => $v_domain])) ?>" readonly>
+							<input type="text" class="form-control clipboard-input js-copy-input" id="v_git_webhook" value="<?= tohtml($git_webhook) ?>" readonly>
 							<button type="button" class="clipboard-button js-copy-button" title="<?= tohtml( _("Copy to clipboard")) ?>">
 								<i class="fas fa-copy"></i>
 							</button>
 						</div>
+						<?php if (!$git_webhook_ssl) { ?>
+							<small class="hint">
+								<?= tohtml( _("Enable SSL for this domain to get an address without the port of the panel.")) ?>
+							</small>
+						<?php } ?>
 					</div>
 					<div class="u-mb10">
 						<label for="v_git_secret" class="form-label"><?= tohtml( _("Webhook Secret")) ?></label>

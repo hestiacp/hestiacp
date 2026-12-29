@@ -5549,7 +5549,7 @@ msgid ""
 "shown here after saving. Manual deploys only with the button. Off blocks both."
 msgstr ""
 
-#: ../../web/templates/pages/edit_web.php:358
+#: ../../web/templates/pages/edit_web.php:392
 msgid "Command After Deployment"
 msgstr ""
 
@@ -5559,11 +5559,15 @@ msgid ""
 "rollback."
 msgstr ""
 
-#: ../../web/templates/pages/edit_web.php:358
+#: ../../web/templates/pages/edit_web.php:364
 msgid "Webhook URL"
 msgstr ""
 
-#: ../../web/templates/pages/edit_web.php:367
+#: ../../web/templates/pages/edit_web.php:373
+msgid "Enable SSL for this domain to get an address without the port of the panel."
+msgstr ""
+
+#: ../../web/templates/pages/edit_web.php:378
 msgid "Webhook Secret"
 msgstr ""
 

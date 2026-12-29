@@ -47,7 +47,15 @@ check_hestia_demo_mode
 #                       Action                             #
 #----------------------------------------------------------#
 
+get_git_values "$domain"
 remove_git "$user" "$domain"
+
+if [ "$GIT_MODE" = 'auto' ]; then
+	$BIN/v-restart-web
+	check_result $? "Web restart failed" > /dev/null
+	$BIN/v-restart-proxy
+	check_result $? "Proxy restart failed" > /dev/null
+fi
 
 #----------------------------------------------------------#
 #                       Hestia                             #

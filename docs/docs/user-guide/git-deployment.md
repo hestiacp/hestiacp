@@ -76,14 +76,17 @@ In automatic mode, the next push deploys the last commit of the branch again. Ch
    - **GitLab**: **Settings** → **Webhooks**, with the secret as **Secret token**.
    - **Gitea** and **Forgejo**: **Settings** → **Webhooks** → **Add Webhook**, with the type of the same name.
 
+The webhook URL is an address of the domain, `https://example.com/.well-known/git`, which nginx passes to the panel. The port of the panel doesn’t have to be reachable from the internet. The domain needs SSL and its DNS has to point to the server. For a domain without SSL, the form shows an address with the port of the panel (`8083` by default) instead, and that port must be reachable for the Git provider.
+
 Pushes to other branches and tags are ignored, and so are all pushes while the domain is suspended.
 
 If the webhook doesn’t work, check the answer in the list of deliveries of your Git provider:
 
 | Answer                                         | Reason                                                                                                                                                                        |
 | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| No connection                                  | The port of the panel (`8083` by default) must be reachable for the Git provider. Check the firewall                                                                          |
-| Certificate error                              | The panel needs a [valid certificate](../server-administration/ssl-certificates). Otherwise, turn off the SSL verification of the webhook                                     |
+| No connection                                  | The DNS of the domain has to point to the server. If the URL has the port of the panel, the firewall has to allow it                                                          |
+| Certificate error                              | The domain, or the panel if the URL has its port, needs a [valid certificate](../server-administration/ssl-certificates)                                                      |
+| `404`                                          | Automatic mode is off, or the DNS points to another server                                                                                                                    |
 | `401 Invalid domain or signature`              | The domain or the secret is wrong                                                                                                                                             |
 | `200 Ignored: …`                               | The push was not to the branch of the deployment, or the mode is not automatic                                                                                                |
 | `202 Deployment requested`, but nothing is new | See the log under **Git Deployments**. The first deployment to a directory with other files has to be made with the button. Nothing is deployed while the domain is suspended |

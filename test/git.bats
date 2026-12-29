@@ -284,7 +284,7 @@ function webhook() {
 	shift
 	curl -sk -m 20 -w '\n%{http_code}' --data-binary "$body" "$@" \
 		-H "Content-Type: ${hooktype:-application/json}" \
-		"https://127.0.0.1:$BACKEND_PORT/webhook/git/?domain=${hookdomain:-$domain}"
+		"${hookurl:-https://127.0.0.1:$BACKEND_PORT/webhook/git/?domain=${hookdomain:-$domain}}"
 }
 
 # The same with the signature and event of GitHub, for event $1
@@ -388,6 +388,50 @@ function wait_for_deploy() {
 	assert_equal "$(git_value 'HISTORY[0].RESULT')" success
 }
 
+@test "GIT: Webhook at the address of the domain" {
+	conf=$HOMEDIR/$user/conf/web/$domain/nginx.ssl.conf_git
+	body='{"ref": "refs/heads/main"}'
+	hookurl="https://$domain/.well-known/git"
+	resolve="$domain:443:$(get_object_value 'web' 'DOMAIN' "$domain" '$IP')"
+	assert_file_contains $conf "127.0.0.1:$BACKEND_PORT/"
+
+	ssl=$(v-generate-ssl-cert $domain info@$domain US CA City Hestia IT | tail -n1 | awk '{print $2}')
+	run v-add-web-domain-ssl $user $domain $ssl
+	assert_success
+	run webhook "$body" --resolve "$resolve" -H 'X-Gitlab-Event: Push Hook' -H 'X-Gitlab-Token: wrong'
+	assert_line 401
+	push "Webhook of the domain"
+	run github push "$body" --resolve "$resolve"
+	assert_line 202
+	run wait_for_deploy
+	assert_success
+
+	# The request can't choose the domain, a password or a redirect don't matter
+	hookurl="$hookurl?&domain=$domain2"
+	run v-add-web-domain-httpauth $user $domain bats 1234
+	assert_success
+	for target in www.$domain https://example.com; do
+		run v-add-web-domain-redirect $user $domain $target 301 yes
+		assert_success
+		sleep 2
+		run github ping '{}' --resolve "$resolve"
+		assert_line 200
+		run curl -sk -o /dev/null -w '%{http_code}' --resolve "$resolve" "https://$domain/.well-known/git/x"
+		assert_output 301
+		v-delete-web-domain-redirect $user $domain
+	done
+	v-delete-web-domain-httpauth $user $domain bats
+
+	run v-change-web-domain-git $user $domain '' '' '' manual
+	assert_success
+	assert_file_not_exist $conf
+	run github ping '{}' --resolve "$resolve"
+	assert_line 404
+	v-change-web-domain-git $user $domain '' '' '' auto
+	assert_file_exist $conf
+	v-delete-web-domain-ssl $user $domain
+}
+
 @test "GIT: List formats" {
 	run v-add-web-domain-git $user $domain2 https://github.com/hestiacp/hestiacp.git release public_html off 'echo "a,b" \ x'
 	assert_success
@@ -422,6 +466,8 @@ function wait_for_deploy() {
 	assert_not_exist $key
 	assert_not_exist $data/git/$domain.history
 	assert_not_exist $data/git/$domain.lock
+	assert_not_exist $HOMEDIR/$user/conf/web/$domain/nginx.ssl.conf_git
+	assert_file_contains $HOMEDIR/$user/conf/web/$renamed/nginx.ssl.conf_git "domain=$renamed"
 	assert_dir_exist $HOMEDIR/$user/.local/share/hestia-git/$renamed.git
 	assert_equal "$(cat $HOMEDIR/$user/.ssh/hestia-git-$renamed)" "$oldkey"
 
@@ -468,7 +514,7 @@ function wait_for_deploy() {
 	run v-backup-user $user
 	assert_success
 	backup=$(ls -t $BACKUP/$user.*.tar | head -n1)
-	run bash -c "tar tf $backup | grep -c 'web/$domain/hestia/git'"
+	run bash -c "tar tf $backup | grep -c 'web/$domain/hestia/git[.]'"
 	assert_output 3
 
 	run v-delete-user $user
@@ -570,6 +616,7 @@ function wait_for_deploy() {
 	assert_not_exist $key.pub
 	assert_not_exist $data/git/$domain.history
 	assert_not_exist $data/git/$domain.log
+	assert_not_exist $HOMEDIR/$user/conf/web/$domain/nginx.ssl.conf_git
 	assert_file_exist $docroot/new.php
 	run v-list-web-domain-git $user $domain
 	assert_failure $E_NOTEXIST

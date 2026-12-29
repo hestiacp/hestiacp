@@ -552,6 +552,14 @@ rebuild_web_domain_conf() {
 			sync_app_service "$user" "$domain"
 		)
 	fi
+
+	# Webhook of the git deployment
+	if [ -e "$USER_DATA/git.conf" ] || [ -e "$HOMEDIR/$user/conf/web/$domain/nginx.ssl.conf_git" ]; then
+		(
+			source "$HESTIA/func/git.sh"
+			write_git_webhook_conf "$user" "$domain"
+		)
+	fi
 }
 # DNS domain rebuild
 rebuild_dns_domain_conf() {

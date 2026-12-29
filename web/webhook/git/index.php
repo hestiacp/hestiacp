@@ -3,6 +3,7 @@ use function Hestiacp\quoteshellarg\quoteshellarg;
 
 // Public endpoint for push events of GitHub, Gitea, Forgejo and GitLab:
 //   /webhook/git/?domain=example.com
+// The web server passes https://example.com/.well-known/git to it.
 // There is no session: the signature or token of the request is checked
 // against the secret of the domain. Nothing in the request but the domain is
 // passed to a command, and only v-deploy-web-domain-git starts a deployment.

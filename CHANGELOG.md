@@ -21,6 +21,8 @@ All notable changes to this project will be documented in this file.
 - Don't follow symlinks when the 1.10.11 upgrade step changes the Roundcube configuration. A symlinked `/etc/roundcube/config.inc.php` is now skipped #6184
 - Adapt the listen ports of `hestia-nginx` before restarting Hestia in the `hestia-php` package. On servers without IPv6, updates stopped with an error when `hestia-php` was configured before `hestia-nginx`
 - Restore the phpMyAdmin access restriction (`PMA_RESTRICT_ACCESS`) in `v-add-sys-pma-sso`. Disabling and enabling Single Sign-On again, as upgrades do, removed the restriction while it was still shown as enabled
+- Keep the mailboxes of suspended mail domains, and the aliases and forwards of suspended mail accounts, when a mail domain is rebuilt. They were missing after unsuspending until the next rebuild, so logins failed and mail was rejected. A rebuild also no longer gives a mail account without its own rate limit the limit of the account before it
+- Save the rate limit of a mail account on new installations. It was only written to the Exim configuration, so the next rebuild replaced it with the limit of the domain or the server
 
 ## [1.10.11] - Service Release
 

@@ -1,0 +1,121 @@
+#!/bin/bash
+# info: check a passkey login
+# options: CREDENTIAL_ID RP_ID ORIGIN CHALLENGE CLIENT_DATA AUTHENTICATOR_DATA SIGNATURE [USER_HANDLE] [IP]
+#
+# example: v-check-user-passkey AbCdEf panel.example.com https://panel.example.com:8083 Y2hhbGxlbmdl eyJ0eXBlIjoi... SZYN5YgOjGh0... MEUCIQDx... aGFuZGxl 203.0.113.10
+#
+# This function verifies the response of a passkey (WebAuthn) login and prints
+# the user that owns the passkey. It is used by the Control Panel, CHALLENGE,
+# CLIENT_DATA, AUTHENTICATOR_DATA, SIGNATURE and USER_HANDLE are base64url
+# encoded values of the authentication ceremony that runs in the browser.
+
+#----------------------------------------------------------#
+#                Variables & Functions                     #
+#----------------------------------------------------------#
+
+# Argument definition
+credential_id=$1
+rp_id=$2
+origin=$3
+challenge=$4
+client_data=$5
+authenticator_data=$6
+signature=$7
+user_handle=$8
+ip46=${9-127.0.0.1}
+
+# Includes
+# shellcheck source=/etc/hestiacp/hestia.conf
+source /etc/hestiacp/hestia.conf
+# shellcheck source=/usr/local/hestia/func/main.sh
+source $HESTIA/func/main.sh
+# shellcheck source=/usr/local/hestia/func/passkey.sh
+source $HESTIA/func/passkey.sh
+# load config file
+source_conf "$HESTIA/conf/hestia.conf"
+
+time_n_date=$(date +'%T %F')
+time=$(echo "$time_n_date" | cut -f 1 -d \ )
+date=$(echo "$time_n_date" | cut -f 2 -d \ )
+
+# Log a failed login attempt (picked up by fail2ban) and exit
+passkey_login_failed() {
+	echo "Error: passkey authentication failed"
+	echo "$date $time ${user:-unknown} $ip46 failed to login (passkey)" >> $HESTIA/log/auth.log
+	exit "$E_PASSWORD"
+}
+
+#----------------------------------------------------------#
+#                    Verifications                         #
+#----------------------------------------------------------#
+
+check_args '7' "$#" 'CREDENTIAL_ID RP_ID ORIGIN CHALLENGE CLIENT_DATA AUTHENTICATOR_DATA SIGNATURE [USER_HANDLE] [IP]'
+is_format_valid 'ip46'
+is_passkey_base64url_format_valid "$credential_id" 'credential_id' 1364
+is_passkey_rp_format_valid "$rp_id" "$origin"
+is_passkey_base64url_format_valid "$challenge" 'challenge' 128
+is_passkey_base64url_format_valid "$client_data" 'client_data' 8192
+is_passkey_base64url_format_valid "$authenticator_data" 'authenticator_data' 8192
+is_passkey_base64url_format_valid "$signature" 'signature' 8192
+if [ -n "$user_handle" ]; then
+	is_passkey_base64url_format_valid "$user_handle" 'user_handle' 86
+fi
+
+# Find the user that owns the passkey
+user=$(get_passkey_owner "$credential_id")
+if [ -z "$user" ]; then
+	passkey_login_failed
+fi
+is_format_valid 'user'
+is_object_valid 'user' 'USER' "$user"
+USER_DATA="$HESTIA/data/users/$user"
+conf="$USER_DATA/passkeys.conf"
+if [ -L "$conf" ]; then
+	passkey_login_failed
+fi
+
+CREDENTIAL_ID='' USER_HANDLE='' PUBLIC_KEY='' SIGN_COUNT='' RP_ID='' ID=''
+parse_object_kv_list "$(grep -F " CREDENTIAL_ID='$credential_id' " "$conf")"
+
+# The passkey must belong to this Control Panel address, and to the user the
+# authenticator returned (WebAuthn: verify the owner of the user handle)
+if [ "$CREDENTIAL_ID" != "$credential_id" ] || [ "$RP_ID" != "$rp_id" ] \
+	|| { [ -n "$user_handle" ] && [ "$user_handle" != "$USER_HANDLE" ]; } \
+	|| ! [[ "$ID" =~ ^[0-9]+$ ]] || ! [[ "$SIGN_COUNT" =~ ^[0-9]+$ ]]; then
+	passkey_login_failed
+fi
+
+#----------------------------------------------------------#
+#                       Action                             #
+#----------------------------------------------------------#
+
+# Verify the signature of the authentication response
+result=$("$HESTIA_PHP" "$HESTIA/func/internal/passkey.php" verify "$rp_id" "$origin" "$challenge" "$client_data" "$authenticator_data" "$signature" "$PUBLIC_KEY" "$SIGN_COUNT")
+if [ $? -ne 0 ] || ! [[ "$result" =~ ^[0-9]+$ ]]; then
+	passkey_login_failed
+fi
+update_passkey_value "$conf" "$ID" 'SIGN_COUNT' "$result"
+
+# Suspended users can't log in, like with a password: v-suspend-user locks the
+# password, unless POLICY_USER_VIEW_SUSPENDED allows them to view their account.
+# This is only revealed with a valid passkey.
+shadow=$(grep "^$user:" /etc/shadow | cut -f 2 -d :)
+if [[ "$shadow" == '!'* ]] \
+	|| { grep -q "SUSPENDED='yes'" "$USER_DATA/user.conf" && [ "$POLICY_USER_VIEW_SUSPENDED" != 'yes' ]; }; then
+	echo "Error: Account has been suspended"
+	echo "$date $time $user $ip46 has been suspended" >> $HESTIA/log/auth.log
+	exit "$E_SUSPENDED"
+fi
+
+update_passkey_value "$conf" "$ID" 'LAST_USED' "$date $time"
+
+#----------------------------------------------------------#
+#                       Hestia                             #
+#----------------------------------------------------------#
+
+# Logging
+echo "$date $time $user $ip46 successfully logged in (passkey)" >> $HESTIA/log/auth.log
+
+echo "$user"
+
+exit

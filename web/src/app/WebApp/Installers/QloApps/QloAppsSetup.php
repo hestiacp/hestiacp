@@ -56,7 +56,7 @@ class QloAppsSetup extends BaseSetup {
                     "zh" => "简体字 (Simplified Chinese)",
                 ],
             ],
-            "email" => "text",
+            "email" => "email",
             "password" => "password",
         ],
         "database" => true,

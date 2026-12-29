@@ -1,0 +1,198 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Hestia\WebApp\Installers\YOURLS;
+
+use Hestia\WebApp\BaseSetup;
+use Hestia\WebApp\InstallationTarget\InstallationTarget;
+use RuntimeException;
+use Throwable;
+
+use function bin2hex;
+use function file_exists;
+use function filter_var;
+use function glob;
+use function in_array;
+use function parse_url;
+use function preg_match;
+use function random_bytes;
+use function rtrim;
+use function sprintf;
+use function str_replace;
+use function str_starts_with;
+use function strtolower;
+use function trim;
+use function var_export;
+
+use const FILTER_VALIDATE_URL;
+use const PHP_URL_SCHEME;
+
+class YOURLSSetup extends BaseSetup
+{
+    protected array $info = [
+        'name' => 'YOURLS',
+        'group' => 'tools',
+        'version' => '1.10.6',
+        'thumbnail' => 'yourls-logo.svg',
+    ];
+
+    protected array $config = [
+        'form' => [
+            'admin_username' => [
+                'type' => 'text',
+                'value' => 'admin',
+                'required' => true,
+            ],
+            'admin_password' => [
+                'type' => 'password',
+                'required' => true,
+            ],
+            'site_url' => [
+                'type' => 'text',
+                'placeholder' => 'Leave blank to use domain URL (e.g. https://short.example.com)',
+            ],
+            'hours_offset' => [
+                'type' => 'text',
+                'value' => '+0',
+                'required' => true,
+            ],
+            'private_mode' => [
+                'type' => 'select',
+                'options' => [
+                    'true: Private (login required for admin & API)',
+                    'false: Public (open URL shortener)',
+                ],
+            ],
+            'db_prefix' => [
+                'type' => 'text',
+                'value' => 'yourls_',
+            ],
+        ],
+        'database' => true,
+        'resources' => [
+            'archive' => [
+                'src' => 'https://github.com/YOURLS/YOURLS/archive/refs/tags/1.10.6.tar.gz',
+            ],
+        ],
+        'server' => [
+            'nginx' => [
+                'template' => 'yourls',
+            ],
+            'php' => [
+                'supported' => ['8.1', '8.2', '8.3', '8.4', '8.5', '8.6'],
+            ],
+        ],
+    ];
+
+    protected function setupApplication(InstallationTarget $target, array $options): void
+    {
+        // HestiaCP's v-extract-fs-archive uses strip-components=1, so files are normally
+        // extracted directly into document root; keep subfolder fallback just in case.
+        $dirs = glob($target->getDocRoot('YOURLS-*/'));
+        if (!empty($dirs) && !empty($dirs[0])) {
+            $extractedDir = $dirs[0];
+            $this->appcontext->copyDirectory($extractedDir . '.', $target->getDocRoot());
+            $this->appcontext->deleteDirectory($extractedDir);
+        } elseif (!file_exists($target->getDocRoot('yourls-loader.php'))) {
+            throw new RuntimeException('Extracted YOURLS files not found in document root.');
+        }
+
+        $siteUrl = trim((string) ($options['site_url'] ?? ''));
+        if ($siteUrl === '') {
+            $siteUrl = $target->getUrl();
+        }
+        $siteUrl = rtrim(strtolower($siteUrl), '/');
+        $siteScheme = strtolower((string) parse_url($siteUrl, PHP_URL_SCHEME));
+        if (filter_var($siteUrl, FILTER_VALIDATE_URL) === false || !in_array($siteScheme, ['http', 'https'], true)) {
+            throw new RuntimeException('Invalid Site URL: must be a valid http:// or https:// URL.');
+        }
+
+        $adminUser = trim((string) ($options['admin_username'] ?? ''));
+        if ($adminUser === '') {
+            throw new RuntimeException('Admin username is required.');
+        }
+
+        $adminPass = (string) ($options['admin_password'] ?? '');
+        if ($adminPass === '') {
+            throw new RuntimeException('Admin password is required.');
+        }
+
+        $hoursOffset = trim((string) ($options['hours_offset'] ?? ''));
+        if (preg_match('/^[+-]?(?:1[0-4]|\d)(?:\.\d{1,2})?$/', $hoursOffset) !== 1) {
+            throw new RuntimeException('Invalid Hours Offset: expected a numeric offset like +0, -5, or +8.');
+        }
+
+        $privateOption = (string) ($options['private_mode'] ?? 'true');
+        $isPrivate = str_starts_with($privateOption, 'false') ? 'false' : 'true';
+
+        $dbPrefix = trim((string) ($options['db_prefix'] ?? 'yourls_'));
+        if ($dbPrefix === '') {
+            $dbPrefix = 'yourls_';
+        }
+        if (preg_match('/^[A-Za-z0-9_]+$/', $dbPrefix) !== 1) {
+            throw new RuntimeException('Invalid DB Prefix: only letters, numbers, and underscores are allowed.');
+        }
+
+        $cookieKey = bin2hex(random_bytes(32));
+
+        $escapePhp = static function (string $value): string {
+            return str_replace(['\\', "'"], ['\\\\', "\\'"], $value);
+        };
+
+        $configContent = "<?php\n"
+            . "/* YOURLS config.php - Generated by HestiaCP Quick Installer */\n\n"
+            . "define( 'YOURLS_DB_USER', '" . $escapePhp($target->database->user) . "' );\n"
+            . "define( 'YOURLS_DB_PASS', '" . $escapePhp($target->database->password) . "' );\n"
+            . "define( 'YOURLS_DB_NAME', '" . $escapePhp($target->database->name) . "' );\n"
+            . "define( 'YOURLS_DB_HOST', '" . $escapePhp($target->database->host) . "' );\n"
+            . "define( 'YOURLS_DB_PREFIX', '" . $escapePhp($dbPrefix) . "' );\n\n"
+            . "define( 'YOURLS_SITE', '" . $escapePhp($siteUrl) . "' );\n"
+            . "define( 'YOURLS_HOURS_OFFSET', " . $hoursOffset . " );\n"
+            . "define( 'YOURLS_LANG', '' );\n"
+            . "define( 'YOURLS_UNIQUE_URLS', true );\n"
+            . "define( 'YOURLS_PRIVATE', " . $isPrivate . " );\n"
+            . "define( 'YOURLS_COOKIEKEY', '" . $cookieKey . "' );\n\n"
+            . "\$yourls_user_passwords = [\n"
+            . "    '" . $escapePhp($adminUser) . "' => '" . $escapePhp($adminPass) . "',\n"
+            . "];\n\n"
+            . "define( 'YOURLS_URL_CONVERT', 36 );\n"
+            . "define( 'YOURLS_DEBUG', false );\n"
+            . "\$yourls_reserved_URL = [\n"
+            . "    'porn', 'faggot', 'sex', 'nigger', 'fuck', 'cunt', 'dick',\n"
+            . "];\n";
+
+        $this->appcontext->createFile($target->getDocRoot('user/config.php'), $configContent);
+        $this->appcontext->changeFilePermissions($target->getDocRoot('user/config.php'), '640');
+
+        // Run YOURLS database installer (also writes .htaccess automatically on Apache)
+        $this->appcontext->sendPostRequest(
+            $target->getUrl() . '/admin/install.php',
+            ['install' => 'Install YOURLS'],
+            ['Content-Type: application/x-www-form-urlencoded'],
+            $target->getResolveUrl(),
+        );
+
+        // sendPostRequest() ignores HTTP status codes (e.g. 503 on wrong DB password),
+        // so verify that the core YOURLS table was actually created.
+        $checkScript = sprintf(
+            '$m = @new mysqli(%s, %s, %s, %s); '
+            . 'if ($m->connect_errno) { exit(1); } '
+            . '$r = $m->query("SHOW TABLES LIKE \x27" . $m->real_escape_string(%s) . "\x27"); '
+            . 'exit(($r && $r->num_rows > 0) ? 0 : 1);',
+            var_export($target->database->host, true),
+            var_export($target->database->user, true),
+            var_export($target->database->password, true),
+            var_export($target->database->name, true),
+            var_export($dbPrefix . 'url', true),
+        );
+
+        try {
+            $this->appcontext->runPHP($options['php_version'], ['-r', $checkScript]);
+        } catch (Throwable) {
+            throw new RuntimeException(
+                'YOURLS could not be installed. Please check the database credentials and try again.',
+            );
+        }
+    }
+}

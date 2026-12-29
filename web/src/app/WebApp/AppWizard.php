@@ -126,6 +126,8 @@ class AppWizard
 
         $options = $this->filterOptions($options);
 
+        $this->validateRequiredOptions($options);
+
         if ($this->installer->getConfig('database') === true) {
             if (empty($options['database_name'])) {
                 $options['database_name'] = $this->generateDatabaseName();
@@ -153,6 +155,23 @@ class AppWizard
         }
 
         $this->installer->install($target, $options);
+    }
+
+    private function validateRequiredOptions(array $options): void
+    {
+        $missingFields = [];
+
+        foreach ($this->installer->getConfig('form') as $name => $field) {
+            if (!empty($field['required']) && trim($options[$name] ?? '') === '') {
+                $missingFields[] = $field['label'] ?? ucwords(str_replace(['.', '_'], ' ', $name));
+            }
+        }
+
+        if ($missingFields !== []) {
+            throw new RuntimeException(
+                sprintf(_('Field "%s" can not be blank.'), implode(', ', $missingFields)),
+            );
+        }
     }
 
     private function getInstallationTarget(string $domainName): InstallationTarget

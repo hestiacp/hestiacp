@@ -138,8 +138,8 @@ for domain in "${domains[@]}"; do
 				cp -f "$tmpdir/home/$user/backup/mail/$domain/conf/ssl/$domain.crt" "$USER_DATA/ssl/mail.$domain.crt"
 				cp -f "$tmpdir/home/$user/backup/mail/$domain/conf/ssl/$domain.key" "$USER_DATA/ssl/mail.$domain.key"
 				cp -f "$tmpdir/home/$user/backup/mail/$domain/conf/ssl/$domain.crt" "$USER_DATA/ssl/mail.$domain.pem"
-				if [ -e "$tmpdir/mail/$domain/conf/ssl/$domain.ca" ]; then
-					cp -f "$tmpdir/mail/$domain/conf/ssl/$domain.ca" "$USER_DATA/ssl/mail.$domain.ca"
+				if [ -e "$tmpdir/home/$user/backup/mail/$domain/conf/ssl/$domain.ca" ]; then
+					cp -f "$tmpdir/home/$user/backup/mail/$domain/conf/ssl/$domain.ca" "$USER_DATA/ssl/mail.$domain.ca"
 					echo >> "$USER_DATA/ssl/mail.$domain.pem"
 					cat "$USER_DATA/ssl/mail.$domain.ca" >> "$USER_DATA/ssl/mail.$domain.pem"
 				fi
@@ -247,6 +247,11 @@ for domain in "${domains[@]}"; do
 	fi
 done
 warn_md5_mail_accounts "$user" "${restored_domains[@]}"
+
+# Dovecot keeps using the old certificates until it is reloaded
+if [ "${#restored_domains[@]}" -gt 0 ]; then
+	$BIN/v-restart-mail
+fi
 
 #----------------------------------------------------------#
 #                       Hestia                             #

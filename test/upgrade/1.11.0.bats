@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 #
-# One-off test for the 1.11.0 Exim migration of forwarded mail to the SMTP relay.
+# One-off test for the 1.11.0 Exim migration of forwarded mail to the SMTP relay and
+# the repair of certificate renewal for online domains of suspended users.
 # Delete this file (and its entry in .github/workflows/pr-docker-bats.yml)
 # once upgrading directly from pre-1.11.0 releases is no longer supported.
 
@@ -121,4 +122,84 @@ legacy_config() {
     assert_output --partial "could not be installed"
     run diff "${workdir}/before" "${conf}"
     assert_success
+}
+
+@test "Upgrade: Renewal counter is reset for online domains of suspended users" {
+    sed -n '/^for renew_user_conf in /,/^unset renew_user_conf/p' \
+        "${HESTIA}/install/upgrade/versions/1.11.0.sh" > "${workdir}/reset.sh"
+    run grep -c . "${workdir}/reset.sh"
+    refute_output "0"
+
+    # No users: nothing to do
+    run env HESTIA="${workdir}" bash "${workdir}/reset.sh"
+    assert_success
+    refute_output
+
+    local users="${workdir}/data/users"
+    mkdir -p "${users}"/{active,suspended,empty}
+    echo "SUSPENDED='no'" > "${users}/active/user.conf"
+    echo "SUSPENDED='yes'" | tee "${users}/suspended/user.conf" > "${users}/empty/user.conf"
+    cat > "${users}/active/web.conf" <<'EOF'
+DOMAIN='online.test' LETSENCRYPT_FAIL_COUNT='31' LETSENCRYPT='yes' SUSPENDED='no' TIME='10:00:00'
+DOMAIN='offline.test' LETSENCRYPT_FAIL_COUNT='31' LETSENCRYPT='yes' SUSPENDED='yes' TIME='10:00:00'
+DOMAIN='ok.test' LETSENCRYPT_FAIL_COUNT='0' LETSENCRYPT='yes' SUSPENDED='no' TIME='10:00:00'
+DOMAIN='absent.test' LETSENCRYPT='no' SUSPENDED='no' TIME='10:00:00'
+EOF
+    cp "${users}/active/web.conf" "${workdir}/before"
+    cp "${users}/active/web.conf" "${users}/suspended/web.conf"
+    cp "${users}/active/web.conf" "${users}/suspended/mail.conf"
+    sed "/^DOMAIN='online.test'/s/'31'/'0'/" "${workdir}/before" > "${workdir}/expected"
+
+    run env HESTIA="${workdir}" bash "${workdir}/reset.sh"
+    assert_success
+    refute_output
+    run diff "${workdir}/before" "${users}/active/web.conf"
+    assert_success
+    run diff "${workdir}/expected" "${users}/suspended/web.conf"
+    assert_success
+    run diff "${workdir}/expected" "${users}/suspended/mail.conf"
+    assert_success
+    run ls "${users}/empty"
+    assert_output "user.conf"
+}
+
+@test "Upgrade: Webmail is restored for online mail domains of suspended users" {
+    sed -n '/^for renew_user_conf in /,/^unset renew_user_conf/p' \
+        "${HESTIA}/install/upgrade/versions/1.11.0.sh" > "${workdir}/reset.sh"
+    printf '#!/bin/sh\necho "$IGNORE_SUSPENDED_USER|$1|$2|$3|$4" >> "%s/calls"\nexit 1\n' "${workdir}" \
+        > "${bindir}/v-add-mail-domain-webmail"
+    chmod +x "${bindir}/v-add-mail-domain-webmail"
+
+    local users="${workdir}/data/users"
+    mkdir -p "${users}"/{active,empty,suspended}
+    echo "SUSPENDED='no'" > "${users}/active/user.conf"
+    echo "SUSPENDED='yes'" | tee "${users}/suspended/user.conf" > "${users}/empty/user.conf"
+    cat > "${users}/suspended/mail.conf" <<'EOF'
+DOMAIN='offline.test' WEBMAIL='' SSL='no' SUSPENDED='yes' TIME='10:00:00'
+DOMAIN='first.test' WEBMAIL='' SSL='no' SUSPENDED='no' TIME='10:00:00'
+DOMAIN='set.test' WEBMAIL='roundcube' SSL='no' SUSPENDED='no' TIME='10:00:00'
+DOMAIN='disabled.test' WEBMAIL='disabled' SSL='no' SUSPENDED='no' TIME='10:00:00'
+DOMAIN='absent.test' SSL='no' SUSPENDED='no' TIME='10:00:00'
+DOMAIN='second.test' WEBMAIL='' SSL='no' SUSPENDED='no' TIME='10:00:00'
+EOF
+    cp "${users}/suspended/mail.conf" "${users}/active/mail.conf"
+
+    # Without webmail on the server nothing is called
+    run env HESTIA="${workdir}" BIN="${bindir}" MAIL_SYSTEM=exim4 IMAP_SYSTEM=dovecot \
+        WEB_SYSTEM=nginx WEBMAIL_SYSTEM= bash "${workdir}/reset.sh"
+    assert_success
+    refute_output
+    run test -e "${workdir}/calls"
+    assert_failure
+
+    # A failure does not stop the upgrade, and its variables are not changed
+    run env HESTIA="${workdir}" BIN="${bindir}" MAIL_SYSTEM=exim4 IMAP_SYSTEM=dovecot \
+        WEB_SYSTEM=nginx WEBMAIL_SYSTEM=roundcube user=admin domain=before \
+        bash -c "source '${workdir}/reset.sh'; echo \"\$user \$domain [\$IGNORE_SUSPENDED_USER]\""
+    assert_success
+    assert_line "[ ! ] Webmail of first.test could not be restored"
+    assert_line "admin before []"
+    run cat "${workdir}/calls"
+    assert_output "yes|suspended|first.test||no
+yes|suspended|second.test||no"
 }

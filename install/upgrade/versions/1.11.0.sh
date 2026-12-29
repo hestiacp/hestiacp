@@ -153,6 +153,25 @@ if [ -f /etc/sudoers.d/hestiaweb ]; then
 	chmod 440 /etc/sudoers.d/hestiaweb
 fi
 
+# Certificates of online domains were not renewed while their user was suspended, and
+# after 30 failures Hestia stopped trying. Reset the counter so they are renewed again.
+# Mail domains unsuspended before their user also lost webmail, which answers the
+# challenge for the certificate. Add it again, suspended users are not rebuilt below.
+for renew_user_conf in $(grep -ls "^SUSPENDED='yes'" "$HESTIA"/data/users/*/user.conf); do
+	for renew_conf in "${renew_user_conf%/*}"/{web,mail}.conf; do
+		[ -f "$renew_conf" ] || continue
+		sed -i "/ SUSPENDED='no'/s/ LETSENCRYPT_FAIL_COUNT='[1-9][0-9]*'/ LETSENCRYPT_FAIL_COUNT='0'/" "$renew_conf"
+	done
+	if [ -n "$MAIL_SYSTEM" ] && [ -n "$IMAP_SYSTEM" ] && [ -n "$WEB_SYSTEM" ] && [ -n "$WEBMAIL_SYSTEM" ]; then
+		renew_user="$(basename "${renew_user_conf%/*}")"
+		for renew_domain in $(grep -s " SUSPENDED='no'" "${renew_user_conf%/*}/mail.conf" | grep " WEBMAIL=''" | cut -f 2 -d \'); do
+			IGNORE_SUSPENDED_USER='yes' "$BIN/v-add-mail-domain-webmail" "$renew_user" "$renew_domain" '' 'no' \
+				|| echo "[ ! ] Webmail of $renew_domain could not be restored"
+		done
+	fi
+done
+unset renew_user_conf renew_conf renew_user renew_domain
+
 # Update the www pool (phpMyAdmin, phpPgAdmin, webmail): its session folder only works
 # with the "files" session handler, so do not use another one set in the global php.ini.
 # PHP-FPM is restarted at the end of the upgrade by upgrade_restart_services

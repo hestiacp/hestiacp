@@ -27,6 +27,9 @@ check_hestia_demo_mode
 #                       Action                             #
 #----------------------------------------------------------#
 
+# Also renew the online domains of suspended users, for this script and the ones it calls
+export IGNORE_SUSPENDED_USER='yes'
+
 # Force UTF-8 so idn2 can handle non-ASCII domains
 export LC_ALL=C.UTF-8
 

@@ -5098,6 +5098,119 @@ EVIL='x'" > /tmp/backup_exclusions_unknownkey
     assert_output --regexp "SUSPENDED:[[:space:]]+yes"
 }
 
+@test "Suspend: Changes to an online web domain need IGNORE_SUSPENDED_USER" {
+    run v-unsuspend-web-domain $user $domain no
+    assert_success
+
+    ssl_dir=$(v-generate-ssl-cert "$domain" "info@$domain" US CA "Orange County" HestiaCP IT "mail.$domain" | tail -n1 | awk '{print $2}')
+    crt="$HESTIA/data/users/$user/ssl/$domain.crt"
+
+    run v-update-web-domain-ssl $user $domain "$ssl_dir" no
+    assert_failure $E_SUSPENDED
+    run v-add-web-domain-ssl-force $user $domain no
+    assert_failure $E_SUSPENDED
+    run v-add-web-domain-redirect $user $domain www.$domain 301 no
+    assert_failure $E_SUSPENDED
+    run cmp "$ssl_dir/$domain.crt" "$crt"
+    assert_failure
+
+    # The same steps as a renewal: delete the redirects, update the certificate, add them again
+    export IGNORE_SUSPENDED_USER='yes'
+    run v-add-web-domain-ssl-force $user $domain no
+    assert_success
+    run v-add-web-domain-redirect $user $domain www.$domain 301 no
+    assert_success
+    run v-delete-web-domain-redirect $user $domain no
+    assert_success
+    run v-delete-web-domain-ssl-force $user $domain no
+    assert_success
+    run v-update-web-domain-ssl $user $domain "$ssl_dir" no
+    assert_success
+    run v-add-web-domain-ssl-force $user $domain no
+    assert_success
+    run v-add-web-domain-redirect $user $domain www.$domain 301 no
+    assert_success
+
+    run cmp "$ssl_dir/$domain.crt" "$crt"
+    assert_success
+    run grep "^DOMAIN='$domain'" $HESTIA/data/users/$user/web.conf
+    assert_output --partial " SSL='yes'"
+    assert_output --partial " SSL_FORCE='yes'"
+    assert_output --partial " REDIRECT='www.$domain'"
+    assert_output --partial " REDIRECT_CODE='301'"
+
+    run v-delete-web-domain-redirect $user $domain no
+    assert_success
+    run v-delete-web-domain-ssl-force $user $domain no
+    assert_success
+    run v-suspend-web-domain $user $domain no
+    assert_success
+    rm -rf "$ssl_dir"
+}
+
+@test "Suspend: IGNORE_SUSPENDED_USER does not allow changes to a suspended domain" {
+    export IGNORE_SUSPENDED_USER='yes'
+    run v-add-letsencrypt-domain $user $domain
+    assert_failure $E_SUSPENDED
+    run v-add-letsencrypt-domain $user $domain '' yes
+    assert_failure $E_SUSPENDED
+    run v-add-web-domain-ssl-force $user $domain no
+    assert_failure $E_SUSPENDED
+}
+
+@test "Suspend: Unsuspended mail domain gets its webmail back" {
+    if [ -z "$IMAP_SYSTEM" ] || [ -z "$WEBMAIL_SYSTEM" ]; then
+        skip "No webmail client installed"
+    fi
+    webmail_conf="$HOMEDIR/$user/conf/mail/$domain/$WEB_SYSTEM.conf"
+    assert_file_not_exist "$webmail_conf"
+
+    run v-unsuspend-mail-domain $user $domain no
+    assert_success
+    assert_file_exist "$webmail_conf"
+    run grep "^DOMAIN='$domain'" $HESTIA/data/users/$user/mail.conf
+    assert_output --partial " SUSPENDED='no'"
+    refute_output --partial " WEBMAIL=''"
+
+    run v-suspend-mail-domain $user $domain no
+    assert_success
+}
+
+@test "Suspend: Renewal includes online domains of a suspended user" {
+    # Run the script in a copy of the folders it needs, with a stub that requests no certificate
+    stub=$(mktemp -d)
+    mkdir -p "$stub"/{bin,conf,log,data/users/$user/ssl}
+    ln -s "$HESTIA/func" "$HESTIA/php" "$stub/"
+    echo "ROOT_USER='$user'" > "$stub/conf/hestia.conf"
+    echo "SUSPENDED='yes'" > "$stub/data/users/$user/user.conf"
+    for type in web mail; do
+        for state in no yes; do
+            echo "DOMAIN='$type-$state.$domain' ALIAS='' LETSENCRYPT_FAIL_COUNT='3' LETSENCRYPT='yes' SUSPENDED='$state'"
+        done > "$stub/data/users/$user/$type.conf"
+    done
+    openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=web-no.$domain" \
+        -addext "subjectAltName=DNS:web-no.$domain" -keyout /dev/null \
+        -out "$stub/data/users/$user/ssl/web-no.$domain.crt" 2> /dev/null
+    cp "$stub/data/users/$user/ssl/web-no.$domain.crt" "$stub/data/users/$user/ssl/mail.mail-no.$domain.crt"
+    printf '#!/bin/sh\necho %s\n' "$user" > "$stub/bin/v-list-users"
+    printf '#!/bin/sh\necho "$IGNORE_SUSPENDED_USER $2" >> "%s/calls"\n' "$stub" > "$stub/bin/v-add-letsencrypt-domain"
+    for cmd in v-log-action v-restart-web v-restart-mail v-restart-proxy sleep; do
+        printf '#!/bin/sh\n' > "$stub/bin/$cmd"
+    done
+    sed "s|^source /etc/hestiacp/hestia.conf|HESTIA='$stub'|" "$HESTIA/bin/v-update-letsencrypt-ssl" > "$stub/bin/v-update-letsencrypt-ssl"
+    chmod +x "$stub"/bin/*
+
+    run env PATH="$stub/bin:$PATH" "$stub/bin/v-update-letsencrypt-ssl"
+    assert_success
+    run cat "$stub/calls"
+    assert_output "yes web-no.$domain
+yes mail-no.$domain"
+    run grep -h "LETSENCRYPT_FAIL_COUNT='0'" "$stub"/data/users/$user/{web,mail}.conf
+    assert_equal "${#lines[@]}" 2
+
+    rm -rf "$stub"
+}
+
 @test "Unsuspend: Unsuspend user" {
     run v-unsuspend-user $user
     assert_success

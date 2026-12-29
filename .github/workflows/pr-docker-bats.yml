@@ -11,14 +11,28 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels the run of the previous one.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
-  docker-bats-nginx-apache:
+  # The suite runs against an nginx + Apache2 install and an nginx-only install.
+  # Each one is split into groups that run in parallel, every group on its own
+  # runner, container and Hestia install.
+  docker-bats:
+    name: docker-bats-${{ matrix.variant }} (${{ matrix.group }})
     runs-on: ubuntu-26.04
     timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [nginx-apache, nginx]
+        group: [main, restore, apps]
     env:
-      INSTALL_APACHE_ARGS: "--apache yes"
+      INSTALL_APACHE_ARGS: "--apache ${{ matrix.variant == 'nginx-apache' && 'yes' || 'no' }}"
 
-    steps: &bats-steps
+    steps:
       - name: Checkout
         uses: actions/checkout@v7
         with:
@@ -142,38 +156,55 @@ jobs:
             # test/restore.bats expects the domain of its test backups to
             # resolve locally
             grep -q "test.hestia.com" /etc/hosts || echo "127.0.0.1 test.hestia.com" >> /etc/hosts
+
+            # Backups and restores send an email. Exim delivers it in a
+            # background process that inherits the output of bats, so bats does
+            # not exit until the delivery times out. Leave the emails in the
+            # queue instead.
+            sed -i "1i queue_only = true" /etc/exim4/exim4.conf.template
+            systemctl restart exim4
+            exim4 -bP queue_only | grep -x queue_only
           '
 
-      # One step per group, so the job shows how long each group takes; --timing
-      # adds the duration of each test. The groups share one container and run in
-      # this order. A failing group does not stop the groups after it.
-      - name: "BATS: unit"
-        if: ${{ !cancelled() && steps.prepare-bats.outcome == 'success' }}
-        run: docker exec hestia-ci bash -lc 'cd /hestiacp-git && bats --timing test/mysql_grants.bats test/pgsql_import.bats test/scheduled_restarts.bats'
-
+      # One step per set of test files, so the job shows how long each one takes;
+      # --timing adds the duration of each test. The steps of a group share one
+      # container and run in this order. A failing step does not stop the steps
+      # after it. Keep the groups balanced: the slowest one sets the total time.
       - name: "BATS: main"
-        if: ${{ !cancelled() && steps.prepare-bats.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.group == 'main' && steps.prepare-bats.outcome == 'success' }}
         run: docker exec hestia-ci bash -lc 'cd /hestiacp-git && bats --timing test/test.bats'
 
-      - name: "BATS: IPv6"
-        if: ${{ !cancelled() && steps.prepare-bats.outcome == 'success' }}
-        run: docker exec hestia-ci bash -lc 'cd /hestiacp-git && bats --timing test/ipv6.bats'
-
-      - name: "BATS: web apps"
-        if: ${{ !cancelled() && steps.prepare-bats.outcome == 'success' }}
-        run: docker exec hestia-ci bash -lc 'cd /hestiacp-git && bats --timing test/apps.bats'
-
-      - name: "BATS: upgrade"
-        if: ${{ !cancelled() && steps.prepare-bats.outcome == 'success' }}
-        run: docker exec hestia-ci bash -lc 'cd /hestiacp-git && bats --timing test/upgrade/1.10.6.bats test/upgrade/1.10.7.bats test/upgrade/1.11.0.bats'
-
       - name: "BATS: restore"
-        if: ${{ !cancelled() && steps.prepare-bats.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.group == 'restore' && steps.prepare-bats.outcome == 'success' }}
         run: docker exec hestia-ci bash -lc 'cd /hestiacp-git && bats --timing test/restore.bats'
 
+      - name: "BATS: similar domains"
+        if: ${{ !cancelled() && matrix.group == 'restore' && steps.prepare-bats.outcome == 'success' }}
+        run: docker exec hestia-ci bash -lc 'cd /hestiacp-git && bats --timing test/similar_domains.bats'
+
+      - name: "BATS: IPv6"
+        if: ${{ !cancelled() && matrix.group == 'restore' && steps.prepare-bats.outcome == 'success' }}
+        run: docker exec hestia-ci bash -lc 'cd /hestiacp-git && bats --timing test/ipv6.bats'
+
+      - name: "BATS: unit"
+        if: ${{ !cancelled() && matrix.group == 'restore' && steps.prepare-bats.outcome == 'success' }}
+        run: docker exec hestia-ci bash -lc 'cd /hestiacp-git && bats --timing test/mysql_grants.bats test/pgsql_import.bats test/scheduled_restarts.bats'
+
+      - name: "BATS: upgrade"
+        if: ${{ !cancelled() && matrix.group == 'restore' && steps.prepare-bats.outcome == 'success' }}
+        run: docker exec hestia-ci bash -lc 'cd /hestiacp-git && bats --timing test/upgrade/1.10.6.bats test/upgrade/1.10.7.bats test/upgrade/1.11.0.bats'
+
       - name: "BATS: checks"
-        if: ${{ !cancelled() && steps.prepare-bats.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.group == 'restore' && steps.prepare-bats.outcome == 'success' }}
         run: docker exec hestia-ci bash -lc 'cd /hestiacp-git && bats --timing test/checks.bats'
+
+      - name: "BATS: web apps"
+        if: ${{ !cancelled() && matrix.group == 'apps' && steps.prepare-bats.outcome == 'success' }}
+        run: docker exec hestia-ci bash -lc 'cd /hestiacp-git && bats --timing test/apps.bats'
+
+      - name: "BATS: web domains"
+        if: ${{ !cancelled() && matrix.group == 'apps' && steps.prepare-bats.outcome == 'success' }}
+        run: docker exec hestia-ci bash -lc 'cd /hestiacp-git && bats --timing test/web_domains.bats'
 
       - name: Collect logs on failure
         if: failure()
@@ -200,11 +231,25 @@ jobs:
           docker rm -f hestia-ci || true
           docker network rm hestia-ci-net || true
 
-  # Same suite against an nginx-only install (no Apache2). Runs in parallel
-  # with the nginx + Apache2 job on its own runner and container.
-  docker-bats-nginx:
+  # The ruleset of main requires checks with these two names. They pass only when
+  # every group of both installs passed. always() is needed: a skipped job counts
+  # as passed.
+  docker-bats-nginx-apache:
+    needs: docker-bats
+    if: ${{ always() }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 120
-    env:
-      INSTALL_APACHE_ARGS: "--apache no"
-    steps: *bats-steps
+    timeout-minutes: 5
+    steps: &result-steps
+      - name: Check the result of all groups
+        env:
+          RESULT: ${{ needs.docker-bats.result }}
+        run: |
+          echo "docker-bats: ${RESULT}"
+          [ "${RESULT}" = "success" ]
+
+  docker-bats-nginx:
+    needs: docker-bats
+    if: ${{ always() }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps: *result-steps

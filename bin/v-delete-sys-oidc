@@ -1,0 +1,44 @@
+#!/bin/bash
+# info: delete OpenID Connect login from the Control Panel
+# options: none
+#
+# example: v-delete-sys-oidc
+#
+# This function removes the OpenID Connect login and the stored client secret.
+# The password login is enabled again.
+
+#----------------------------------------------------------#
+#                Variables & Functions                     #
+#----------------------------------------------------------#
+
+# Includes
+# shellcheck source=/etc/hestiacp/hestia.conf
+source /etc/hestiacp/hestia.conf
+# shellcheck source=/usr/local/hestia/func/main.sh
+source $HESTIA/func/main.sh
+# load config file
+source_conf "$HESTIA/conf/hestia.conf"
+
+#----------------------------------------------------------#
+#                    Verifications                         #
+#----------------------------------------------------------#
+
+# Perform verification if read-only mode is enabled
+check_hestia_demo_mode
+
+#----------------------------------------------------------#
+#                       Action                             #
+#----------------------------------------------------------#
+
+sed -i "/^OIDC_[A-Z_]*=/d" "$HESTIA/conf/hestia.conf"
+rm -f "$HESTIA/conf/oidc.secret"
+
+#----------------------------------------------------------#
+#                       Hestia                             #
+#----------------------------------------------------------#
+
+# Logging
+$BIN/v-log-action "system" "Info" "Security" "OpenID Connect login disabled."
+log_event "$OK" "$ARGUMENTS"
+
+exit

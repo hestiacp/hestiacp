@@ -1,0 +1,123 @@
+#!/bin/bash
+# info: add OpenID Connect login to the Control Panel
+# options: ISSUER CLIENT_ID [CLIENT_SECRET] [NAME] [USERNAME_CLAIM] [ADMIN_GROUP] [GROUPS_CLAIM]
+#
+# example: v-add-sys-oidc https://id.example.com/realms/hosting hestia /tmp/tmp.Ws2nV9kQ3a 'Example ID'
+#
+# This function adds a "Log in with NAME" button to the login page. The provider
+# is found with OpenID Connect discovery, the redirect URI to register at the
+# provider is https://<hostname>:<port>/login/oidc/. The value of USERNAME_CLAIM
+# (default preferred_username) must be the name of an existing user, users are
+# not created. If ADMIN_GROUP is set, users with the admin role can only log in
+# if GROUPS_CLAIM (default groups) contains this group. The login with the
+# provider replaces password and 2FA, the password login keeps working unless
+# OIDC_PASSWORD_LOGIN is set to no. CLIENT_SECRET can be a file in /tmp, like
+# passwords, it is stored readable for root only. Leave it empty ('') for a
+# public client, without the argument the stored secret is kept. Run the
+# command again after the provider changed its endpoints.
+
+#----------------------------------------------------------#
+#                Variables & Functions                     #
+#----------------------------------------------------------#
+
+# Argument definition
+issuer=$1
+client_id=$2
+password=$3
+HIDE=3
+name=${4-OpenID Connect}
+username_claim=${5-preferred_username}
+admin_group=$6
+groups_claim=${7-groups}
+
+# Includes
+# shellcheck source=/etc/hestiacp/hestia.conf
+source /etc/hestiacp/hestia.conf
+# shellcheck source=/usr/local/hestia/func/main.sh
+source $HESTIA/func/main.sh
+# load config file
+source_conf "$HESTIA/conf/hestia.conf"
+
+is_oidc_url_valid() {
+	# URL characters without quotes, backslash, "&" and "|" (used by change_sys_value)
+	local re='^https?://[]A-Za-z0-9._~:/?#@!$()*+,;=%[-]+$'
+	if ! [[ "$1" =~ $re ]]; then
+		check_result "$E_INVALID" "invalid $2 :: $1"
+	fi
+}
+
+is_oidc_value_valid() {
+	local re='^[-[:alnum:] ._:@/+=()]{1,'"$3"'}$'
+	if ! [[ "$1" =~ $re ]]; then
+		check_result "$E_INVALID" "invalid $2 :: $1"
+	fi
+}
+
+#----------------------------------------------------------#
+#                    Verifications                         #
+#----------------------------------------------------------#
+
+check_args '2' "$#" 'ISSUER CLIENT_ID [CLIENT_SECRET] [NAME] [USERNAME_CLAIM] [ADMIN_GROUP] [GROUPS_CLAIM]'
+is_password_valid
+client_secret=$password
+secret_given=$(($# >= 3))
+is_oidc_url_valid "$issuer" 'issuer'
+is_oidc_value_valid "$client_id" 'client id' 255
+is_oidc_value_valid "$name" 'name' 50
+is_oidc_value_valid "$username_claim" 'username claim' 100
+is_oidc_value_valid "$groups_claim" 'groups claim' 100
+if [ -n "$admin_group" ]; then
+	is_oidc_value_valid "$admin_group" 'admin group' 255
+fi
+if [[ "$client_secret" == *$'\n'* ]]; then
+	check_result "$E_INVALID" "invalid client secret"
+fi
+
+# Perform verification if read-only mode is enabled
+check_hestia_demo_mode
+
+# Find the endpoints of the provider
+endpoints=$("$HESTIA_PHP" "$HESTIA/func/internal/oidc.php" discover "$issuer")
+check_result "$?" "OpenID Connect discovery failed: ${endpoints#Error: }" "$E_CONNECT"
+IFS=$'\t' read -r authorization_endpoint token_endpoint jwks_uri token_auth_method <<< "$endpoints"
+is_oidc_url_valid "$authorization_endpoint" 'authorization endpoint'
+is_oidc_url_valid "$token_endpoint" 'token endpoint'
+is_oidc_url_valid "$jwks_uri" 'JWKS URI'
+
+#----------------------------------------------------------#
+#                       Action                             #
+#----------------------------------------------------------#
+
+# The client secret is only readable for root, the login is checked by v-check-user-oidc.
+# Without the CLIENT_SECRET argument the stored secret is kept.
+if [ "$secret_given" -eq 1 ] || [ ! -f "$HESTIA/conf/oidc.secret" ]; then
+	install -m 600 -o root -g root /dev/null "$HESTIA/conf/oidc.secret"
+	printf '%s' "$client_secret" > "$HESTIA/conf/oidc.secret"
+fi
+
+change_sys_value 'OIDC_ISSUER' "$issuer"
+change_sys_value 'OIDC_CLIENT_ID' "$client_id"
+change_sys_value 'OIDC_NAME' "$name"
+change_sys_value 'OIDC_USERNAME_CLAIM' "$username_claim"
+change_sys_value 'OIDC_GROUPS_CLAIM' "$groups_claim"
+change_sys_value 'OIDC_ADMIN_GROUP' "$admin_group"
+change_sys_value 'OIDC_AUTHORIZATION_ENDPOINT' "$authorization_endpoint"
+change_sys_value 'OIDC_TOKEN_ENDPOINT' "$token_endpoint"
+change_sys_value 'OIDC_TOKEN_AUTH_METHOD' "$token_auth_method"
+change_sys_value 'OIDC_JWKS_URI' "$jwks_uri"
+if [ -z "$OIDC_SCOPE" ]; then
+	change_sys_value 'OIDC_SCOPE' 'openid profile'
+fi
+if [ -z "$OIDC_PASSWORD_LOGIN" ]; then
+	change_sys_value 'OIDC_PASSWORD_LOGIN' 'yes'
+fi
+
+#----------------------------------------------------------#
+#                       Hestia                             #
+#----------------------------------------------------------#
+
+# Logging
+$BIN/v-log-action "system" "Info" "Security" "OpenID Connect login enabled (Issuer: $issuer, Client: $client_id)."
+log_event "$OK" "$ARGUMENTS"
+
+exit

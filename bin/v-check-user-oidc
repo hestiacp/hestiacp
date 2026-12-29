@@ -1,0 +1,104 @@
+#!/bin/bash
+# info: check an OpenID Connect login
+# options: REQUEST_FILE [IP]
+#
+# example: v-check-user-oidc /tmp/php8a6bF2 203.0.113.10
+#
+# This function completes a login with the OpenID Connect provider configured
+# with v-add-sys-oidc and prints the user. It is used by the Control Panel, the
+# authorization code, PKCE verifier, nonce and redirect URI are passed in a
+# temporary JSON file. The code is exchanged with the client secret, the
+# signature and the claims of the ID token are verified.
+
+#----------------------------------------------------------#
+#                Variables & Functions                     #
+#----------------------------------------------------------#
+
+# Argument definition
+request_file=$1
+ip46=${2-127.0.0.1}
+
+# Includes
+# shellcheck source=/etc/hestiacp/hestia.conf
+source /etc/hestiacp/hestia.conf
+# shellcheck source=/usr/local/hestia/func/main.sh
+source $HESTIA/func/main.sh
+# load config file
+source_conf "$HESTIA/conf/hestia.conf"
+
+# Set from the ID token, not from the environment
+user=""
+
+time_n_date=$(date +'%T %F')
+time=$(echo "$time_n_date" | cut -f 1 -d \ )
+date=$(echo "$time_n_date" | cut -f 2 -d \ )
+
+# Log a failed login attempt (picked up by fail2ban) and exit
+oidc_login_failed() {
+	local reason="${1:-authentication failed}"
+	reason="${reason//[^[:alnum:] ._:()-]/}"
+	echo "Error: $reason"
+	echo "$date $time ${user:-unknown} $ip46 failed to login (oidc: ${reason:0:100})" >> $HESTIA/log/auth.log
+	exit "$E_PASSWORD"
+}
+
+#----------------------------------------------------------#
+#                    Verifications                         #
+#----------------------------------------------------------#
+
+check_args '1' "$#" 'REQUEST_FILE [IP]'
+is_format_valid 'ip46'
+if [ -z "$OIDC_ISSUER" ] || [ -z "$OIDC_TOKEN_ENDPOINT" ] || [ -z "$OIDC_JWKS_URI" ]; then
+	check_result "$E_DISABLED" "OpenID Connect login is not enabled"
+fi
+if ! is_secret_file "$request_file"; then
+	check_result "$E_INVALID" "Invalid request file"
+fi
+
+#----------------------------------------------------------#
+#                       Action                             #
+#----------------------------------------------------------#
+
+# Exchange the code and verify the ID token
+result=$("$HESTIA_PHP" "$HESTIA/func/internal/oidc.php" login "$request_file" \
+	"$HESTIA/conf/oidc.secret" "$OIDC_ISSUER" "$OIDC_CLIENT_ID" "$OIDC_TOKEN_ENDPOINT" \
+	"$OIDC_TOKEN_AUTH_METHOD" "$OIDC_JWKS_URI" "${OIDC_USERNAME_CLAIM:-preferred_username}" \
+	"${OIDC_GROUPS_CLAIM:-groups}" "$OIDC_ADMIN_GROUP")
+if [ $? -ne 0 ]; then
+	oidc_login_failed "${result#Error: }"
+fi
+IFS=$'\t' read -r user admin_group_member <<< "$result"
+
+# Only existing users can log in, users are not created
+if ! [[ "$user" =~ ^[[:alnum:]][-|\.|_[:alnum:]]{0,28}[[:alnum:]]$ ]] \
+	|| [ ! -f "$HESTIA/data/users/$user/user.conf" ]; then
+	oidc_login_failed "unknown user"
+fi
+USER_DATA="$HESTIA/data/users/$user"
+
+# Administrators need the admin group of the provider, if one is set
+if [ -n "$OIDC_ADMIN_GROUP" ] && [ "$(get_user_value '$ROLE')" = 'admin' ] \
+	&& [ "$admin_group_member" != 'yes' ]; then
+	oidc_login_failed "the user is not in the admin group"
+fi
+
+# Suspended users can't log in, like with a password: v-suspend-user locks the
+# password, unless POLICY_USER_VIEW_SUSPENDED allows them to view their account.
+shadow=$(grep "^$user:" /etc/shadow | cut -f 2 -d :)
+if [[ "$shadow" == '!'* ]] \
+	|| { grep -q "SUSPENDED='yes'" "$USER_DATA/user.conf" && [ "$POLICY_USER_VIEW_SUSPENDED" != 'yes' ]; }; then
+	echo "Error: Account has been suspended"
+	echo "$date $time $user $ip46 has been suspended" >> $HESTIA/log/auth.log
+	exit "$E_SUSPENDED"
+fi
+
+#----------------------------------------------------------#
+#                       Hestia                             #
+#----------------------------------------------------------#
+
+# Logging
+echo "$date $time $user $ip46 successfully logged in (oidc)" >> $HESTIA/log/auth.log
+
+echo "$user"
+
+exit

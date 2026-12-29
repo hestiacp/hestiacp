@@ -63,6 +63,18 @@ v-delete-web-domain-allow-users user domain.tld
 
 In Hestia 1.3, we have made it possible to give another user Administrator access. In 1.4, we have given system administrators the option to limit access to the main **System Administrator** account to improve security.
 
+## Can I log in with an OpenID Connect provider?
+
+Yes. Register a confidential client with the authorization code flow at your provider (for example Keycloak, authentik or Microsoft Entra ID), with the redirect URI `https://<hostname>:<port>/login/oidc/`, and run:
+
+```bash
+v-add-sys-oidc https://id.example.com/realms/hosting hestia /tmp/tmp.Ws2nV9kQ3a 'Example ID'
+```
+
+The third argument is the client secret, or a file in `/tmp` that contains it. The login page then shows a **Log in with Example ID** button. The value of the `preferred_username` claim must be the name of an existing user, users are not created. With a fifth argument, for example `hestia-admins`, users with the administrator role can only log in if the `groups` claim of the provider contains this group. Suspended users, disabled logins and the IP allow list work as with the password.
+
+The provider replaces the password and the two-factor authentication of Hestia, so require two-factor authentication at the provider. To offer only the login with the provider, run `v-change-sys-config-value OIDC_PASSWORD_LOGIN no`. If the provider is not available, enable the password login again with `v-change-sys-config-value OIDC_PASSWORD_LOGIN yes` or remove the provider with `v-delete-sys-oidc`.
+
 ## My server IP has changed, what do I need to do?
 
 When a server IP changes, you need to run the following command, which will rebuild all config files:

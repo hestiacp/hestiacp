@@ -31,4 +31,5 @@
 		</button>
 		<?php require $_SERVER["HESTIA"] . "/web/templates/includes/login-passkey.php"; ?>
 	</form>
+	<?php require $_SERVER["HESTIA"] . "/web/templates/includes/login-oidc.php"; ?>
 </div>

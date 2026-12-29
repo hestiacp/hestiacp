@@ -222,6 +222,26 @@ function validate_mail_account_path() {
     fi
 }
 
+# Print the files of a mail domain that hold its accounts, in any order of the lines
+function mail_domain_account_files() {
+    local file
+    for file in passwd accounts aliases fwd_only limits; do
+        echo "[$file]"
+        LC_ALL=C sort "$HOMEDIR/$1/conf/mail/$2/$file"
+    done
+}
+
+function validate_mail_domain_offline() {
+    local domain=$1
+    local system
+
+    assert_link_not_exist "/etc/exim4/domains/$domain"
+    for system in $WEB_SYSTEM $PROXY_SYSTEM; do
+        assert_link_not_exist "/etc/$system/conf.d/domains/$WEBMAIL_ALIAS.$domain.conf"
+        assert_link_not_exist "/etc/$system/conf.d/domains/$WEBMAIL_ALIAS.$domain.ssl.conf"
+    done
+}
+
 function validate_webmail_domain() {
     local user=$1
     local domain=$2
@@ -3633,6 +3653,75 @@ function delete_http3_firewall_rules() {
 
 @test "MAIL: Rebuild mail domain" {
     run v-rebuild-mail-domains $user
+    assert_success
+    refute_output
+}
+
+@test "MAIL: Add domain with accounts to suspend and rebuild" {
+    run v-add-mail-domain $user "rebuild-$domain"
+    assert_success
+    refute_output
+
+    for account in first second; do
+        run v-add-mail-account $user "rebuild-$domain" $account "$userpass2"
+        assert_success
+        run v-add-mail-account-alias $user "rebuild-$domain" $account "$account-alias"
+        assert_success
+        run v-add-mail-account-forward $user "rebuild-$domain" $account "$account@example.com"
+        assert_success
+    done
+    run v-add-mail-account-fwd-only $user "rebuild-$domain" second
+    assert_success
+    run v-change-mail-account-rate-limit $user "rebuild-$domain" second 10
+    assert_success
+    run v-add-mail-domain-catchall $user "rebuild-$domain" "first@rebuild-$domain"
+    assert_success
+}
+
+@test "MAIL: Rebuild suspended mail domain keeps its accounts" {
+    local before="$(mail_domain_account_files $user "rebuild-$domain")"
+    assert_file_contains "$HOMEDIR/$user/conf/mail/rebuild-$domain/passwd" "^second:{"
+
+    run v-suspend-mail-domain $user "rebuild-$domain"
+    assert_success
+    validate_mail_domain_offline "rebuild-$domain"
+
+    run v-rebuild-mail-domains $user
+    assert_success
+    validate_mail_domain_offline "rebuild-$domain"
+    assert_equal "$(mail_domain_account_files $user "rebuild-$domain")" "$before"
+
+    run v-unsuspend-mail-domain $user "rebuild-$domain"
+    assert_success
+    assert_link_exist "/etc/exim4/domains/rebuild-$domain"
+    assert_equal "$(mail_domain_account_files $user "rebuild-$domain")" "$before"
+}
+
+@test "MAIL: Rebuild mail domain keeps a suspended account" {
+    local before="$(mail_domain_account_files $user "rebuild-$domain")"
+
+    run v-suspend-mail-account $user "rebuild-$domain" second
+    assert_success
+
+    run v-rebuild-mail-domain $user "rebuild-$domain"
+    assert_success
+    refute_output
+
+    assert_file_contains "$HOMEDIR/$user/conf/mail/rebuild-$domain/passwd" "^second:SUSPENDED:"
+    assert_file_contains "$HOMEDIR/$user/conf/mail/rebuild-$domain/passwd" "^first:{"
+    # Only the password differs
+    assert_equal "$(mail_domain_account_files $user "rebuild-$domain" | grep -v '^second:SUSPENDED:')" \
+        "$(echo "$before" | grep -v '^second:{')"
+    run get_object_value 'mail' 'DOMAIN' "rebuild-$domain" '$ACCOUNTS'
+    assert_output '2'
+
+    run v-unsuspend-mail-account $user "rebuild-$domain" second
+    assert_success
+    assert_equal "$(mail_domain_account_files $user "rebuild-$domain")" "$before"
+}
+
+@test "MAIL: Delete domain with rebuilt accounts" {
+    run v-delete-mail-domain $user "rebuild-$domain"
     assert_success
     refute_output
 }

@@ -780,11 +780,14 @@ rebuild_mail_domain_conf() {
 		fi
 	fi
 
-	# Rebuild domain accounts
+	# Rebuild domain accounts, also the suspended ones: unsuspending only restores
+	# the link of the domain or the password of the account
 	accs=0
 	dom_disk=0
+	# Every account overwrites $SUSPENDED
+	local domain_suspended="$SUSPENDED"
 	if [ -e "$USER_DATA/mail/$domain.conf" ]; then
-		accounts=$(search_objects "mail/$domain" 'SUSPENDED' "no" 'ACCOUNT')
+		accounts=$(search_objects "mail/$domain" 'SUSPENDED' "*" 'ACCOUNT')
 	else
 		accounts=''
 	fi
@@ -792,8 +795,10 @@ rebuild_mail_domain_conf() {
 		((++accs))
 		object=$(grep "ACCOUNT='$account'" $USER_DATA/mail/$domain.conf)
 		FWD_ONLY='no'
+		RATE_LIMIT=''
 		parse_object_kv_list "$object"
-		if [ "$SUSPENDED" = 'yes' ]; then
+		# A suspended domain is offline and keeps the passwords
+		if [ "$SUSPENDED" = 'yes' ] && [ "$domain_suspended" != 'yes' ]; then
 			MD5='SUSPENDED'
 		fi
 
@@ -863,7 +868,7 @@ rebuild_mail_domain_conf() {
 	fi
 
 	dom_disk=0
-	for account in $(search_objects "mail/$domain" 'SUSPENDED' "no" 'ACCOUNT'); do
+	for account in $(search_objects "mail/$domain" 'SUSPENDED' "*" 'ACCOUNT'); do
 		home_dir=$HOMEDIR/$user/mail/$domain/$account
 		if [ -e "$home_dir" ]; then
 			udisk=$(nice -n 19 du -shm $home_dir | cut -f 1)

@@ -282,7 +282,7 @@ function authenticate_user($user, $password, $twofa = "") {
 				}
 
 				// Start the session and redirect request to control panel interface
-				header("Location: " . start_user_session($data, $ip, $_POST["token"]));
+				header("Location: " . start_user_session($data, $ip, $_POST["token"], true));
 				exit();
 			}
 		}

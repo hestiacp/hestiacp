@@ -54,9 +54,10 @@ function is_login_allowed($user, $user_data, $ip, $session_id) {
  * @param array $data the user from v-list-user json
  * @param string $ip IP address of the client
  * @param string $session_id session id written to the auth log
+ * @param bool $authlog whether to also log the successful login to the system auth.log
  * @return string
  */
-function start_user_session($data, $ip, $session_id) {
+function start_user_session($data, $ip, $session_id, $authlog = false) {
 	// Define session user
 	$user = key($data);
 	$_SESSION["user"] = $user;
@@ -71,7 +72,8 @@ function start_user_session($data, $ip, $session_id) {
 			" success " .
 			quoteshellarg($session_id) .
 			" " .
-			quoteshellarg($_SERVER["HTTP_USER_AGENT"] ?? ""),
+			quoteshellarg($_SERVER["HTTP_USER_AGENT"] ?? "") .
+			($authlog ? " yes" : ""),
 		$output,
 		$return_var,
 	);

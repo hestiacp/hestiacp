@@ -41,10 +41,13 @@ All notable changes to this project will be documented in this file.
 - Renew the Let's Encrypt certificates of web and mail domains that are online while their user is suspended, and restore webmail when such a mail domain is unsuspended. The upgrade resets the failure counter of these domains and restores missing webmail, so renewals that had stopped are tried again
 - Restore the phpMyAdmin access restriction (`PMA_RESTRICT_ACCESS`) in `v-add-sys-pma-sso`. Disabling and enabling Single Sign-On again, as upgrades do, removed the restriction while it was still shown as enabled
 - Send mail forwarded by mail accounts and catchalls through the SMTP relay. It was always delivered directly, even with a global or per-domain relay. The relay of the domain that forwards the mail is used, and on Exim 4.95 or newer the envelope sender is rewritten (SRS) as for direct delivery. The upgrade updates existing Exim configurations, unless these parts were customized #6107
+- Keep the mailboxes of suspended mail domains, and the aliases and forwards of suspended mail accounts, when a mail domain is rebuilt. They were missing after unsuspending until the next rebuild, so logins failed and mail was rejected. A rebuild also no longer gives a mail account without its own rate limit the limit of the account before it
+- Save the rate limit of a mail account on new installations. It was only written to the Exim configuration, so the next rebuild replaced it with the limit of the domain or the server
 - Match domain names literally. A dot matched any character, so deleting, renaming or moving `a.b.com` also removed or changed `a-b.com` of the same user, excluding `a-b.com` from backups also excluded `a.b.com`, and settings of the wrong domain could be read
 - Don't store a trailing slash in custom document and PHP roots, and remove it from existing values when generating the PHP-FPM pool. Custom document roots with a PHP root produced paths like `public_html//tmp` and `public_html/:` #6185
 - Set mode 440 on `/etc/sudoers.d/hestiaweb` when upgrading. The 1.9.0 upgrade could leave it at 0644, so `visudo -c` reported bad permissions
 - Log the missing names in the activity log. The HTTP auth user, the removed backup host and the domains restored with restic were left blank, changing DNSSEC was logged as a new SOA expiration date, and a full restic restore was logged as a restored mail domain
+- Restore mail domains with a Let's Encrypt certificate from restic backups. A link in their configuration made the restore of the domain, or of the whole user, fail. The CA certificate is now restored too, so mail clients and webmail can verify the certificate again, and Dovecot is reloaded to use it #6242
 
 ## [1.10.11] - Service Release
 

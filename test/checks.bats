@@ -575,3 +575,32 @@ last' "comment"
     assert_equal "${CONF_C-unset}" 'unset'
     assert_equal "$CONF_D" 'with spaces'
 }
+
+@test "restic_check_staged_tree drops the Let's Encrypt link of a mail domain" {
+    conf="$BATS_TEST_TMPDIR/home/user/backup/mail/example.com/conf"
+    mkdir -p "$conf"
+    echo 'location' > "$conf/nginx.conf_letsencrypt"
+    ln -s /home/user/conf/mail/example.com/nginx.conf_letsencrypt "$conf/nginx.ssl.conf_letsencrypt"
+    run restic_check_staged_tree "$BATS_TEST_TMPDIR" "home/user/backup/mail/example.com"
+    assert_success
+    assert [ ! -L "$conf/nginx.ssl.conf_letsencrypt" ]
+    assert_file_exist "$conf/nginx.conf_letsencrypt"
+}
+
+@test "restic_check_staged_tree refuses other links" {
+    conf="$BATS_TEST_TMPDIR/home/user/backup/mail/example.com/conf"
+    mkdir -p "$conf"
+    ln -s /etc/shadow "$conf/passwd"
+    run restic_check_staged_tree "$BATS_TEST_TMPDIR" "home/user/backup/mail/example.com"
+    assert_failure $E_FORBIDEN
+    assert_output --partial 'conf/passwd is not a regular file or directory'
+}
+
+@test "restic_check_staged_tree refuses a linked parent folder" {
+    mkdir -p "$BATS_TEST_TMPDIR/home/user/backup" "$BATS_TEST_TMPDIR/outside/example.com"
+    ln -s /nonexistent "$BATS_TEST_TMPDIR/outside/example.com/nginx.ssl.conf_letsencrypt"
+    ln -s "$BATS_TEST_TMPDIR/outside" "$BATS_TEST_TMPDIR/home/user/backup/mail"
+    run restic_check_staged_tree "$BATS_TEST_TMPDIR" "home/user/backup/mail/example.com"
+    assert_failure $E_FORBIDEN
+    assert [ -L "$BATS_TEST_TMPDIR/outside/example.com/nginx.ssl.conf_letsencrypt" ]
+}

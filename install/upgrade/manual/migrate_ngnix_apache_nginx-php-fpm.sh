@@ -12,6 +12,8 @@
 source /etc/hestiacp/hestia.conf
 # shellcheck source=/usr/local/hestia/func/main.sh
 source $HESTIA/func/main.sh
+# shellcheck source=/usr/local/hestia/func/domain.sh
+source $HESTIA/func/domain.sh
 # shellcheck source=/usr/local/hestia/conf/hestia.conf
 source $HESTIA/conf/hestia.conf
 
@@ -59,6 +61,17 @@ echo "WEB_SYSTEM='nginx'" >> $HESTIA/conf/defaults/hestia.conf
 
 rm $HESTIA/conf/defaults/hestia.conf
 cp $HESTIA/conf/hestia.conf $HESTIA/conf/defaults/hestia.conf
+
+# Replace the per-IP configs, they still proxy unknown hosts to Apache
+for ip in $($BIN/v-list-sys-ips plain | cut -f1); do
+	web_ip="$ip"
+	[[ "$ip" == *:* ]] && web_ip="[$ip]"
+	web_conf="/etc/nginx/conf.d/$ip.conf"
+	cp -f $HESTIA_INSTALL_DIR/nginx/unassigned.inc "$web_conf"
+	sed -i "s/directIP/$web_ip/g" "$web_conf"
+	process_http2_directive "$web_conf"
+	process_quic_reuseport_ip "$web_conf"
+done
 
 # Rebuild web config
 

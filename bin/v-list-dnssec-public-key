@@ -75,7 +75,7 @@ plain_list() {
 #                       Action                             #
 #----------------------------------------------------------#
 
-parse_object_kv_list $(grep "DOMAIN='$domain'" $USER_DATA/dns.conf)
+parse_object_kv_list $(grep -F "DOMAIN='$domain'" $USER_DATA/dns.conf)
 
 if [ -n "$KEY" ]; then
 	record=$(cat "/var/cache/bind/K$domain_idn.+013+$KEY.key" | grep DNSKEY)

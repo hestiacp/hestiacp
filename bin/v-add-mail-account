@@ -68,17 +68,27 @@ check_hestia_demo_mode
 
 # Generating hashed password
 
-if [ -n "$(doveadm pw -l | grep BLF-CRYPT)" ]; then
-	set +H # disable ! style history substitution
-	md5="$(doveadm pw -s BLF-CRYPT -p "$password")"
-elif [ -n "$(doveadm pw -l | grep ARGON2ID)" ]; then
-	# Fall back on Argon2id if bcrypt is not available
+# bcrypt (cost 10) with the PHP of Hestia, which Dovecot checks as BLF-CRYPT. Also
+# without Dovecot: Exim still needs the account. The password goes in on STDIN,
+# not on the command line of doveadm pw -p where ps shows it.
+md5=''
+if ! command -v doveadm > /dev/null || doveadm pw -l | grep -qw 'BLF-CRYPT'; then
+	md5="$($BIN/v-generate-password-hash bcrypt 10 <<< "$password" 2> /dev/null)"
+	[ -z "$md5" ] || md5="{BLF-CRYPT}$md5"
+fi
+# Argon2id when bcrypt is not available or can't take the password (over 72 bytes)
+if [ -z "$md5" ] && command -v doveadm > /dev/null && doveadm pw -l | grep -qw 'ARGON2ID'; then
 	set +H # disable ! style history substitution
 	md5="$(doveadm pw -s ARGON2ID -p "$password")"
-else
-	# Fall back on MD5 if neither bcrypt nor argon2id is available
-	salt=$(generate_password "$PW_MATRIX" "8")
-	md5="{MD5}$($BIN/v-generate-password-hash md5 $salt <<< $password)"
+fi
+if [ -z "$md5" ]; then
+	if [ "$(
+		LC_ALL=C
+		echo "${#password}"
+	)" -gt 72 ]; then
+		check_result "$E_NOTEXIST" "Unable to create a secure password hash: use a password of at most 72 bytes"
+	fi
+	check_result "$E_NOTEXIST" "Unable to create a secure password hash"
 fi
 # Create mail account folder (mailbox)
 # Done before the account is added anywhere, so a failure leaves nothing behind.

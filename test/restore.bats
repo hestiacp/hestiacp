@@ -638,6 +638,57 @@ function validate_web_domain() {
     assert_equal "$(get_object_value 'web' 'DOMAIN' "$domain" '$SSL_KEY_ALGO')" 'ecdsa-384'
 }
 
+@test "Restore[5]: Hestia backup warns about mailboxes with an MD5 password" {
+    local domain="md5-password.hestia.com"
+    local hash='$1$Ab3dEf9h$bzr9YWDGFWDVEJ4yFWGLK0'
+    local account archive_name
+
+    run v-add-mail-domain $userbk $domain
+    assert_success
+    for account in old crypt imported suspended bcrypt; do
+        run v-add-mail-account $userbk $domain $account t3st-p4ssw0rd
+        assert_success
+    done
+
+    USER_DATA=$HESTIA/data/users/$userbk
+    update_object_value "mail/$domain" 'ACCOUNT' 'old' '$MD5' "{MD5}$hash"
+    update_object_value "mail/$domain" 'ACCOUNT' 'crypt' '$MD5' "{MD5-CRYPT}$hash"
+    update_object_value "mail/$domain" 'ACCOUNT' 'imported' '$MD5' "{SHA512-CRYPT}$hash"
+    update_object_value "mail/$domain" 'ACCOUNT' 'suspended' '$MD5' "{MD5}$hash"
+    run v-suspend-mail-account $userbk $domain suspended
+    assert_success
+
+    source $HESTIA/func/domain.sh
+    run list_md5_mail_accounts $userbk $domain
+    assert_output "old@$domain
+crypt@$domain
+imported@$domain
+suspended@$domain"
+
+    run v-backup-user $userbk
+    assert_success
+    archive_name=$(grep -o "^BACKUP='[^']*'" "$USER_DATA/backup.conf" | tail -n1 | cut -d "'" -f 2)
+
+    run v-restore-mail-domain $userbk "$archive_name" $domain
+    rm -f "$BACKUP/$archive_name"
+    assert_success
+    assert_line --partial "- old@$domain"
+    assert_line --partial "- suspended@$domain"
+    refute_line --partial "- bcrypt@$domain"
+    refute_output --partial "$hash"
+    # Only the administrator gets a notification
+    run grep "Mailboxes with a weak password.*$domain" "$HESTIA/data/users/$ROOT_USER/notifications.conf"
+    assert_success
+    run grep "Mailboxes with a weak password" "$USER_DATA/notifications.conf"
+    assert_failure
+
+    # A new password replaces the hash
+    run v-change-mail-account-password $userbk $domain old n3w-p4ssw0rd
+    assert_success
+    run list_md5_mail_accounts $userbk $domain
+    refute_line "old@$domain"
+}
+
 @test "Restore[5]: Cleanup" {
     run v-delete-user $userbk
     assert_success

@@ -17,13 +17,13 @@ class osTicketSetup extends BaseSetup {
 
     protected array $config = [
         "form" => [
-            "helpdesk_name" => ["value" => "osTicket"],
-            "email" => "text",
-            "first_name" => "text",
-            "last_name" => "text",
-            "username" => ["value" => "osAdmin"],
-            "admin_email" => "text",
-            "password" => "password",
+            "helpdesk_name" => ["value" => "osTicket", "required" => true],
+            "email" => ["type" => "email", "required" => true],
+            "first_name" => ["type" => "text", "required" => true],
+            "last_name" => ["type" => "text", "required" => true],
+            "username" => ["value" => "osAdmin", "required" => true],
+            "admin_email" => ["type" => "email", "required" => true],
+            "password" => ["type" => "password", "required" => true],
         ],
         "database" => true,
         "resources" => [

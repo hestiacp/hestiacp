@@ -219,7 +219,7 @@ function syshealth_update_system_config_format() {
 	# SYSTEM CONFIGURATION
 	# Create array of known keys in configuration file
 	system="system"
-	known_keys="ANTISPAM_SYSTEM ANTIVIRUS_SYSTEM API_ALLOWED_IP API BACKEND_PORT BACKUP_GZIP BACKUP_MODE BACKUP_SYSTEM CRON_SYSTEM DB_PMA_ALIAS DB_SYSTEM DISK_QUOTA DNS_SYSTEM ENFORCE_SUBDOMAIN_OWNERSHIP FILE_MANAGER FIREWALL_EXTENSION FIREWALL_SYSTEM FTP_SYSTEM IMAP_SYSTEM INACTIVE_SESSION_TIMEOUT LANGUAGE LOGIN_STYLE MAIL_SYSTEM PROXY_PORT PROXY_SSL_PORT PROXY_SYSTEM RELEASE_BRANCH STATS_SYSTEM THEME UPDATE_HOSTNAME_SSL UPGRADE_SEND_EMAIL UPGRADE_SEND_EMAIL_LOG WEB_BACKEND WEBMAIL_ALIAS WEBMAIL_SYSTEM WEB_PORT WEB_RGROUPS WEB_SSL WEB_SSL_PORT WEB_SYSTEM WEB_TERMINAL WEB_TERMINAL_PORT VERSION DISABLE_IP_CHECK"
+	known_keys="ANTISPAM_SYSTEM ANTIVIRUS_SYSTEM API_ALLOWED_IP API_SYSTEM BACKEND_PORT BACKUP_GZIP BACKUP_MODE BACKUP_SYSTEM CRON_SYSTEM DB_PMA_ALIAS DB_SYSTEM DISK_QUOTA DNS_SYSTEM ENFORCE_SUBDOMAIN_OWNERSHIP FILE_MANAGER FIREWALL_EXTENSION FIREWALL_SYSTEM FTP_SYSTEM IMAP_SYSTEM INACTIVE_SESSION_TIMEOUT LANGUAGE LOGIN_STYLE MAIL_SYSTEM PROXY_PORT PROXY_SSL_PORT PROXY_SYSTEM RELEASE_BRANCH STATS_SYSTEM THEME UPDATE_HOSTNAME_SSL UPGRADE_SEND_EMAIL UPGRADE_SEND_EMAIL_LOG WEB_BACKEND WEBMAIL_ALIAS WEBMAIL_SYSTEM WEB_PORT WEB_RGROUPS WEB_SSL WEB_SSL_PORT WEB_SYSTEM WEB_TERMINAL WEB_TERMINAL_PORT VERSION DISABLE_IP_CHECK"
 	write_kv_config_file
 	unset system
 	unset known_keys
@@ -364,26 +364,10 @@ function syshealth_repair_system_config() {
 		$BIN/v-change-sys-config-value "ENFORCE_SUBDOMAIN_OWNERSHIP" "yes"
 	fi
 
-	if [[ -z $(check_key_exists 'API') ]]; then
-		echo "[ ! ] Adding missing variable to hestia.conf: API ('no')"
-		$BIN/v-change-sys-config-value "API" "no"
-	fi
-
-	# Enable API V2
+	# API access
 	if [[ -z $(check_key_exists 'API_SYSTEM') ]]; then
 		echo "[ ! ] Adding missing variable to hestia.conf: API_SYSTEM ('0')"
 		$BIN/v-change-sys-config-value "API_SYSTEM" "0"
-	fi
-
-	# API access allowed IP's
-	if [ "$API" = "yes" ]; then
-		check_api_key=$(grep "API_ALLOWED_IP" $HESTIA/conf/hestia.conf)
-		if [ -z "$check_api_key" ]; then
-			if [[ -z $(check_key_exists 'API_ALLOWED_IP') ]]; then
-				echo "[ ! ] Adding missing variable to hestia.conf: API_ALLOWED_IP ('allow-all')"
-				$BIN/v-change-sys-config-value "API_ALLOWED_IP" "allow-all"
-			fi
-		fi
 	fi
 
 	# Debug mode
@@ -395,6 +379,11 @@ function syshealth_repair_system_config() {
 	if [[ -z $(check_key_exists 'PLUGIN_APP_INSTALLER') ]]; then
 		echo "[ ! ] Adding missing variable to hestia.conf: PLUGIN_APP_INSTALLER ('true')"
 		$BIN/v-change-sys-config-value "PLUGIN_APP_INSTALLER" "true"
+	fi
+	# Web domain applications
+	if [[ -z $(check_key_exists 'PLUGIN_WEB_APPS') ]]; then
+		echo "[ ! ] Adding missing variable to hestia.conf: PLUGIN_WEB_APPS ('true')"
+		$BIN/v-change-sys-config-value "PLUGIN_WEB_APPS" "true"
 	fi
 	# Web Terminal
 	if [[ -z $(check_key_exists 'WEB_TERMINAL') ]]; then
@@ -699,5 +688,60 @@ syshealth_adapt_exim_ipv6() {
 	elif [ -f "$exim_ipv6_conf" ]; then
 		rm -f "$exim_ipv6_conf"
 		EXIM_IPV6_CHANGED='yes'
+	fi
+}
+
+# Ensure ProFTPD AppArmor local rules allow certificates, socket, ~/web listing,
+# and capability chown (#6047). Pass --restart to restart proftpd when rules change.
+add_proftpd_apparmor_rules() {
+	local profile="/etc/apparmor.d/proftpd"
+	local rules_file="/etc/apparmor.d/local/proftpd"
+	local restart_on_change=false
+	local missing=false rule
+
+	PROFTPD_APPARMOR_UPDATED=false
+	if [ "${1:-}" = "--restart" ]; then
+		restart_on_change=true
+	fi
+
+	local -a rules=(
+		"# Configuration added by Hestia"
+		"/usr/local/hestia/ssl/certificate.crt r,"
+		"/usr/local/hestia/ssl/certificate.key r,"
+		"/run/proftpd.sock rw,"
+		"@{HOME}/web/ r,"
+		"capability chown,"
+	)
+
+	if [ ! -f "$rules_file" ]; then
+		missing=true
+	else
+		for rule in "${rules[@]}"; do
+			if ! grep -qxF -- "$rule" "$rules_file"; then
+				missing=true
+				break
+			fi
+		done
+	fi
+	[ "$missing" = true ] || return 0
+
+	mkdir -p /etc/apparmor.d/local
+	if [ -s "$rules_file" ] && [ -n "$(tail -c 1 "$rules_file")" ]; then
+		printf '\n' >> "$rules_file"
+	fi
+	for rule in "${rules[@]}"; do
+		if [ ! -f "$rules_file" ] || ! grep -qxF -- "$rule" "$rules_file"; then
+			printf '%s\n' "$rule" >> "$rules_file"
+		fi
+	done
+	chmod 644 "$rules_file"
+
+	echo "[ + ] Updating AppArmor rules for ProFTPd"
+	PROFTPD_APPARMOR_UPDATED=true
+	if command -v apparmor_parser > /dev/null 2>&1 && [ -f "$profile" ]; then
+		apparmor_parser -r "$profile" > /dev/null 2>&1 || true
+	fi
+	if [ "$restart_on_change" = true ] && command -v systemctl > /dev/null 2>&1; then
+		systemctl restart proftpd > /dev/null 2>&1 || true
 	fi
 }

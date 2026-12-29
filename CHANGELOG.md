@@ -4,10 +4,21 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Breaking changes
+
+- Remove the legacy API. The API no longer accepts the admin username and password or keys generated with `v-generate-api-key`; use access keys (`v-add-access-key`) instead. A DNS cluster that still syncs with a username and password or an old key stops syncing until its hosts are added again with an access key. Syncing from Hestia to a Vesta or myVesta slave with a username and password still works
+- Remove `v-generate-api-key`, `v-check-api-key` and `v-revoke-api-key`, the `legacy` option of `v-change-sys-api`, and the "Enable legacy API access" option in the server settings
+- Remove the `API` setting from `hestia.conf` and from the output of `v-list-sys-config`. In the `plain` and `csv` output its column now holds `API_SYSTEM`. The upgrade removes the setting and the old key store (`$HESTIA/data/keys`), and warns when phpMyAdmin single sign-on still uses an old key
+- Remove support for the weak MD5 and DES password hashes of Hestia users. Users who still have one in `/etc/shadow` can't log in to the panel with their password until it is reset with the "forgot password" link or `v-change-user-password`. Since 1.10.10, users with such a hash got a notification to change their password when they logged in, and the upgrade now lists the affected users. `v-generate-password-hash` no longer supports `md5` and `des`
+
 ### Features
 
 - Add IPv6 support: web domains can listen on IPv4 and IPv6 (dual-stack) or on IPv6 only, DNS zones get AAAA records for the IPv6 address of the domain, and an IPv6 firewall (ip6tables) runs next to the IPv4 one, with fail2ban bans for both. IPv6 bans block the whole /64 network of the address (`FIREWALL_IPV6_BAN_PREFIX`). IPv6 addresses can be added in the panel and with `v-add-sys-ip`, and set per domain with `v-change-web-domain-ipv6` and `v-change-dns-domain-ipv6`. The installer registers the primary IPv6 address of the server, and `install/upgrade/manual/add_ipv6.sh` adds IPv6 to existing servers. Servers without IPv4 need NAT64 to download from GitHub #5808
 - Add `v-list-network` to list the network interfaces with their IPv4 and IPv6 addresses #5808
+- Add web domain applications: run Node.js, Python or custom-command apps per web domain as systemd services under the domain owner, proxied by nginx (new `app` template), with PM2-style start/stop/restart, live CPU/memory/uptime/restarts, logs, `.env` editor and dependency install from the panel (`v-*-web-domain-app*`)
+- Add `v-add-sys-nodejs`, `v-delete-sys-nodejs` and `v-list-sys-nodejs` to install additional Node.js versions for web domain applications
+- Include web domain applications (settings and environment) in user and restic backups and restore them
+- Add a package limit for web domain applications (`WEB_APPS`, `0` for existing packages after an upgrade) and a server-wide switch (`v-add-sys-web-apps`, `v-delete-sys-web-apps`)
 - Add an HTTP/3 (QUIC) option for web domains with SSL (`v-add-web-domain-ssl-http3`, `v-delete-web-domain-ssl-http3`, and a checkbox in the web domain settings). It works with every nginx web and proxy template, including custom ones, and on the IPv4 and IPv6 address of the domain
 - Add an HTTP/3 (QUIC) option for webmail of mail domains with SSL (`v-add-mail-domain-ssl-http3`, `v-delete-mail-domain-ssl-http3`, and a checkbox in the mail domain settings). It works with every webmail client
 - Show whether HTTP/3 is enabled (`SSL_HTTP3`) in `v-list-web-domain`, `v-list-web-domains`, `v-list-mail-domain` and `v-list-mail-domains`
@@ -16,6 +27,8 @@ All notable changes to this project will be documented in this file.
 
 - Remove the `wordpress-http3`, `wordpress-disable-xmlrpc-http3` and `wordpress_mu_subdir-http3` templates from new installations. Use the matching template without `-http3` with the HTTP/3 option instead. Existing servers keep their copies, which are no longer updated
 - Use ECDSA P-384 (`ecdsa-384`) as the recommended and default key type for new Let's Encrypt and self-signed certificates, instead of ECDSA P-256. Existing certificates keep their key type when they are renewed or reissued
+- Warn about mailboxes with an old MD5 password, mostly set with Hestia 1.5 or older, when restoring a backup and in the Debian 13 and Ubuntu 26.04 migration scripts. Dovecot 2.4 refuses these passwords by default, so the mailboxes may not be able to log in there
+- Don't fall back to an MD5 hash for new mailbox passwords. `v-add-mail-account` and `v-change-mail-account-password` now stop with an error when `doveadm` can create neither a bcrypt nor an Argon2id hash. On servers without Dovecot, they use SHA512-CRYPT
 
 ### Bugfixes
 
@@ -26,6 +39,7 @@ All notable changes to this project will be documented in this file.
 - Match complete IP addresses when counting the domains on an IP address. `10.0.0.1` was also counted for domains on `10.0.0.10`, so the counters were wrong and an address could be reported as still in use #5808
 - Remove the blank line in front of the address in `/etc/network/interfaces` in `v-delete-sys-ip`. Every time an address was added and deleted, one more blank line was left behind #5808
 - Don't print a `sed` error in `v-delete-firewall-chain` when no IP address has been banned yet #5808
+- Use the whole password for the web statistics login. A password with a space was cut at the first space, so `P$ssword 2026` was saved as `P$ssword`. New passwords are also hashed with SHA-512 instead of MD5. Existing passwords don't change until they are set again
 - Restore the phpMyAdmin access restriction (`PMA_RESTRICT_ACCESS`) in `v-add-sys-pma-sso`. Disabling and enabling Single Sign-On again, as upgrades do, removed the restriction while it was still shown as enabled
 - Disable APCu by default for PHP-FPM, in `99-hestia-opcache-isolation.ini`. All pools of one PHP version share the APCu cache, and APCu does not check permissions, so every user could read and change what other users' sites and phpMyAdmin, phpPgAdmin and webmail stored there. To use APCu for a site anyway, add `php_admin_flag[apc.enabled] = on` to its pool configuration
 

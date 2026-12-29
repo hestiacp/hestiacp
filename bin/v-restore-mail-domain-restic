@@ -77,10 +77,11 @@ if [ "$check_exim_username" -eq 1 ]; then
 	exim_user="Debian-exim"
 fi
 
+restored_domains=()
 for domain in "${domains[@]}"; do
 	if [[ ",$mail," == *",$domain,"* || "$mail" = '*' ]]; then
 		# Checking domain existance
-		check_config=$(grep "DOMAIN='$domain'" $USER_DATA/mail.conf)
+		check_config=$(grep -F "DOMAIN='$domain'" $USER_DATA/mail.conf)
 		if [ -z "$check_config" ]; then
 			check_new=$(is_domain_new 'mail' $domain)
 			if [ "$check_new" = 'yes' ]; then
@@ -113,7 +114,7 @@ for domain in "${domains[@]}"; do
 		fi
 
 		# Restore SSL
-		check_config=$(grep "DOMAIN='$domain'" $USER_DATA/mail.conf | grep -o "SSL='yes'")
+		check_config=$(grep -F "DOMAIN='$domain'" $USER_DATA/mail.conf | grep -o "SSL='yes'")
 		if [ -n "$check_config" ]; then
 			if [ ! -e "$HESTIA/data/users/$user/ssl/" ]; then
 				mkdir -p "$HESTIA/data/users/$user/ssl/"
@@ -137,8 +138,8 @@ for domain in "${domains[@]}"; do
 				cp -f "$tmpdir/home/$user/backup/mail/$domain/conf/ssl/$domain.crt" "$USER_DATA/ssl/mail.$domain.crt"
 				cp -f "$tmpdir/home/$user/backup/mail/$domain/conf/ssl/$domain.key" "$USER_DATA/ssl/mail.$domain.key"
 				cp -f "$tmpdir/home/$user/backup/mail/$domain/conf/ssl/$domain.crt" "$USER_DATA/ssl/mail.$domain.pem"
-				if [ -e "$tmpdir/mail/$domain/conf/ssl/$domain.ca" ]; then
-					cp -f "$tmpdir/mail/$domain/conf/ssl/$domain.ca" "$USER_DATA/ssl/mail.$domain.ca"
+				if [ -e "$tmpdir/home/$user/backup/mail/$domain/conf/ssl/$domain.ca" ]; then
+					cp -f "$tmpdir/home/$user/backup/mail/$domain/conf/ssl/$domain.ca" "$USER_DATA/ssl/mail.$domain.ca"
 					echo >> "$USER_DATA/ssl/mail.$domain.pem"
 					cat "$USER_DATA/ssl/mail.$domain.ca" >> "$USER_DATA/ssl/mail.$domain.pem"
 				fi
@@ -242,8 +243,16 @@ for domain in "${domains[@]}"; do
 		fi
 
 		$BIN/v-rebuild-mail-domain "$user" "$domain"
+		restored_domains+=("$domain")
 	fi
 done
+warn_md5_mail_accounts "$user" "${restored_domains[@]}"
+
+# Dovecot keeps using the old certificates until it is reloaded
+if [ "${#restored_domains[@]}" -gt 0 ]; then
+	$BIN/v-restart-mail
+fi
+
 #----------------------------------------------------------#
 #                       Hestia                             #
 #----------------------------------------------------------#
@@ -258,7 +267,7 @@ $BIN/v-update-sys-ip-counters
 sed -i "/v-restore-mail-domain-restic '$user' '$snapshot' '$mail' /d" $HESTIA/data/queue/backup.pipe
 
 # Logging
-$BIN/v-log-action "system" "Info" "Backup" "Mail domain successfully restored (User: $user, Snapshot: $snapshot, Databse: $database)."
-$BIN/v-log-action "$user" "Info" "Backup" "Mail domain successfully restored (User: $user, Snapshot: $snapshot, Databse: $database)."
+$BIN/v-log-action "system" "Info" "Backup" "Mail domain successfully restored (User: $user, Snapshot: $snapshot, Domain: $mail)."
+$BIN/v-log-action "$user" "Info" "Backup" "Mail domain successfully restored (User: $user, Snapshot: $snapshot, Domain: $mail)."
 log_event "$OK" "$ARGUMENTS"
 exit

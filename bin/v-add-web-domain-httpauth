@@ -85,24 +85,19 @@ else
 fi
 
 # Adding httpasswd user
-auth_hash=$($BIN/v-generate-password-hash htpasswd htpasswd $password)
+auth_hash=$($BIN/v-generate-password-hash htpasswd htpasswd "$password")
 touch $htpasswd
 chmod 644 $htpasswd $htaccess
 chgrp $user $htpasswd $htaccess
 sed -i "/^$auth_user:/d" $htpasswd
 echo "$auth_user:$auth_hash" >> $htpasswd
 
-# Restarting web server
-if [ "$restart" != 'no' ] && [ "$restart_required" = 'yes' ]; then
-	$BIN/v-restart-web
-	if [ -n "$PROXY_SYSTEM" ]; then
-		$BIN/v-restart-proxy
-	fi
-fi
-
 #----------------------------------------------------------#
 #                       Hestia                             #
 #----------------------------------------------------------#
+
+# Keep the new user name for the log, auth_user becomes the full list below
+httpauth_user="$auth_user"
 
 # Preparing web.conf keys
 if [ -n "$AUTH_USER" ]; then
@@ -117,6 +112,16 @@ fi
 # Updating config
 update_object_value 'web' 'DOMAIN' "$domain" '$AUTH_USER' "$auth_user"
 update_object_value 'web' 'DOMAIN' "$domain" '$AUTH_HASH' "$auth_hash"
+
+# Restarting web server
+if [ "$restart" != 'no' ] && [ "$restart_required" = 'yes' ]; then
+	$BIN/v-restart-web
+	check_result $? "Web restart failed" > /dev/null
+	if [ -n "$PROXY_SYSTEM" ]; then
+		$BIN/v-restart-proxy
+		check_result $? "Proxy restart failed" > /dev/null
+	fi
+fi
 
 # Logging
 $BIN/v-log-action "$user" "Info" "Web" "Password protection enabled (Domain: $domain, Username: $httpauth_user)."

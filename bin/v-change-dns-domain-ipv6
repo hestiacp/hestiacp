@@ -112,7 +112,7 @@ elif [ -n "$ipv6" ]; then
 fi
 
 # Changing ip
-if [ -z "$(grep "DOMAIN='$domain'" "$USER_DATA/dns.conf" | grep "IP6=")" ]; then
+if [ -z "$(grep -F "DOMAIN='$domain'" "$USER_DATA/dns.conf" | grep "IP6=")" ]; then
 	add_object_key 'dns' 'DOMAIN' "$domain" 'IP6' 'TPL'
 fi
 update_object_value 'dns' 'DOMAIN' "$domain" '$IP6' "$ipv6"

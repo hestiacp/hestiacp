@@ -26,6 +26,8 @@ source /etc/hestiacp/hestia.conf
 source $HESTIA/func/main.sh
 # shellcheck source=/usr/local/hestia/func/domain.sh
 source $HESTIA/func/domain.sh
+# shellcheck source=/usr/local/hestia/func/app.sh
+source $HESTIA/func/app.sh
 # shellcheck source=/usr/local/hestia/func/ip.sh
 source $HESTIA/func/ip.sh
 # shellcheck source=/usr/local/hestia/func/rebuild.sh
@@ -79,7 +81,7 @@ for domain in "${domains[@]}"; do
 		unset -v DOMAIN IP IP6 ALIAS TPL SSL SSL_HOME SSL_HTTP3 LETSENCRYPT FTP_USER FTP_MD5 BACKEND PROXY PROXY_EXT STATS STATS_USER STATS_CRYPT U_DISK CUSTOM_DOCROOT CUSTOM_PHPROOT
 
 		# Checking domain existence
-		check_config=$(grep "DOMAIN='$domain'" $USER_DATA/web.conf)
+		check_config=$(grep -F "DOMAIN='$domain'" $USER_DATA/web.conf)
 		if [ -z "$check_config" ]; then
 			check_new=$(is_domain_new 'web' $domain)
 			if [ "$check_new" = 'yes' ]; then
@@ -293,6 +295,10 @@ for domain in "${domains[@]}"; do
 			) || exit $?
 			chown "root:$user" "/var/log/$WEB_SYSTEM/domains/$domain".*
 		fi
+
+		# Restoring web domain application (started by the rebuild below)
+		restore_app_conf "$user" "$domain" "$tmpdir/home/$user/backup/web/$domain/hestia"
+
 		# Rebuilding web config for the second time to make sure ftp users keep working
 		rebuild_web_domain_conf
 
@@ -314,7 +320,7 @@ $BIN/v-update-sys-ip-counters
 sed -i "/v-restore-web-domain-restic '$user' '$snapshot' '$web' /d" $HESTIA/data/queue/backup.pipe
 
 # Logging
-$BIN/v-log-action "system" "Info" "Backup" "Web domain successfully restored (User: $user, Snapshot: $snapshot, Databse: $database)."
-$BIN/v-log-action "$user" "Info" "Backup" "Web domain successfully restored (User: $user, Snapshot: $snapshot, Databse: $database)."
+$BIN/v-log-action "system" "Info" "Backup" "Web domain successfully restored (User: $user, Snapshot: $snapshot, Domain: $web)."
+$BIN/v-log-action "$user" "Info" "Backup" "Web domain successfully restored (User: $user, Snapshot: $snapshot, Domain: $web)."
 log_event "$OK" "$ARGUMENTS"
 exit

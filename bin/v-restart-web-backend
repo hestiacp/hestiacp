@@ -57,11 +57,14 @@ if [ "$1" = "no" ]; then
 fi
 
 # Schedule restart
-if [ "$1" = 'scheduled' ] || [ -z "$1" ] && [ "$SCHEDULED_RESTART" = 'yes' ]; then
+if [ "$1" = 'scheduled' ] || { [ -z "$1" ] && [ "$SCHEDULED_RESTART" = 'yes' ]; }; then
 	sed -i "/\/$SCRIPT now/d" $HESTIA/data/queue/restart.pipe
 	echo "$BIN/$SCRIPT now" >> $HESTIA/data/queue/restart.pipe
 	exit
 fi
+
+# Each queued request gets one attempt: a failure is reported, not retried
+clear_restart_queue
 
 tmpfile=$(mktemp)
 
@@ -110,11 +113,6 @@ fi
 if [ -n "$failed" ]; then
 	send_email_report
 	check_result "$E_RESTART" "restart failed:$failed"
-fi
-
-# Update restart queue
-if [ -e "$HESTIA/data/queue/restart.pipe" ]; then
-	sed -i "/\/$SCRIPT now/d" $HESTIA/data/queue/restart.pipe
 fi
 
 #----------------------------------------------------------#

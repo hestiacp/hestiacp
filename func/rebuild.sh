@@ -544,6 +544,14 @@ rebuild_web_domain_conf() {
 		cd_user_dir "$user" "web/$domain" || exit
 		chown --no-dereference "$user:www-data" -- public_*html
 	)
+
+	# Web domain application service (subshell: app values must not leak)
+	if grep -qsF "DOMAIN='$domain' " "$USER_DATA/app.conf"; then
+		(
+			source "$HESTIA/func/app.sh"
+			sync_app_service "$user" "$domain"
+		)
+	fi
 }
 # DNS domain rebuild
 rebuild_dns_domain_conf() {
@@ -604,13 +612,13 @@ rebuild_dns_domain_conf() {
 
 	# Bind config check
 	if [ "$SUSPENDED" = 'yes' ]; then
-		rm_string=$(grep -n /etc/namedb/$domain.db $dns_conf | cut -d : -f 1)
+		rm_string=$(grep -nF "/etc/namedb/$domain.db" $dns_conf | cut -d : -f 1)
 		if [ -n "$rm_string" ]; then
 			sed -i "$rm_string d" $dns_conf
 		fi
 		suspended_dns=$((suspended_dns + 1))
 	else
-		sed -i "/dns\/$domain.db/d" $dns_conf
+		sed -i "/dns\/${domain//./[.]}[.]db/d" $dns_conf
 		if [ "$SLAVE" = "yes" ]; then
 			named="zone \"$domain_idn\" in {type slave; masters { $MASTER; }; file"
 			named="$named \"$HOMEDIR/$user/conf/dns/$domain.db\";};"
@@ -772,11 +780,14 @@ rebuild_mail_domain_conf() {
 		fi
 	fi
 
-	# Rebuild domain accounts
+	# Rebuild domain accounts, also the suspended ones: unsuspending only restores
+	# the link of the domain or the password of the account
 	accs=0
 	dom_disk=0
+	# Every account overwrites $SUSPENDED
+	local domain_suspended="$SUSPENDED"
 	if [ -e "$USER_DATA/mail/$domain.conf" ]; then
-		accounts=$(search_objects "mail/$domain" 'SUSPENDED' "no" 'ACCOUNT')
+		accounts=$(search_objects "mail/$domain" 'SUSPENDED' "*" 'ACCOUNT')
 	else
 		accounts=''
 	fi
@@ -784,8 +795,10 @@ rebuild_mail_domain_conf() {
 		((++accs))
 		object=$(grep "ACCOUNT='$account'" $USER_DATA/mail/$domain.conf)
 		FWD_ONLY='no'
+		RATE_LIMIT=''
 		parse_object_kv_list "$object"
-		if [ "$SUSPENDED" = 'yes' ]; then
+		# A suspended domain is offline and keeps the passwords
+		if [ "$SUSPENDED" = 'yes' ] && [ "$domain_suspended" != 'yes' ]; then
 			MD5='SUSPENDED'
 		fi
 
@@ -840,7 +853,7 @@ rebuild_mail_domain_conf() {
 
 	# Add missing SSL configuration flags to existing domains
 	# for per-domain SSL migration
-	sslcheck=$(grep "DOMAIN='$domain'" $USER_DATA/mail.conf | grep SSL)
+	sslcheck=$(grep -F "DOMAIN='$domain'" $USER_DATA/mail.conf | grep SSL)
 	if [ -z "$sslcheck" ]; then
 		sed -i "s|$domain'|$domain' SSL='no' LETSENCRYPT='no'|g" $USER_DATA/mail.conf
 	fi
@@ -855,7 +868,7 @@ rebuild_mail_domain_conf() {
 	fi
 
 	dom_disk=0
-	for account in $(search_objects "mail/$domain" 'SUSPENDED' "no" 'ACCOUNT'); do
+	for account in $(search_objects "mail/$domain" 'SUSPENDED' "*" 'ACCOUNT'); do
 		home_dir=$HOMEDIR/$user/mail/$domain/$account
 		if [ -e "$home_dir" ]; then
 			udisk=$(nice -n 19 du -shm $home_dir | cut -f 1)

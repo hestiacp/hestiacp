@@ -61,7 +61,7 @@ fi
 #----------------------------------------------------------#
 
 # Deleting autoreply message
-rm -f $USER_DATA/mail/$domain/$account@$domain.msg
+rm -f "$USER_DATA/mail/$account@$domain.msg"
 
 # Update config
 update_object_value "mail/$domain" 'ACCOUNT' "$account" '$AUTOREPLY' 'no'

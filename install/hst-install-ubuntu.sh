@@ -80,7 +80,7 @@ software="acl apache2 apache2.2-common apache2-suexec-custom apache2-utils appar
   clamav-daemon cron curl dnsutils dovecot-imapd dovecot-managesieved dovecot-pop3d dovecot-sieve e2fslibs e2fsprogs
   exim4 exim4-daemon-heavy expect fail2ban flex ftp git hestia=${HESTIA_INSTALL_BUILD} hestia-nginx hestia-php hestia-web-terminal
   idn2 imagemagick ipset jq libapache2-mod-fcgid libapache2-mod-php$fpm_v libapache2-mod-rpaf libonig5 libzip4 lsb-release
-  lsof mariadb-client mariadb-common mariadb-server mc mysql-client mysql-common mysql-server nginx nodejs openssh-server
+  lsof mariadb-client mariadb-common mariadb-server mc mysql-client mysql-common mysql-server nftables nginx nodejs openssh-server
   php$fpm_v php$fpm_v-apcu php$fpm_v-bz2 php$fpm_v-cgi php$fpm_v-cli php$fpm_v-common php$fpm_v-curl php$fpm_v-gd
   php$fpm_v-imagick php$fpm_v-imap php$fpm_v-intl php$fpm_v-ldap php$fpm_v-mbstring php$fpm_v-mysql
   php$fpm_v-pgsql php$fpm_v-pspell php$fpm_v-readline php$fpm_v-xml php$fpm_v-yaml php$fpm_v-zip postgresql postgresql-contrib
@@ -1192,7 +1192,7 @@ trap 'rm -f /usr/sbin/policy-rc.d' EXIT
 echo "The installer is now downloading and installing all required packages."
 echo -ne "NOTE: This process may take 10 to 15 minutes to complete, please wait... "
 echo
-apt-get -y install $software > $LOG
+apt-get -y install $software > $LOG &
 BACK_PID=$!
 
 # Check if package installation is done, print a spinner
@@ -1902,7 +1902,7 @@ if [ "$proftpd" = 'yes' ]; then
 
 	# In Ubuntu 26.04 we need to:
 	#   1.- Add modules.conf to proftpd.conf so tls mod is loaded.
-	#   2.- Add rules to AppArmor to allow ProFTPD to read the certificates and create the socket.
+	#   2.- Add rules to AppArmor to allow ProFTPD to read the certificates, create the socket, list ~/web, and drop capabilities cleanly (#6047).
 	ubuntu_major="${release%%.*}"
 	if [[ "$ubuntu_major" -ge 26 ]]; then
 		# Add modules.conf
@@ -1913,24 +1913,10 @@ if [ "$proftpd" = 'yes' ]; then
 		fi
 
 		# Add ruleset for AppArmor
-		mkdir -p /etc/apparmor.d/local
-		if [[ ! -f /etc/apparmor.d/local/proftpd ]]; then
-			cat > /etc/apparmor.d/local/proftpd << 'EOF'
-# Configuration added by Hestia
-/usr/local/hestia/ssl/certificate.crt r,
-/usr/local/hestia/ssl/certificate.key r,
-/run/proftpd.sock rw,
-EOF
-			apparmor_parser -r /etc/apparmor.d/proftpd 2> /dev/null
-		elif ! grep -qF "# Configuration added by Hestia" /etc/apparmor.d/local/proftpd; then
-			cat >> /etc/apparmor.d/local/proftpd << 'EOF'
-# Configuration added by Hestia
-/usr/local/hestia/ssl/certificate.crt r,
-/usr/local/hestia/ssl/certificate.key r,
-/run/proftpd.sock rw,
-EOF
-			apparmor_parser -r /etc/apparmor.d/proftpd 2> /dev/null
-		fi
+		(
+			source "$HESTIA/func/syshealth.sh"
+			add_proftpd_apparmor_rules >> "$LOG" 2>&1 || true
+		)
 	fi
 
 	update-rc.d proftpd defaults > /dev/null 2>&1
@@ -2428,12 +2414,9 @@ fi
 #----------------------------------------------------------#
 
 if [ "$api" = "yes" ]; then
-	# Disable legacy API on default installation even if API is set to yes
-	write_config_value "API" "no"
 	write_config_value "API_SYSTEM" "1"
 	write_config_value "API_ALLOWED_IP" ""
 else
-	write_config_value "API" "no"
 	write_config_value "API_SYSTEM" "0"
 	write_config_value "API_ALLOWED_IP" ""
 	$HESTIA/bin/v-change-sys-api disable

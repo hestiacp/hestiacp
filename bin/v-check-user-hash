@@ -64,8 +64,6 @@ if echo "$shadow" | grep -qE '^\$[0-9a-z]+\$[^\$]+\$'; then
 	method=$(echo "$shadow" | cut -f 2 -d \$)
 	if [ "$method" = "y" ]; then
 		method="yescrypt"
-	elif [ "$method" -eq '1' ]; then
-		method='md5'
 	elif [ "$method" -eq '6' ]; then
 		method='sha-512'
 		if [[ "$salt" =~ ^rounds= ]]; then
@@ -80,9 +78,6 @@ if echo "$shadow" | grep -qE '^\$[0-9a-z]+\$[^\$]+\$'; then
 		echo "$date $time $user $ip46 failed to login" >> $HESTIA/log/auth.log
 		exit 9
 	fi
-else
-	salt=${shadow:0:2}
-	method='des'
 fi
 
 # Checking salt
@@ -97,12 +92,6 @@ if [[ "$shadow" != "$hash" ]]; then
 	echo "Error: password missmatch"
 	echo "$date $time $user $ip46 failed to login" >> $HESTIA/log/auth.log
 	exit 9
-fi
-
-if [[ $method = 'des' || $method = 'md5' ]]; then
-	# Remove support for weak hash methods in the future 1.11 release
-	echo "Warning: user $user is using a weak hash method ($method)" >> $HESTIA/log/auth.log
-	"$BIN"/v-add-user-notification "$user" "Weak hash method ($method) detected" "Please change your password. So a stronger hash method is used."
 fi
 
 #----------------------------------------------------------#

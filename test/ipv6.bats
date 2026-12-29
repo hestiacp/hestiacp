@@ -326,6 +326,51 @@ function web_conf() {
 	assert_success
 }
 
+@test "Ip6: v-list-user-ips lists dedicated before shared IPv6" {
+	require_ipv6
+	# The shared address sorts before the dedicated ones, so this fails if the
+	# list is only sorted by address
+	run v-list-user-ips $user plain
+	assert_success
+	run awk '$1 ~ /^2001:db8:6::/ {print $1}' <<< "$output"
+	assert_output "$ip6_user"$'\n'"$ip6_shared"
+
+	run v-list-user-ips $user2 plain
+	assert_success
+	run awk '$1 ~ /^2001:db8:6::/ {print $1}' <<< "$output"
+	assert_output "$ip6_user2"$'\n'"$ip6_shared"
+
+	# The panel takes the first address of the JSON list as default
+	run v-list-user-ips $user json
+	assert_success
+	run jq -r 'keys_unsorted[] | select(startswith("2001:db8:6::"))' <<< "$output"
+	assert_success
+	assert_output "$ip6_user"$'\n'"$ip6_shared"
+}
+
+@test "Ip6: v-list-user-ips of the admin user leaves out dedicated IPv6 of users" {
+	require_ipv6
+	run v-list-user-ips $admin plain
+	assert_success
+	assert_line --regexp "^$ip6_shared"$'\t'"$admin"$'\t'"shared"
+	refute_output --partial "$ip6_user"
+	refute_output --partial "$ip6_user2"
+}
+
+@test "Ip6: v-list-user-ips lists IPv6 in csv and shell format" {
+	require_ipv6
+	run v-list-user-ips $user csv
+	assert_success
+	assert_line --index 0 'IP,OWNER,STATUS,NAME,NAT'
+	assert_line --regexp "^$ip6_user,$user,dedicated,"
+	assert_line --regexp "^$ip6_shared,$admin,shared,"
+
+	run v-list-user-ips $user shell
+	assert_success
+	assert_line --regexp "^$ip6_user +no +$user +dedicated "
+	assert_line --regexp "^$ip6_shared +no +$admin +shared "
+}
+
 @test "Ip6: v-list-network filters by IP version" {
 	require_ipv6
 	run v-list-network 6 plain

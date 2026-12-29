@@ -1,10 +1,12 @@
 #!/bin/bash
-# info: revokes api key
-# options: [HASH]
+# info: disable web domain applications
+# options: NONE
 #
-# example: v-revoke-api-key mykey
+# example: v-delete-sys-web-apps
 #
-# This function removes a key from in $HESTIA/data/keys/
+# This function disables web domain applications on this server for all users:
+# running applications are stopped and can't be added or started. Their
+# settings and files are kept, v-add-sys-web-apps starts them again.
 
 #----------------------------------------------------------#
 #                Variables & Functions                     #
@@ -15,18 +17,14 @@
 source /etc/hestiacp/hestia.conf
 # shellcheck source=/usr/local/hestia/func/main.sh
 source $HESTIA/func/main.sh
+# shellcheck source=/usr/local/hestia/func/app.sh
+source $HESTIA/func/app.sh
 # load config file
 source_conf "$HESTIA/conf/hestia.conf"
 
 #----------------------------------------------------------#
-#                Variables & Functions                     #
+#                    Verifications                         #
 #----------------------------------------------------------#
-
-hash=$1
-
-args_usage='HASH'
-check_args '1' "$#" "$args_usage"
-is_format_valid 'hash'
 
 # Perform verification if read-only mode is enabled
 check_hestia_demo_mode
@@ -35,22 +33,18 @@ check_hestia_demo_mode
 #                       Action                             #
 #----------------------------------------------------------#
 
-if [ ! -d "$HESTIA/data/keys/" ]; then
-	exit "$E_NOTEXIST"
-fi
-
-if [[ -e "$HESTIA/data/keys/$hash" ]]; then
-	rm $HESTIA/data/keys/$hash
-else
-	exit "$E_NOTEXIST"
-fi
+$BIN/v-change-sys-config-value 'PLUGIN_WEB_APPS' 'false'
+check_result $? "unable to disable web domain applications"
+# shellcheck disable=SC2034 # read by sync_all_apps
+PLUGIN_WEB_APPS='false'
+sync_all_apps
 
 #----------------------------------------------------------#
 #                       Hestia                             #
 #----------------------------------------------------------#
 
 # Logging
-$BIN/v-log-action "system" "Info" "System" "System API key revoked (Key: $hash)."
+$BIN/v-log-action "system" "Info" "Plugins" "Web domain applications disabled."
 log_event "$OK" "$ARGUMENTS"
 
 exit

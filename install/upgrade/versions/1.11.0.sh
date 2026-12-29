@@ -184,6 +184,22 @@ if [ -d "$HESTIA/data/keys" ]; then
 	echo "[ * ] Removing legacy API keys"
 	rm -rf "$HESTIA/data/keys"
 fi
+
+# MD5 and DES password hashes are no longer accepted by the panel. Users only got a
+# warning when they logged in with 1.10.10 or newer, so tell the administrator who
+# needs a new password. The hash of a suspended user starts with "!".
+weak_hash_users=''
+for weak_hash_user in $("$BIN/v-list-users" list); do
+	if grep -qE "^$weak_hash_user:!*(\\\$1\\\$|[./0-9A-Za-z]{13}:)" /etc/shadow; then
+		weak_hash_users="$weak_hash_users $weak_hash_user"
+	fi
+done
+if [ -n "$weak_hash_users" ]; then
+	echo "[ ! ] Users with an MD5 or DES password, they can not log in to the panel:$weak_hash_users"
+	add_upgrade_message "Warning: these users have an old MD5 or DES password hash, which no longer works to log in to the panel:$weak_hash_users\n\nSet a new password for each of them with 'v-change-user-password USER PASSWORD'."
+fi
+unset weak_hash_user weak_hash_users
+
 # Web domain applications (Node.js, Python): packages have a new limit, WEB_APPS.
 # Existing packages and users start with 0, so no user gets the feature before the
 # administrator allows it.

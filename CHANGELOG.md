@@ -9,6 +9,7 @@ All notable changes to this project will be documented in this file.
 - Remove the legacy API. The API no longer accepts the admin username and password or keys generated with `v-generate-api-key`; use access keys (`v-add-access-key`) instead. A DNS cluster that still syncs with a username and password or an old key stops syncing until its hosts are added again with an access key. Syncing from Hestia to a Vesta or myVesta slave with a username and password still works
 - Remove `v-generate-api-key`, `v-check-api-key` and `v-revoke-api-key`, the `legacy` option of `v-change-sys-api`, and the "Enable legacy API access" option in the server settings
 - Remove the `API` setting from `hestia.conf` and from the output of `v-list-sys-config`. In the `plain` and `csv` output its column now holds `API_SYSTEM`. The upgrade removes the setting and the old key store (`$HESTIA/data/keys`), and warns when phpMyAdmin single sign-on still uses an old key
+- Remove support for the weak MD5 and DES password hashes of Hestia users. Users who still have one in `/etc/shadow` can't log in to the panel with their password until it is reset with the "forgot password" link or `v-change-user-password`. Since 1.10.10, users with such a hash got a notification to change their password when they logged in, and the upgrade now lists the affected users. `v-generate-password-hash` no longer supports `md5` and `des`
 
 ### Features
 

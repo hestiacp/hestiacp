@@ -539,6 +539,11 @@ is_object_unsuspended() {
 	fi
 }
 
+# Check if a DNS zone of the user is hosted here and suspended
+is_dns_zone_suspended() {
+	[ -n "$DNS_SYSTEM" ] && grep -sF "DOMAIN='$1'" "$USER_DATA/dns.conf" | grep -q "SUSPENDED='yes'"
+}
+
 # Check if object value is empty
 is_object_value_empty() {
 	str=$(grep -F "$2='$3'" $USER_DATA/$1.conf)

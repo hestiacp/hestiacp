@@ -23,6 +23,7 @@ All notable changes to this project will be documented in this file.
 - Restore the phpMyAdmin access restriction (`PMA_RESTRICT_ACCESS`) in `v-add-sys-pma-sso`. Disabling and enabling Single Sign-On again, as upgrades do, removed the restriction while it was still shown as enabled
 - Keep the mailboxes of suspended mail domains, and the aliases and forwards of suspended mail accounts, when a mail domain is rebuilt. They were missing after unsuspending until the next rebuild, so logins failed and mail was rejected. A rebuild also no longer gives a mail account without its own rate limit the limit of the account before it
 - Save the rate limit of a mail account on new installations. It was only written to the Exim configuration, so the next rebuild replaced it with the limit of the domain or the server
+- Restore mail domains with a Let's Encrypt certificate from restic backups. A link in their configuration made the restore of the domain, or of the whole user, fail. The CA certificate is now restored too, so mail clients and webmail can verify the certificate again, and Dovecot is reloaded to use it #6242
 
 ## [1.10.11] - Service Release
 

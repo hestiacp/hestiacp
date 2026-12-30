@@ -10,22 +10,26 @@
 # in $HOMEDIR/$user/conf/web/$domain/directives, one file per level:
 #   nginx_http    outside of server {}, loaded once per domain
 #   nginx_server  inside server {}, for HTTP and HTTPS
-# It is only used through symlinks that the nginx configuration already includes,
+#   apache        inside <VirtualHost>, for HTTP and HTTPS
+# It is only used through symlinks that the web servers already include,
 # so it works with every template. Without the symlinks it is kept but inactive,
 # the file "error" then holds the reason.
 #
 # The functions use $user and $domain.
 
-# shellcheck disable=SC2034 # used by v-change-web-domain-directives
-DIRECTIVES_FIELDS='nginx_http nginx_server'
-
 directives_path() {
 	echo "$HOMEDIR/$user/conf/web/$domain/directives"
 }
 
-# nginx serves the domain, directly or as proxy ($PROXY of the domain is loaded)
-directives_use_nginx() {
-	[ "$WEB_SYSTEM" = 'nginx' ] || { [ "$PROXY_SYSTEM" = 'nginx' ] && [ -n "$PROXY" ]; }
+# The fields of the web servers that serve the domain ($PROXY of the domain has
+# to be loaded). Without the proxy a domain does not go through nginx.
+directives_fields() {
+	if [ "$WEB_SYSTEM" = 'nginx' ] || { [ "$PROXY_SYSTEM" = 'nginx' ] && [ -n "$PROXY" ]; }; then
+		echo 'nginx_http nginx_server'
+	fi
+	if [ "$WEB_SYSTEM" = 'apache2' ]; then
+		echo 'apache'
+	fi
 }
 
 # Only one change at a time: the test covers the configuration of all domains.
@@ -64,22 +68,30 @@ read_directives_file() {
 	fi
 }
 
+# Create the symlink $2 of field $1, or remove it if the field is not active
+link_directives_field() {
+	local dir
+	dir=$(directives_path)
+	if [ -s "$dir/$1" ] && [ ! -e "$dir/error" ]; then
+		ln -sf "$dir/$1" "$2"
+	else
+		rm -f "$2"
+	fi
+}
+
 # Create the symlinks of the fields with content and remove the others. A broken
 # symlink would keep nginx from reloading: call it before a file is removed.
 link_web_directives() {
-	local dir field link
-	dir=$(directives_path)
-	while read -r field link; do
-		if [ -s "$dir/$field" ] && [ ! -e "$dir/error" ]; then
-			ln -sf "$dir/$field" "$link"
-		else
-			rm -f "$link"
-		fi
-	done <<- EOL
-		nginx_http /etc/nginx/conf.d/domains/$domain.http.conf
-		nginx_server ${dir%/*}/nginx.conf_directives
-		nginx_server ${dir%/*}/nginx.ssl.conf_directives
-	EOL
+	local conf="$HOMEDIR/$user/conf/web/$domain"
+	if [ "$WEB_SYSTEM" = 'nginx' ] || [ "$PROXY_SYSTEM" = 'nginx' ]; then
+		link_directives_field nginx_http "/etc/nginx/conf.d/domains/$domain.http.conf"
+		link_directives_field nginx_server "$conf/nginx.conf_directives"
+		link_directives_field nginx_server "$conf/nginx.ssl.conf_directives"
+	fi
+	if [ "$WEB_SYSTEM" = 'apache2' ]; then
+		link_directives_field apache "$conf/$WEB_SYSTEM.conf_directives"
+		link_directives_field apache "$conf/$WEB_SYSTEM.ssl.conf_directives"
+	fi
 }
 
 # Test the nginx configuration on disk and print the errors. $1 is the previous
@@ -97,4 +109,16 @@ test_nginx_directives() {
 	rm -f "$dump"
 	[ "$result" -eq 0 ] || echo "$errors"
 	return "$result"
+}
+
+# Test the configuration of all installed web servers and print the errors. $1 is
+# the previous content of the nginx_http field.
+test_web_directives() {
+	if [ "$WEB_SYSTEM" = 'nginx' ] || [ "$PROXY_SYSTEM" = 'nginx' ]; then
+		test_nginx_directives "$1" || return 1
+	fi
+	if [ "$WEB_SYSTEM" = 'apache2' ]; then
+		local errors
+		errors=$(apache2ctl configtest 2>&1) || { echo "$errors" && return 1; }
+	fi
 }

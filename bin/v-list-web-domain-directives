@@ -33,7 +33,8 @@ json_list() {
 	jq -n --arg domain "$domain" --arg error "$error" \
 		--rawfile http <(cat "$dir/nginx_http" 2> /dev/null) \
 		--rawfile server <(cat "$dir/nginx_server" 2> /dev/null) \
-		'{($domain): {NGINX_HTTP: $http, NGINX_SERVER: $server, ERROR: $error}}'
+		--rawfile apache <(cat "$dir/apache" 2> /dev/null) \
+		'{($domain): {NGINX_HTTP: $http, NGINX_SERVER: $server, APACHE: $apache, ERROR: $error}}'
 }
 
 # SHELL list function
@@ -42,6 +43,8 @@ shell_list() {
 	echo "$nginx_http"
 	echo "NGINX_SERVER:"
 	echo "$nginx_server"
+	echo "APACHE:"
+	echo "$apache"
 	echo "ERROR:"
 	echo "$error"
 }
@@ -50,13 +53,14 @@ shell_list() {
 plain_list() {
 	echo "$nginx_http"
 	echo "$nginx_server"
+	echo "$apache"
 	echo "$error"
 }
 
 # CSV list function
 csv_list() {
-	echo "NGINX_HTTP,NGINX_SERVER,ERROR"
-	echo "\"${nginx_http//\"/\"\"}\",\"${nginx_server//\"/\"\"}\",\"${error//\"/\"\"}\""
+	echo "NGINX_HTTP,NGINX_SERVER,APACHE,ERROR"
+	echo "\"${nginx_http//\"/\"\"}\",\"${nginx_server//\"/\"\"}\",\"${apache//\"/\"\"}\",\"${error//\"/\"\"}\""
 }
 
 #----------------------------------------------------------#
@@ -75,6 +79,7 @@ is_object_valid 'web' 'DOMAIN' "$domain"
 dir=$(directives_path)
 nginx_http=$(cat "$dir/nginx_http" 2> /dev/null)
 nginx_server=$(cat "$dir/nginx_server" 2> /dev/null)
+apache=$(cat "$dir/apache" 2> /dev/null)
 error=$(cat "$dir/error" 2> /dev/null)
 
 # Listing data

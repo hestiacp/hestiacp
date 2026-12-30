@@ -1110,6 +1110,35 @@ EOF
   chmod u-w /etc/shadow
 }
 
+@test "User: DES and MD5 password hashes are rejected" {
+  local salt weak_hash salt_status password_status hash_status
+  orig_shadow=$(awk -v user="$user" -F : 'user == $1 {print $2}' /etc/shadow)
+
+  for salt in 'ab' '$1$abcdefgh$'; do
+    weak_hash=$(perl -e 'print crypt($ARGV[0], $ARGV[1])' "$userpass2" "$salt")
+    [[ "$weak_hash" == "$salt"* ]]
+
+    salt_status=0 password_status=0 hash_status=0
+    chmod u+w /etc/shadow
+    sed -i "s|^$user:[^:]*:|$user:$weak_hash:|" /etc/shadow
+    v-get-user-salt $user 192.168.2.10 json || salt_status=$?
+    v-check-user-password $user "$userpass2" 192.168.2.10 'no' || password_status=$?
+    v-check-user-hash $user "$weak_hash" 192.168.2.10 || hash_status=$?
+    # Restore the password before the checks, the next tests need it
+    sed -i "s|^$user:[^:]*:|$user:$orig_shadow:|" /etc/shadow
+    chmod u-w /etc/shadow
+
+    assert_equal "$salt_status" "$E_PASSWORD"
+    assert_equal "$password_status" "$E_PASSWORD"
+    assert_equal "$hash_status" "$E_PASSWORD"
+  done
+
+  run v-generate-password-hash des ab "$userpass2"
+  assert_failure
+  run v-generate-password-hash md5 abcdefgh "$userpass2"
+  assert_failure
+}
+
 @test "User: Log user login ipv4" {
   session="bats$(random 12)"
   run v-log-user-login $user 192.168.2.10 success "$session" "bats-agent"
@@ -1769,6 +1798,23 @@ function passkey_login_response() {
     run v-add-web-domain-stats-user $user $domain test m3g4p4ssw0rd
     assert_success
     refute_output
+}
+
+@test "WEB: Web domain stats user uses the whole password" {
+    local htpasswd="$HOMEDIR/$user/web/$domain/stats/.htpasswd"
+    local check='exit(password_verify($argv[1], explode(":", trim(file_get_contents($argv[2])), 2)[1]) ? 0 : 1);'
+
+    run v-add-web-domain-stats-user $user $domain statsuser 'P$ssw0rd 2026' no
+    assert_success
+    run grep -c '^statsuser:\$6\$' "$htpasswd"
+    assert_output "1"
+    run $HESTIA/php/bin/php -r "$check" 'P$ssw0rd 2026' "$htpasswd"
+    assert_success
+    run $HESTIA/php/bin/php -r "$check" 'P$ssw0rd' "$htpasswd"
+    assert_failure
+
+    run v-delete-web-domain-stats-user $user $domain no
+    assert_success
 }
 
 # The statistics directory is inside the directory of the user who owns the web

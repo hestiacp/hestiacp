@@ -231,6 +231,11 @@ function mail_domain_account_files() {
     done
 }
 
+# Print the names of the links in the Exim configuration to a mail domain
+function mail_domain_links() {
+    find /etc/exim4/domains -maxdepth 1 -lname "$HOMEDIR/$1/conf/mail/$2" -printf '%f\n'
+}
+
 function validate_mail_domain_offline() {
     local domain=$1
     local system
@@ -3869,6 +3874,18 @@ function delete_http3_firewall_rules() {
     validate_mail_account_path $user bløst.рф xn--blst-hra.xn--p1ai test
 }
 
+@test "MAIL: SMTP relay of IDN domain" {
+    run v-add-mail-domain-smtp-relay $user bløst.рф relay.example.com relayuser "$userpass2" 587
+    assert_success
+    refute_output
+    assert_file_contains /etc/exim4/domains/xn--blst-hra.xn--p1ai/smtp_relay.conf "^host:relay.example.com$"
+
+    run v-delete-mail-domain-smtp-relay $user bløst.рф
+    assert_success
+    refute_output
+    assert_file_not_exist /etc/exim4/domains/xn--blst-hra.xn--p1ai/smtp_relay.conf
+}
+
 @test "MAIL: Rebuild IDN domain keeps punycode mailbox path" {
     run v-rebuild-mail-domain $user bløst.рф
     assert_success
@@ -3877,10 +3894,67 @@ function delete_http3_firewall_rules() {
     validate_mail_account_path $user bløst.рф xn--blst-hra.xn--p1ai test
 }
 
+@test "MAIL: Suspend and unsuspend IDN domain" {
+    assert_equal "$(mail_domain_links $user bløst.рф)" "xn--blst-hra.xn--p1ai"
+
+    run v-suspend-mail-domain $user bløst.рф
+    assert_success
+    assert_equal "$(mail_domain_links $user bløst.рф)" ""
+
+    run v-unsuspend-mail-domain $user bløst.рф
+    assert_success
+    assert_equal "$(mail_domain_links $user bløst.рф)" "xn--blst-hra.xn--p1ai"
+    # A link to a folder that already exists would be followed
+    run find "$HOMEDIR/$user/conf/mail/bløst.рф" -type l
+    refute_output
+}
+
+@test "MAIL: Rebuild suspended IDN domain" {
+    run v-suspend-mail-domain $user bløst.рф
+    assert_success
+    run v-rebuild-mail-domain $user bløst.рф
+    assert_success
+    assert_equal "$(mail_domain_links $user bløst.рф)" ""
+
+    run v-unsuspend-mail-domain $user bløst.рф
+    assert_success
+    assert_equal "$(mail_domain_links $user bløst.рф)" "xn--blst-hra.xn--p1ai"
+}
+
+@test "MAIL: Suspend, unsuspend and rebuild IDN domain without a UTF-8 locale" {
+    run env LC_ALL=C v-suspend-mail-domain $user bløst.рф
+    assert_success
+    assert_equal "$(mail_domain_links $user bløst.рф)" ""
+
+    run env LC_ALL=C v-unsuspend-mail-domain $user bløst.рф
+    assert_success
+    assert_equal "$(mail_domain_links $user bløst.рф)" "xn--blst-hra.xn--p1ai"
+
+    run env LC_ALL=C v-rebuild-mail-domain $user bløst.рф
+    assert_success
+    assert_equal "$(mail_domain_links $user bløst.рф)" "xn--blst-hra.xn--p1ai"
+}
+
+@test "MAIL: Suspend and unsuspend IDN domain removes a link with the UTF-8 name" {
+    ln -sfn "$HOMEDIR/$user/conf/mail/bløst.рф" /etc/exim4/domains/bløst.рф
+    run v-suspend-mail-domain $user bløst.рф
+    assert_success
+    assert_equal "$(mail_domain_links $user bløst.рф)" ""
+
+    ln -sfn "$HOMEDIR/$user/conf/mail/bløst.рф" /etc/exim4/domains/bløst.рф
+    run v-unsuspend-mail-domain $user bløst.рф
+    assert_success
+    assert_equal "$(mail_domain_links $user bløst.рф)" "xn--blst-hra.xn--p1ai"
+}
+
 @test "MAIL: Delete IDN domain bløst.рф" {
+    # Left behind by older versions
+    ln -sfn "$HOMEDIR/$user/conf/mail/bløst.рф" /etc/exim4/domains/bløst.рф
+
     run v-delete-mail-domain $user bløst.рф
     assert_success
     refute_output
+    assert_equal "$(mail_domain_links $user bløst.рф)" ""
 }
 
 @test "MAIL: Delete domain removes its webmail logs" {

@@ -20,7 +20,7 @@ function setup() {
 	source $HESTIA/func/ip.sh
 	ip=$(v-list-sys-ips plain | head -n1 | cut -f1)
 	conf=$HOMEDIR/$user/conf/web/$domain
-	link=/etc/nginx/conf.d/domains/$domain.http.conf
+	link=/etc/nginx/conf.d/domains/$domain.http_directives.conf
 	http=/tmp/directives-5285.http
 	server=/tmp/directives-5285.server
 	apache=/tmp/directives-5285.apache
@@ -47,7 +47,8 @@ function assert_request() {
 
 # Everything that a rejected change has to leave alone
 function state() {
-	ls -lR --time-style=+ "$conf/directives" "$conf" /etc/nginx/conf.d/domains
+	# Without the disk usage, zfs updates it later
+	ls -lR --time-style=+ "$conf/directives" "$conf" /etc/nginx/conf.d/domains | grep -v '^total'
 	cat "$conf/directives/"*
 }
 
@@ -78,7 +79,7 @@ function state() {
 	assert_not_exist $link
 	assert_link_exist $conf/nginx.conf_directives
 	# Hidden from the user of the site
-	assert_equal "$(stat -c '%U:%G:%a' $conf/directives $conf/directives/nginx_server | tr '\n' ' ')" 'root:root:700 root:root:600 '
+	assert_equal "$(stat -c '%U:%G:%a' $conf/directives)" 'root:root:700'
 	run runuser -u $user -- cat $conf/directives/nginx_server
 	assert_failure
 }
@@ -102,6 +103,18 @@ function state() {
 	assert_equal "$(jq -r ".\"$domain\".NGINX_HTTP" <<< "$output")" "$(cat $http)"
 }
 
+@test "DIRECTIVES: Another domain can not take over the configuration" {
+	run v-add-web-domain $user $domain.http
+	assert_success
+	assert_link_exist $link
+	run nginx -t
+	assert_success
+	assert_request $domain /old-page "301 http://$domain/new-page"
+	run v-delete-web-domain $user $domain.http
+	assert_success
+	assert_link_exist $link
+}
+
 @test "DIRECTIVES: Rejected changes leave everything as it was" {
 	state > $BATS_TEST_TMPDIR/before
 	# HTTP level, server level valid
@@ -109,7 +122,7 @@ function state() {
 	echo 'location = /probe { return 418; }' > $server
 	run v-change-web-domain-directives $user $domain $http $server ''
 	assert_failure $E_INVALID
-	assert_output --partial "$domain.http.conf"
+	assert_output --partial "$domain.http_directives.conf"
 	# Server level, HTTP level valid
 	echo 'map $uri $valid_5285 { default 0; }' > $http
 	echo 'not_a_directive on;' > $server
@@ -143,7 +156,7 @@ function state() {
 	run v-change-web-domain-directives $user $domain2 $http '' ''
 	assert_failure $E_INVALID
 	assert_output --partial 'variable $no_cache is already defined in /etc/nginx/nginx.conf'
-	assert_not_exist /etc/nginx/conf.d/domains/$domain2.http.conf
+	assert_not_exist /etc/nginx/conf.d/domains/$domain2.http_directives.conf
 	assert_not_exist $HOMEDIR/$user/conf/web/$domain2/directives
 }
 
@@ -198,6 +211,21 @@ function state() {
 	assert_request $domain2 /probe '41[135] '
 	# No temporary folders left
 	assert_equal "$(ls -d $HOMEDIR/$user/conf/web/$domain2/directives*)" "$HOMEDIR/$user/conf/web/$domain2/directives"
+}
+
+@test "DIRECTIVES: Domain that changes while waiting for the lock" {
+	local pid status=0 web_conf=$HESTIA/data/users/$user/web.conf
+	echo 'location = /probe { return 410; }' > $server
+	exec 8> $HESTIA/data/queue/directives.lock
+	flock 8
+	v-change-web-domain-directives $user $domain2 '' $server '' 3>&- 8>&- > /dev/null &
+	pid=$!
+	sleep 2
+	sed -i "/DOMAIN='$domain2'/s/SUSPENDED='no'/SUSPENDED='yes'/" $web_conf
+	exec 8>&-
+	wait $pid || status=$?
+	sed -i "/DOMAIN='$domain2'/s/SUSPENDED='yes'/SUSPENDED='no'/" $web_conf
+	assert_equal $status $E_SUSPENDED
 }
 
 @test "DIRECTIVES: Apache is not used on nginx-only installs" {
@@ -260,6 +288,11 @@ function state() {
 	[ "$WEB_SYSTEM" = 'apache2' ] || skip "Apache is not installed"
 	run v-delete-web-domain-proxy $user $domain
 	assert_success
+	# The directives of nginx are gone, the ones of Apache stay
+	assert_link_not_exist $link
+	run cat $conf/directives/nginx_http $conf/directives/nginx_server
+	refute_output
+	assert_file_not_empty $conf/directives/apache
 	echo 'location = /probe { return 410; }' > $server
 	run v-change-web-domain-directives $user $domain '' $server ''
 	assert_failure $E_DISABLED
@@ -267,12 +300,11 @@ function state() {
 	echo 'Redirect 410 /apache-gone' > $apache
 	run v-change-web-domain-directives $user $domain '' '' $apache
 	assert_success
-	# The directives of nginx are kept and work again with the proxy
-	assert_file_not_empty $conf/directives/nginx_http
-	assert_file_not_empty $conf/directives/nginx_server
+	assert_request $domain /apache-gone '410 '
+	# Nothing comes back with the proxy
 	run v-add-web-domain-proxy $user $domain
 	assert_success
-	assert_request $domain /old-page "301 http://$domain/new-page"
+	assert_request $domain /old-page '404 '
 	assert_request $domain /apache-gone '410 '
 }
 

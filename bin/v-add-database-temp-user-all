@@ -46,6 +46,8 @@ is_format_valid 'user' 'host' 'ttl'
 is_system_enabled "$DB_SYSTEM" 'DB_SYSTEM'
 is_object_valid 'user' 'USER' "$user"
 is_object_unsuspended 'user' 'USER' "$user"
+# Only accept a database host that is configured on this server
+is_object_valid "../../../conf/mysql" 'HOST' "$host"
 
 # Perform verification if read-only mode is enabled
 check_hestia_demo_mode
@@ -62,7 +64,7 @@ if [ -z "$databases" ]; then
 fi
 
 #generate password and unique user
-dbpass=$(generate_password)
+dbpass=$(generate_password "A-Za-z0-9@#%^-_=+")
 dbuser="hestia_sso_$(generate_password)"
 
 add_mysql_database_temp_user_all
@@ -72,7 +74,9 @@ if [ $? -ne 0 ]; then
 fi
 
 if [[ "$ttl" -gt 0 ]]; then
-	echo "$BIN/v-delete-database-temp-user-all $user $dbuser $host" | at "now +${ttl} minute" > /dev/null 2>&1
+	# The job is run by root, so quote every argument
+	at_job=$(printf '%q ' "$BIN/v-delete-database-temp-user-all" "$user" "$dbuser" "$host")
+	echo "$at_job" | at "now +${ttl} minute" > /dev/null 2>&1
 fi
 echo '{
     "login": {

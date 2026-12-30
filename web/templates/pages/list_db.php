@@ -62,31 +62,36 @@ if (isset($mysql_host_db_counts["localhost"])) {
 						// user's databases at once instead of linking to
 						// phpMyAdmin's own (potentially restricted) login form
 						// -- see hestia-sso.php's "__all__" sentinel handling.
-						// $db_myadmin_all_sso_base has no "host" yet: the SSO
-						// token doesn't cover the host (see verify_token()),
-						// so it stays valid no matter which of the account's
-						// MySQL hosts is picked below -- only the link's
-						// "host" query param needs to change, which the
-						// x-data below does entirely client-side.
-						$db_myadmin_all_sso_base = null;
+						// The token covers the host, so every host needs its own link.
+						// Must stay in sync with verify_token() in hestia-sso.php.
+						$db_myadmin_all_sso_urls = [];
 						if (!empty($_SESSION["PHPMYADMIN_KEY"])) {
 							$time = time();
-							$hestia_sso_token_all = password_hash(
-								"__all__" . $user_plain . $_SESSION["user_combined_ip"] . $time . $_SESSION["PHPMYADMIN_KEY"],
-								PASSWORD_DEFAULT,
-							);
-							$db_myadmin_all_sso_base =
-								$db_myadmin_link .
-								"hestia-sso.php?" .
-								http_build_query([
-									"user" => $user_plain,
-									"exp" => $time,
-									"hestia_token" => $hestia_sso_token_all,
-								]);
+							foreach (array_keys($mysql_host_db_counts) as $mysql_host) {
+								$hestia_sso_token_all = hash_hmac(
+									"sha256",
+									implode("\0", [
+										"__all__",
+										$user_plain,
+										$_SESSION["user_combined_ip"],
+										(string) $time,
+										$mysql_host,
+									]),
+									$_SESSION["PHPMYADMIN_KEY"],
+								);
+								$db_myadmin_all_sso_urls[$mysql_host] =
+									$db_myadmin_link .
+									"hestia-sso.php?" .
+									http_build_query([
+										"host" => $mysql_host,
+										"user" => $user_plain,
+										"exp" => $time,
+										"hestia_token" => $hestia_sso_token_all,
+									]);
+							}
 						}
-						$mysql_hosts_available = array_keys($mysql_host_db_counts);
 					?>
-					<?php if ($db_myadmin_all_sso_base !== null && count($mysql_hosts_available) > 1) { ?>
+					<?php if (count($db_myadmin_all_sso_urls) > 1) { ?>
 						<div class="u-pos-relative" x-data="{ open: false }" @click.outside="open = false">
 							<a
 								class="button button-secondary <?= tohtml(ipUsed() ? "button-suspended" : "") ?>"
@@ -97,10 +102,10 @@ if (isset($mysql_host_db_counts["localhost"])) {
 								<i class="fas fa-caret-down u-ml5"></i>
 							</a>
 							<ul class="toolbar-button-menu" x-show="open" x-cloak>
-								<?php foreach ($mysql_hosts_available as $mysql_host_option) { ?>
+								<?php foreach ($db_myadmin_all_sso_urls as $mysql_host_option => $mysql_host_url) { ?>
 									<li>
 										<a
-											href="<?= tohtml($db_myadmin_all_sso_base . "&" . http_build_query(["host" => $mysql_host_option])) ?>"
+											href="<?= tohtml($mysql_host_url) ?>"
 											target="_blank"
 										>
 											<?= tohtml($mysql_host_option) ?>
@@ -110,7 +115,7 @@ if (isset($mysql_host_db_counts["localhost"])) {
 							</ul>
 						</div>
 					<?php } else { ?>
-						<a class="button button-secondary <?= tohtml(ipUsed() ? "button-suspended" : "") ?>" href="<?= tohtml($db_myadmin_all_sso_base !== null ? $db_myadmin_all_sso_base . "&" . http_build_query(["host" => $db_myadmin_all_host]) : $db_myadmin_link) ?>" target="_blank">
+						<a class="button button-secondary <?= tohtml(ipUsed() ? "button-suspended" : "") ?>" href="<?= tohtml($db_myadmin_all_sso_urls[$db_myadmin_all_host] ?? $db_myadmin_link) ?>" target="_blank">
 							<i class="fas fa-database icon-orange"></i>phpMyAdmin
 						</a>
 					<?php } ?>

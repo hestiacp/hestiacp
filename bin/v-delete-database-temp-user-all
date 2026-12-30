@@ -4,7 +4,7 @@
 #
 # example: v-delete-database-temp-user-all wordpress hestia_sso_user
 #
-# Revokes a "temp user" created by v-add-database-temp-user-all and removes it.
+# Deletes a "temp user" created by v-add-database-temp-user-all.
 
 #----------------------------------------------------------#
 #                Variables & Functions                     #
@@ -34,6 +34,8 @@ is_format_valid 'user' 'dbuser' 'host'
 is_system_enabled "$DB_SYSTEM" 'DB_SYSTEM'
 is_object_valid 'user' 'USER' "$user"
 is_object_unsuspended 'user' 'USER' "$user"
+# Only accept a database host that is configured on this server
+is_object_valid "../../../conf/mysql" 'HOST' "$host"
 
 if [[ $dbuser != *"hestia_sso"* ]]; then
 	echo "DBUSER is invalid SSO user"
@@ -46,8 +48,6 @@ check_hestia_demo_mode
 #----------------------------------------------------------#
 #                       Action                             #
 #----------------------------------------------------------#
-
-databases=$($BIN/v-list-databases "$user" plain | awk -F'\t' -v h="$host" '$3==h && $4=="mysql" {print $1}')
 
 delete_mysql_database_temp_user_all
 

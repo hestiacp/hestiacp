@@ -530,52 +530,31 @@ delete_mysql_database_temp_user() {
 	mysql_query "$query" > /dev/null
 }
 
-# Same as add_mysql_database_temp_user(), but grants access to every database
-# listed in the (space-separated) $databases variable instead of a single
-# $database. Every entry in $databases must already be a validated, existing
-# database name (never free-form input) -- callers are expected to build it
-# from v-list-databases, exactly like add_mysql_database_temp_user() relies
-# on $database already having been validated via is_object_valid.
+# Same as add_mysql_database_temp_user(), but grants access to every database in
+# $databases (separated by whitespace). The names must come from v-list-databases.
+# Fails without leaving a user behind if one of the grants can not be added.
 add_mysql_database_temp_user_all() {
+	local db_name db_grant
 	mysql_connect $host
-
-	mysql_ver_sub=$(echo $mysql_ver | cut -d '.' -f1)
-	mysql_ver_sub_sub=$(echo $mysql_ver | cut -d '.' -f2)
 
 	dbpass_esc=$(mysql_sql_escape "$dbpass")
 
-	if [ "$mysql_fork" = "mysql" ] && [ "$mysql_ver_sub" -ge 8 ]; then
-		query="CREATE USER \`$dbuser\`@\`%\`
-			IDENTIFIED BY '$dbpass_esc'"
-		mysql_query "$query" > /dev/null
+	query="CREATE USER \`$dbuser\`@\`%\` IDENTIFIED BY '$dbpass_esc'"
+	mysql_query "$query" > /dev/null || return 1
 
-		for database in $databases; do
-			query="GRANT ALL ON \`$database\`.* TO \`$dbuser\`@\`%\`"
-			mysql_query "$query" > /dev/null
-		done
-	else
-		first="yes"
-		for database in $databases; do
-			if [ "$first" = "yes" ]; then
-				query="GRANT ALL ON \`$database\`.* TO \`$dbuser\`@\`%\`
-	    			IDENTIFIED BY '$dbpass_esc'"
-				first="no"
-			else
-				query="GRANT ALL ON \`$database\`.* TO \`$dbuser\`@\`%\`"
-			fi
-			mysql_query "$query" > /dev/null
-		done
-	fi
+	for db_name in $databases; do
+		if ! db_grant=$(mysql_grant_db_name "$db_name") \
+			|| ! mysql_query "GRANT ALL ON \`$db_grant\`.* TO \`$dbuser\`@\`%\`" > /dev/null; then
+			mysql_query "DROP USER '$dbuser'@'%'" > /dev/null
+			return 1
+		fi
+	done
 }
 
+# Dropping the user also removes all of its grants
 delete_mysql_database_temp_user_all() {
 	mysql_connect $host
-	for database in $databases; do
-		query="REVOKE ALL ON \`$database\`.* FROM \`$dbuser\`@\`%\`"
-		mysql_query "$query" > /dev/null
-	done
-	query="DROP USER '$dbuser'@'%'"
-	mysql_query "$query" > /dev/null
+	mysql_query "DROP USER '$dbuser'@'%'" > /dev/null
 }
 
 # Check if database host do not exist in config

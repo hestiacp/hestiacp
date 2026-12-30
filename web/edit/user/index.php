@@ -256,8 +256,10 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 		unset($output);
 	}
 
-	// Change subdomain grouping preference
+	// Change subdomain grouping preference. The field is only part of the form while the
+	// server-wide setting is on, so keep the saved value when it was not submitted.
 	if (
+		isset($_POST["v_subdomain_grouping_pref"]) &&
 		$v_subdomain_grouping_pref != $_POST["v_subdomain_grouping_pref"] &&
 		empty($_SESSION["error_msg"])
 	) {

@@ -13,7 +13,7 @@
 # loaded inside of the VirtualHost for HTTP and HTTPS (RewriteMap, Header).
 # All levels are tested and applied together. If a test fails nothing is
 # changed and the error of the web server is shown. Directives for a web server
-# that the domain does not use are refused, the ones it already has are kept.
+# that the domain does not use are refused.
 
 #----------------------------------------------------------#
 #                Variables & Functions                     #
@@ -49,7 +49,7 @@ format_domain
 cleanup() {
 	local field
 	if [ -n "$changing" ]; then
-		for field in $fields error; do
+		for field in $DIRECTIVES_FIELDS error; do
 			if [ -e "$tmpdir/old/$field" ]; then
 				mv -f "$tmpdir/old/$field" "$dir/$field"
 			else
@@ -60,10 +60,7 @@ cleanup() {
 		link_web_directives
 	fi
 	rm -rf "$tmpdir"
-	# Nothing left to keep
-	if [ -z "$(find "$dir" -type f -size +0)" ]; then
-		rm -rf "$dir"
-	fi
+	remove_empty_directives
 }
 
 #----------------------------------------------------------#
@@ -73,14 +70,16 @@ cleanup() {
 check_args '5' "$#" 'USER DOMAIN NGINX_HTTP NGINX_SERVER APACHE [RESTART]'
 is_format_valid 'user' 'domain' 'restart'
 is_system_enabled "$WEB_SYSTEM" 'WEB_SYSTEM'
+# Before the domain is read, it may change while this waits
+directives_lock
 is_object_valid 'user' 'USER' "$user"
 is_object_unsuspended 'user' 'USER' "$user"
 is_object_valid 'web' 'DOMAIN' "$domain"
 is_object_unsuspended 'web' 'DOMAIN' "$domain"
 get_domain_values 'web'
-fields=$(directives_fields | xargs)
-for field in nginx_http nginx_server apache; do
-	if [ -n "${!field}" ] && [[ " $fields " != *" $field "* ]]; then
+used=" $(directives_fields | xargs) "
+for field in $DIRECTIVES_FIELDS; do
+	if [ -n "${!field}" ] && [[ "$used" != *" $field "* ]]; then
 		check_result "$E_DISABLED" "$domain is not served by ${field%%_*}"
 	fi
 done
@@ -92,25 +91,22 @@ check_hestia_demo_mode
 #                       Action                             #
 #----------------------------------------------------------#
 
-directives_lock
-
 # Only root can read the directives, they may contain secrets
-umask 077
 dir=$(directives_path)
-mkdir -p "$dir"
+mkdir -p -m 700 "$dir"
 tmpdir=$(mktemp -d "$dir.XXXXXX")
 check_result $? "unable to create a folder next to $dir" "$E_DISK"
 trap cleanup EXIT
 mkdir "$tmpdir/old" "$tmpdir/new"
 cp -a "$dir/." "$tmpdir/old/"
 check_result $? "unable to save the current directives" "$E_DISK"
-for field in $fields; do
+for field in $DIRECTIVES_FIELDS; do
 	read_directives_file "${!field}" "$tmpdir/new/$field"
 done
 
 # From here on every way out restores the previous directives
 changing='yes'
-for field in $fields; do
+for field in $DIRECTIVES_FIELDS; do
 	mv -f "$tmpdir/new/$field" "$dir/$field"
 	check_result $? "unable to write $dir/$field" "$E_DISK"
 done

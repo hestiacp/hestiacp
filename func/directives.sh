@@ -17,6 +17,8 @@
 #
 # The functions use $user and $domain.
 
+DIRECTIVES_FIELDS='nginx_http nginx_server apache'
+
 directives_path() {
 	echo "$HOMEDIR/$user/conf/web/$domain/directives"
 }
@@ -84,7 +86,8 @@ link_directives_field() {
 link_web_directives() {
 	local conf="$HOMEDIR/$user/conf/web/$domain"
 	if [ "$WEB_SYSTEM" = 'nginx' ] || [ "$PROXY_SYSTEM" = 'nginx' ]; then
-		link_directives_field nginx_http "/etc/nginx/conf.d/domains/$domain.http.conf"
+		# No domain can have a "_" in its name and take over the symlink
+		link_directives_field nginx_http "/etc/nginx/conf.d/domains/$domain.http_directives.conf"
 		link_directives_field nginx_server "$conf/nginx.conf_directives"
 		link_directives_field nginx_server "$conf/nginx.ssl.conf_directives"
 	fi
@@ -92,6 +95,30 @@ link_web_directives() {
 		link_directives_field apache "$conf/$WEB_SYSTEM.conf_directives"
 		link_directives_field apache "$conf/$WEB_SYSTEM.ssl.conf_directives"
 	fi
+}
+
+# Remove the folder if no field has content
+remove_empty_directives() {
+	local dir
+	dir=$(directives_path)
+	if [ -z "$(find "$dir" -type f -size +0 ! -name error)" ]; then
+		rm -rf "$dir"
+	fi
+}
+
+# Delete the fields of web servers that do not serve the domain anymore. The
+# panel does not show them, so nothing may be left there.
+delete_unused_directives() {
+	local dir field used
+	dir=$(directives_path)
+	[ -d "$dir" ] || return 0
+	used=" $(directives_fields | xargs) "
+	for field in $DIRECTIVES_FIELDS; do
+		# Empty instead of removed, a symlink still points to it
+		[[ "$used" == *" $field "* ]] || : > "$dir/$field"
+	done
+	link_web_directives
+	remove_empty_directives
 }
 
 # Test the nginx configuration on disk and print the errors. $1 is the previous
@@ -103,7 +130,7 @@ test_nginx_directives() {
 	result=$?
 	if [ "$result" -eq 0 ]; then
 		errors=$("$HESTIA_PHP" "$HESTIA/func/internal/nginx_directives.php" \
-			"$dump" "/etc/nginx/conf.d/domains/$domain.http.conf" "$1" 2>&1)
+			"$dump" "/etc/nginx/conf.d/domains/$domain.http_directives.conf" "$1" 2>&1)
 		result=$?
 	fi
 	rm -f "$dump"

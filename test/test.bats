@@ -4262,6 +4262,49 @@ function mysql_add_legacy_grant() {
     run bash -c "grep -A3 'hestia_sso_token =' '$gen' | grep -q 'password_hash'"; assert_failure
 }
 
+@test "SSO token: hestia-sso.php detects the same IP as the panel" {
+    # Both sides sign the IP, so any difference breaks the login (#5068)
+    local dir="$BATS_TEST_TMPDIR/pma" vendor="$HESTIA/web/inc/vendor/divinity76/cloudflare-ip-validator/src/CloudflareIpValidator.php"
+    mkdir -p "$dir"
+    cp "$HESTIA/install/deb/phpmyadmin/hestia-sso.php" "$dir/"
+    cp "$vendor" "$dir/hestia-cloudflare-ip.php"
+    cat > "$dir/test.php" << 'PHP'
+<?php
+ob_start();
+// Same server and client IP, X-Forwarded-For, real and forged Cloudflare, IPv6
+$requests = [
+	[["REMOTE_ADDR" => "192.0.2.1"], "192.0.2.1"],
+	[["REMOTE_ADDR" => "192.0.2.10"], "192.0.2.10"],
+	[["REMOTE_ADDR" => "192.0.2.1", "HTTP_X_FORWARDED_FOR" => "198.51.100.7"], "192.0.2.1"],
+	[["REMOTE_ADDR" => "192.0.2.1", "HTTP_CLIENT_IP" => "198.51.100.7"], "192.0.2.1"],
+	[["REMOTE_ADDR" => "104.16.0.1", "HTTP_CF_CONNECTING_IP" => "198.51.100.7"], "198.51.100.7"],
+	[["REMOTE_ADDR" => "192.0.2.1", "HTTP_CF_CONNECTING_IP" => "198.51.100.7"], "192.0.2.1"],
+	[["REMOTE_ADDR" => "::ffff:192.0.2.1"], "192.0.2.1"],
+	[["REMOTE_ADDR" => "2001:db8::1"], "2001:db8::1"],
+];
+// Not empty and without a token: only load the class
+$_GET = ["test" => "1"];
+require __DIR__ . "/hestia-sso.php";
+require $argv[1];
+$failed = 0;
+foreach ($requests as [$server, $expected]) {
+	$_SERVER = $server + ["SERVER_ADDR" => "192.0.2.10"];
+	$sso = (new Hestia_API())->get_user_ip();
+	$panel = get_real_user_ip();
+	if ($sso !== $expected || $panel !== $expected) {
+		fwrite(STDERR, json_encode($server) . " sso=$sso panel=$panel expected=$expected\n");
+		$failed = 1;
+	}
+}
+ob_end_clean();
+echo $failed ? "failed" : "same IP";
+exit($failed);
+PHP
+    run "$HESTIA/php/bin/php" "$dir/test.php" "$HESTIA/web/inc/helpers.php"
+    assert_success
+    assert_output "same IP"
+}
+
 @test "MYSQL grants: Delete database removes all grants" {
     mysql_add_legacy_grant "${user}_wc_db" "${user}_wcuser"
 

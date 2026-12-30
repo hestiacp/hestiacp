@@ -1,4 +1,5 @@
 <?php
+use Divinity76\CloudflareIpValidator\CloudflareIpValidator;
 
 /* Hestia way to enable support for SSO to PHPmyAdmin */
 /* To install please run v-add-sys-pma-sso */
@@ -8,6 +9,11 @@ define("PHPMYADMIN_KEY", "%PHPMYADMIN_KEY%");
 define("API_HOST_NAME", "%API_HOST_NAME%");
 define("API_HESTIA_PORT", "%API_HESTIA_PORT%");
 define("API_KEY", "%API_KEY%");
+
+/* Copy of the class the panel uses, placed here by v-add-sys-pma-sso */
+if (is_file(__DIR__ . "/hestia-cloudflare-ip.php")) {
+	require_once __DIR__ . "/hestia-cloudflare-ip.php";
+}
 
 class Hestia_API {
 	/** @var string */
@@ -79,41 +85,36 @@ class Hestia_API {
 		}
 	}
 
+	/*
+	 * Must return the same IP as get_real_user_ip() in web/inc/helpers.php, as the
+	 * panel signs the token with it. That file can not be included here: open_basedir
+	 * of the PHP-FPM pool that runs phpMyAdmin does not allow access to $HESTIA.
+	 */
 	public function get_user_ip() {
-		// Saving user IPs to the session for preventing session hijacking
-		$user_combined_ip = [];
-		if ($_SERVER["REMOTE_ADDR"] != $_SERVER["SERVER_ADDR"]) {
-			$user_combined_ip[] = $_SERVER["REMOTE_ADDR"];
+		$ip = "";
+		if (
+			!empty($_SERVER["REMOTE_ADDR"]) &&
+			filter_var($_SERVER["REMOTE_ADDR"], FILTER_VALIDATE_IP)
+		) {
+			$ip = $_SERVER["REMOTE_ADDR"];
 		}
-		if (isset($_SERVER["HTTP_CLIENT_IP"])) {
-			$user_combined_ip .= "|" . $_SERVER["HTTP_CLIENT_IP"];
+
+		// Only trust the header when the request really comes from Cloudflare
+		if (
+			!empty($_SERVER["HTTP_CF_CONNECTING_IP"]) &&
+			filter_var($_SERVER["HTTP_CF_CONNECTING_IP"], FILTER_VALIDATE_IP) &&
+			!empty($ip) &&
+			class_exists(CloudflareIpValidator::class) &&
+			CloudflareIpValidator::isCloudflareIp($ip)
+		) {
+			$ip = $_SERVER["HTTP_CF_CONNECTING_IP"];
 		}
-		if (isset($_SERVER["HTTP_X_FORWARDED_FOR"])) {
-			if ($_SERVER["REMOTE_ADDR"] != $_SERVER["HTTP_X_FORWARDED_FOR"]) {
-				$user_combined_ip[] = $_SERVER["HTTP_X_FORWARDED_FOR"];
-			}
+
+		// Handling IPv4-mapped IPv6 address
+		if (strpos($ip, ":") === 0 && strpos($ip, ".") > 0) {
+			$ip = substr($ip, strrpos($ip, ":") + 1);
 		}
-		if (isset($_SERVER["HTTP_FORWARDED_FOR"])) {
-			if ($_SERVER["REMOTE_ADDR"] != $_SERVER["HTTP_FORWARDED_FOR"]) {
-				$user_combined_ip[] = $_SERVER["HTTP_FORWARDED_FOR"];
-			}
-		}
-		if (isset($_SERVER["HTTP_X_FORWARDED"])) {
-			if ($_SERVER["REMOTE_ADDR"] != $_SERVER["HTTP_X_FORWARDED"]) {
-				$user_combined_ip[] = $_SERVER["HTTP_X_FORWARDED"];
-			}
-		}
-		if (isset($_SERVER["HTTP_FORWARDED"])) {
-			if ($_SERVER["REMOTE_ADDR"] != $_SERVER["HTTP_FORWARDED"]) {
-				$user_combined_ip[] = "|" . $_SERVER["HTTP_FORWARDED"];
-			}
-		}
-		if (isset($_SERVER["HTTP_CF_CONNECTING_IP"])) {
-			if (!empty($_SERVER["HTTP_CF_CONNECTING_IP"])) {
-				$user_combined_ip[] = $_SERVER["HTTP_CF_CONNECTING_IP"];
-			}
-		}
-		return implode("|", $user_combined_ip);
+		return $ip;
 	}
 }
 

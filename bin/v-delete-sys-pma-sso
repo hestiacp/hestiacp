@@ -58,6 +58,7 @@ fi
 
 #remove new files
 rm /usr/share/phpmyadmin/hestia-sso.php
+rm -f /usr/share/phpmyadmin/hestia-cloudflare-ip.php
 rm /etc/phpmyadmin/hestia-sso.inc.php
 
 #revert config

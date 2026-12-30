@@ -274,8 +274,6 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 			$return_var,
 		);
 		check_return_code($return_var, $output);
-		unset($_SESSION["userSubdomainGrouping"]);
-		$_SESSION["userSubdomainGrouping"] = $v_subdomain_grouping_pref;
 		unset($output);
 	}
 

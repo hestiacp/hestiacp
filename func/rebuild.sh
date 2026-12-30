@@ -558,7 +558,8 @@ rebuild_dns_domain_conf() {
 
 	# Get domain values
 	get_domain_values 'dns'
-	domain_idn=$(idn2 --quiet "$domain")
+	# idn2 fails when the locale is not UTF-8
+	domain_idn=$(LC_ALL=C.UTF-8 idn2 --quiet "$domain")
 
 	if [ "$SLAVE" != "yes" ]; then
 		# Checking zone file

@@ -36,7 +36,9 @@ source_conf "$HESTIA/conf/hestia.conf"
 
 check_args '3' "$#" 'USER DOMAIN REDIRECT [HTTP-CODE] [RESTART]'
 is_format_valid 'user' 'domain' 'restart'
-is_number_format_valid "$code" "code"
+if [[ ! "$code" =~ ^(301|302|303|307|308)$ ]]; then
+	check_result "$E_INVALID" "Invalid redirect code"
+fi
 is_object_valid 'user' 'USER' "$user"
 is_object_unsuspended 'user' 'USER' "$user"
 is_object_valid 'web' 'DOMAIN' "$domain"
@@ -76,6 +78,13 @@ else
 	if [ -z "$isValidUrl" ]; then
 		check_result $E_INVALID "Invalid redirect"
 	fi
+fi
+
+# FILTER_VALIDATE_URL accepts characters in the path that have a special meaning
+# in the nginx config (; { } $ " ' \). Use percent-encoding for those instead.
+redirect_regex='^[][A-Za-z0-9._~:/@!&()*+,=%-]+$'
+if ! [[ "$redirect" =~ $redirect_regex ]]; then
+	check_result "$E_INVALID" "Invalid redirect"
 fi
 
 # Perform verification if read-only mode is enabled

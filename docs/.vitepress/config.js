@@ -28,7 +28,7 @@ export default defineConfig({
 
 		socialLinks: [
 			{ icon: 'github', link: 'https://github.com/hestiacp/hestiacp' },
-			{ icon: 'twitter', link: 'https://twitter.com/HestiaPanel' },
+			{ icon: 'x', link: 'https://x.com/HestiaPanel' },
 			{ icon: 'facebook', link: 'https://www.facebook.com/hestiacp' },
 		],
 
@@ -42,7 +42,7 @@ export default defineConfig({
 		},
 
 		footer: {
-			message: 'Released under the GPLv3 License.',
+			message: 'Released under the GPLv3 License. · <a href="/privacy">Privacy policy</a>',
 			copyright: 'Copyright © 2019-present Hestia Control Panel',
 		},
 
@@ -109,6 +109,7 @@ function sidebarDocs() {
 				{ text: 'Packages', link: '/docs/user-guide/packages' },
 				{ text: 'Statistics', link: '/docs/user-guide/statistics' },
 				{ text: 'Users', link: '/docs/user-guide/users' },
+				{ text: 'Web apps (Node.js, Python)', link: '/docs/user-guide/web-apps' },
 				{ text: 'Web domains', link: '/docs/user-guide/web-domains' },
 			],
 		},

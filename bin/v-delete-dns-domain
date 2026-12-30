@@ -46,9 +46,9 @@ check_hestia_demo_mode
 #                       Action                             #
 #----------------------------------------------------------#
 
-suspended=$(grep "DOMAIN='$domain'" $USER_DATA/dns.conf | grep "SUSPENDED='yes'")
+suspended=$(grep -F "DOMAIN='$domain'" $USER_DATA/dns.conf | grep "SUSPENDED='yes'")
 
-dnssec=$(grep "DOMAIN='$domain'" $USER_DATA/dns.conf | grep "DNSSEC='yes'")
+dnssec=$(grep -F "DOMAIN='$domain'" $USER_DATA/dns.conf | grep "DNSSEC='yes'")
 
 records=$(wc -l $USER_DATA/dns/$domain.conf | cut -f 1 -d ' ')
 
@@ -60,7 +60,7 @@ if [[ "$DNS_SYSTEM" =~ named|bind ]]; then
 		dns_conf='/etc/bind/named.conf'
 	fi
 
-	sed -i "/\/$user\/conf\/dns\/$domain.db\"/d" $dns_conf
+	sed -i "/\/$user\/conf\/dns\/${domain//./[.]}[.]db\"/d" $dns_conf
 	rm -f $HOMEDIR/$user/conf/dns/$domain.db
 fi
 
@@ -82,7 +82,7 @@ fi
 #----------------------------------------------------------#
 
 # Deleting domain
-sed -i "/DOMAIN='$domain'/ d" $USER_DATA/dns.conf
+sed -i "/DOMAIN='${domain//./[.]}'/ d" $USER_DATA/dns.conf
 rm -f $USER_DATA/dns/$domain.conf
 
 # Decreasing domain value

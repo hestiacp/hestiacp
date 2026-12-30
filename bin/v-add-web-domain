@@ -1,15 +1,19 @@
 #!/bin/bash
 # info: add web domain
-# options: USER DOMAIN [IP] [RESTART] [ALIASES] [PROXY_EXTENSIONS]
+# options: USER DOMAIN [IP] [RESTART] [ALIASES] [PROXY_EXTENSIONS] [IPV6]
 #
 # example: v-add-web-domain admin wonderland.com 192.18.22.43 yes www.wonderland.com
+# example: v-add-web-domain admin wonderland.com 192.18.22.43 yes '' '' 2001:db8::10
 #
 # This function adds virtual host to a server. In cases when ip is
 # undefined in the script, "default" template will be used. The alias of
 # `www.domain.tld` type will be automatically assigned to the domain unless
-# "none" is transmitted as argument. If ip have associated dns name, this
+# "none" is transmitted as argument or the package of the user allows 0 web
+# aliases. If ip have associated dns name, this
 # domain will also get the alias domain-tpl.$ipname. An alias with the ip
 # name is useful during the site testing while dns isn't moved to server yet.
+# The domain gets the first IPv6 address available to the user unless IPV6
+# is an address of the user or "none".
 
 #----------------------------------------------------------#
 #                Variables & Functions                     #
@@ -23,6 +27,7 @@ ip=$3
 restart=$4 # will be moved to the end soon
 aliases=$5
 proxy_ext=$6
+ipv6=$7
 
 # Includes
 # shellcheck source=/etc/hestiacp/hestia.conf
@@ -31,6 +36,8 @@ source /etc/hestiacp/hestia.conf
 source $HESTIA/func/main.sh
 # shellcheck source=/usr/local/hestia/func/domain.sh
 source $HESTIA/func/domain.sh
+# shellcheck source=/usr/local/hestia/func/app.sh
+source $HESTIA/func/app.sh
 # shellcheck source=/usr/local/hestia/func/ip.sh
 source $HESTIA/func/ip.sh
 # shellcheck source=/usr/local/hestia/func/syshealth.sh
@@ -49,8 +56,12 @@ domain_utf=$(idn2 --quiet -d "$domain_idn")
 #----------------------------------------------------------#
 
 is_system_enabled "$WEB_SYSTEM" 'WEB_SYSTEM'
-check_args '2' "$#" 'USER DOMAIN [IP] [RESTART] [ALIASES] [PROXY_EXTENSIONS]'
+check_args '2' "$#" 'USER DOMAIN [IP] [RESTART] [ALIASES] [PROXY_EXTENSIONS] [IPV6]'
 is_format_valid 'user' 'domain' 'aliases' 'ip' 'proxy_ext' 'restart'
+# idn2 maps Unicode dot variants to '.', so check the name used in paths
+if ! is_domain_name_safe "$domain_idn"; then
+	check_result "$E_INVALID" "invalid domain format :: $domain"
+fi
 is_object_valid 'user' 'USER' "$user"
 is_object_unsuspended 'user' 'USER' "$user"
 is_package_full 'WEB_DOMAINS'
@@ -81,7 +92,24 @@ is_base_domain_owner "$domain,$aliases"
 if [ -n "$ip" ]; then
 	is_ip_valid "$ip" "$user"
 else
-	get_user_ip
+	get_user_ip_if_available
+fi
+
+# Without IPV6 the first IPv6 address available to the user is assigned
+if [ "$ipv6" = 'none' ]; then
+	ipv6=''
+	local_ipv6=''
+elif [ -n "$ipv6" ]; then
+	is_format_valid 'ipv6'
+	ipv6=$(normalize_ipv6 "$ipv6")
+else
+	get_user_ipv6
+fi
+if [ -n "$ipv6" ]; then
+	is_ipv6_valid "$ipv6" "$user"
+fi
+if [ -z "$ip" ] && [ -z "$ipv6" ]; then
+	check_result "$E_INVALID" "web domain $domain needs an IPv4 or IPv6 address"
 fi
 
 # Perform verification if read-only mode is enabled
@@ -94,11 +122,38 @@ check_hestia_demo_mode
 # Reading user values
 source_conf "$USER_DATA/user.conf"
 
+# The default templates of the user can't be the one of web domain applications
+is_app_template_change_valid "$user" "$domain" "$WEB_TEMPLATE" 'web'
+if [ -n "$PROXY_SYSTEM" ]; then
+	is_app_template_change_valid "$user" "$domain" "$PROXY_TEMPLATE" 'proxy'
+fi
+
 [[ -e "$HOMEDIR/$user/web/$domain" ]] && check_result "$E_EXISTS" "Web domain folder for $domain should not exist"
 
+# Remove the partially created domain directory and logs when a step below
+# fails, so that the domain can be added again. Exits with the status of the
+# failed step.
+remove_new_domain_dir() {
+	local rc=$?
+	(cd_user_dir "$user" "web" root && rm -rf -- "./$domain")
+	rm -f "/var/log/$WEB_SYSTEM/domains/$domain.bytes" \
+		"/var/log/$WEB_SYSTEM/domains/$domain.log" \
+		"/var/log/$WEB_SYSTEM/domains/$domain.error.log"
+	exit "$rc"
+}
+
 # Creating domain directories
-mkdir $HOMEDIR/$user/web/$domain
-chown $user:$user $HOMEDIR/$user/web/$domain
+# Operate relative to the verified root-owned web directory, a user who owns
+# $HOMEDIR/$user could otherwise swap "web" for a symlink at any time
+(
+	enter_user_dir "$user" "web" root
+	mkdir -- "./$domain" || check_result "$E_EXISTS" "Web domain folder for $domain should not exist"
+	if ! chown -h "$user:$user" -- "./$domain"; then
+		rmdir -- "./$domain"
+		check_result "$E_FORBIDEN" "Unable to change the owner of $HOMEDIR/$user/web/$domain"
+	fi
+	exit 0
+) || exit $?
 $BIN/v-add-fs-directory "$user" "$HOMEDIR/$user/web/$domain/public_html"
 $BIN/v-add-fs-directory "$user" "$HOMEDIR/$user/web/$domain/document_errors"
 $BIN/v-add-fs-directory "$user" "$HOMEDIR/$user/web/$domain/cgi-bin"
@@ -110,31 +165,43 @@ $BIN/v-add-fs-directory "$user" "$HOMEDIR/$user/web/$domain/logs"
 touch /var/log/$WEB_SYSTEM/domains/$domain.bytes \
 	/var/log/$WEB_SYSTEM/domains/$domain.log \
 	/var/log/$WEB_SYSTEM/domains/$domain.error.log
-ln -f -s /var/log/$WEB_SYSTEM/domains/$domain.*log \
-	$HOMEDIR/$user/web/$domain/logs/
+# The logs directory is owned by the user, link inside the verified directory
+(
+	enter_user_dir "$user" "web/$domain/logs"
+	ln -f -s /var/log/$WEB_SYSTEM/domains/$domain.*log .
+	exit 0
+) || remove_new_domain_dir
 
 # Adding domain skeleton
 user_exec cp -r $WEBTPL/skel/* "$HOMEDIR/$user/web/$domain/" > /dev/null 2>&1
-for file in $(find "$HOMEDIR/$user/web/$domain/" -type f); do
-	sed -i "s/%domain%/$domain/g" $file
-done
+# Content is owned by the user, never edit it as root
+user_exec find "$HOMEDIR/$user/web/$domain/" -type f \
+	-exec sed -i "s/%domain%/$domain/g" {} + > /dev/null 2>&1
 
 # Changing file owner & permission
-chown -R $user:$user $HOMEDIR/$user/web/$domain
+(
+	enter_user_dir "$user" "web" root
+	chown -R --no-dereference "$user:$user" -- "./$domain"
+	exit 0
+) || remove_new_domain_dir
 chown root:$user /var/log/$WEB_SYSTEM/domains/$domain.* $conf
 chmod 640 /var/log/$WEB_SYSTEM/domains/$domain.*
 user_exec chmod 751 $HOMEDIR/$user/web/$domain/*
 user_exec chmod 551 $HOMEDIR/$user/web/$domain/stats $HOMEDIR/$user/web/$domain/logs
 # Apply 755 to directories (excluding public_html) and 644 to files
-find "$HOMEDIR/$user/web/$domain/public_html" -mindepth 1 -type d -print0 | xargs -0 -r chmod 755
-find "$HOMEDIR/$user/web/$domain/public_html" -type f -print0 | xargs -0 -r chmod 644
+user_exec find "$HOMEDIR/$user/web/$domain/public_html" -mindepth 1 -type d -exec chmod 755 {} +
+user_exec find "$HOMEDIR/$user/web/$domain/public_html" -type f -exec chmod 644 {} +
 
 # domain folder permissions: DOMAINDIR_WRITABLE: default-val:no source:hestia.conf
 DOMAINDIR_MODE=551
 if [ "$DOMAINDIR_WRITABLE" = 'yes' ]; then DOMAINDIR_MODE=751; fi
 
 user_exec chmod $DOMAINDIR_MODE $HOMEDIR/$user/web/$domain
-chown --no-dereference $user:www-data $HOMEDIR/$user/web/$domain/public_*html
+(
+	enter_user_dir "$user" "web/$domain"
+	chown --no-dereference "$user:www-data" -- public_*html
+	exit 0
+) || remove_new_domain_dir
 
 # Adding PHP-FPM backend
 if [ -n "$WEB_BACKEND" ]; then
@@ -153,7 +220,8 @@ if [ -n "$WEB_BACKEND" ]; then
 fi
 
 # Preparing domain aliases
-if [ "$aliases" = 'none' ]; then
+# The default aliases are skipped when the package doesn't allow any alias
+if [ "$aliases" = 'none' ] || [ "$WEB_ALIASES" = '0' ]; then
 	ALIAS=''
 else
 	ALIAS="www.$domain"
@@ -174,9 +242,11 @@ else
 		ALIAS="$aliases"
 	fi
 
-	ip_alias=$(get_ip_alias "$domain")
-	if [ -n "$ip_alias" ]; then
-		ALIAS="$ALIAS,$ip_alias"
+	if [ -n "$local_ip" ]; then
+		ip_alias=$(get_ip_alias "$domain")
+		if [ -n "$ip_alias" ]; then
+			ALIAS="$ALIAS,$ip_alias"
+		fi
 	fi
 fi
 
@@ -228,7 +298,12 @@ fi
 #----------------------------------------------------------#
 
 # Increasing counters
-increase_ip_value "$local_ip"
+if [ -n "$local_ip" ]; then
+	increase_ip_value "$local_ip"
+fi
+if [ -n "$local_ipv6" ]; then
+	increase_ip_value "$local_ipv6"
+fi
 increase_user_value "$user" '$U_WEB_DOMAINS'
 increase_user_value "$user" '$U_WEB_ALIASES' "$alias_number"
 
@@ -238,7 +313,7 @@ time=$(echo "$time_n_date" | cut -f 1 -d \ )
 date=$(echo "$time_n_date" | cut -f 2 -d \ )
 
 # Adding domain in web.conf
-echo "DOMAIN='$domain' IP='$ip' IP6='' CUSTOM_DOCROOT='' ALIAS='$ALIAS' TPL='$WEB_TEMPLATE'\
+echo "DOMAIN='$domain' IP='$ip' IP6='$local_ipv6' CUSTOM_DOCROOT='' ALIAS='$ALIAS' TPL='$WEB_TEMPLATE'\
  SSL='no' SSL_FORCE='no' SSL_HOME='same' LETSENCRYPT='no' FTP_USER='' FTP_MD5=''\
  BACKEND='$BACKEND_TEMPLATE' PROXY='$PROXY_TEMPLATE' PROXY_EXT='$PROXY_EXT'\
  STATS='' STATS_USER='' STATS_CRYPT='' U_DISK='0' U_BANDWIDTH='0'\

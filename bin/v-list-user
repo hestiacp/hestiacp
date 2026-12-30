@@ -33,6 +33,7 @@ json_list() {
         "DNS_TEMPLATE": "'$DNS_TEMPLATE'",
         "WEB_DOMAINS": "'$WEB_DOMAINS'",
         "WEB_ALIASES": "'$WEB_ALIASES'",
+        "WEB_APPS": "'${WEB_APPS:-0}'",
         "DNS_DOMAINS": "'$DNS_DOMAINS'",
         "DNS_RECORDS": "'$DNS_RECORDS'",
         "MAIL_DOMAINS": "'$MAIL_DOMAINS'",
@@ -75,9 +76,11 @@ json_list() {
         "U_MAIL_DOMAINS": "'$U_MAIL_DOMAINS'",
         "U_MAIL_DKIM": "'$U_MAIL_DKIM'",
         "U_MAIL_ACCOUNTS": "'$U_MAIL_ACCOUNTS'",
+        "U_MAIL_SSL": "'$U_MAIL_SSL'",
         "U_DATABASES": "'$U_DATABASES'",
         "U_CRON_JOBS": "'$U_CRON_JOBS'",
         "U_BACKUPS": "'$U_BACKUPS'",
+        "U_BACKUPS_INCREMENTAL": "'${U_BACKUPS_INCREMENTAL:-0}'",
         "BACKUPS_INCREMENTAL": "'$BACKUPS_INCREMENTAL'",
         "LANGUAGE": "'$LANGUAGE'",
         "THEME": "'$THEME'",
@@ -105,6 +108,7 @@ shell_list() {
 	echo "SHELL:         $SHELL"
 	echo "WEB DOMAINS:   $U_WEB_DOMAINS/$WEB_DOMAINS"
 	echo "WEB ALIASES:   $U_WEB_ALIASES/$WEB_ALIASES"
+	echo "WEB APPS:      ${WEB_APPS:-0}"
 	echo "DNS DOMAINS:   $U_DNS_DOMAINS/$DNS_DOMAINS"
 	echo "DNS RECORDS:   $U_DNS_RECORDS/$DNS_RECORDS"
 	echo "MAIL DOMAINS:  $U_MAIL_DOMAINS/$MAIL_DOMAINS"

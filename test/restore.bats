@@ -69,7 +69,9 @@ function validate_web_domain() {
         fi
     fi
     # Test HTTP
-    run curl --location --silent --show-error --insecure --resolve "${domain}:80:${domain_ip}" "http://${domain}/${webpath}"
+    # Pin port 443 too: when SSL_FORCE is on, --location follows the redirect to
+    # https://, which would otherwise resolve through /etc/hosts
+    run curl --location --silent --show-error --insecure --resolve "${domain}:80:${domain_ip}" --resolve "${domain}:443:${domain_ip}" "http://${domain}/${webpath}"
     assert_success
     assert_output --partial "$webproof"
 
@@ -589,6 +591,105 @@ function validate_web_domain() {
 }
 
 @test "Restore[2]: From Vesta Cleanup" {
+    run v-delete-user $userbk
+    assert_success
+    refute_output
+}
+
+# Round trip of a fresh backup: web.conf keys that v-restore-user rebuilds
+# one by one must survive the restore
+@test "Restore[5]: Hestia backup keeps SSL_KEY_ALGO of web domains" {
+    local domain="ssl-key-algo.hestia.com"
+
+    if [ -d "$HOMEDIR/$userbk" ]; then
+        run v-delete-user $userbk
+        assert_success
+        refute_output
+    fi
+
+    run v-add-user $userbk $userbk test@hestia.com
+    assert_success
+
+    run v-add-web-domain $userbk $domain
+    assert_success
+
+    USER_DATA=$HESTIA/data/users/$userbk
+    add_object_key 'web' 'DOMAIN' "$domain" 'SSL_KEY_ALGO' 'LETSENCRYPT'
+    update_object_value 'web' 'DOMAIN' "$domain" '$SSL_KEY_ALGO' 'ecdsa-384'
+    assert_equal "$(get_object_value 'web' 'DOMAIN' "$domain" '$SSL_KEY_ALGO')" 'ecdsa-384'
+
+    run v-backup-user $userbk
+    assert_success
+
+    local archive_name
+    archive_name=$(grep -o "^BACKUP='[^']*'" "$USER_DATA/backup.conf" | tail -n1 | cut -d "'" -f 2)
+    refute [ -z "$archive_name" ]
+    assert_file_exist "$BACKUP/$archive_name"
+
+    run v-delete-user $userbk
+    assert_success
+    refute_output
+
+    run v-restore-user $userbk "$archive_name"
+    assert_success
+
+    rm -f "$BACKUP/$archive_name"
+
+    assert_equal "$(get_object_value 'web' 'DOMAIN' "$domain" '$SSL_KEY_ALGO')" 'ecdsa-384'
+}
+
+@test "Restore[5]: Hestia backup warns about mailboxes with an MD5 password" {
+    local domain="md5-password.hestia.com"
+    local hash='$1$Ab3dEf9h$bzr9YWDGFWDVEJ4yFWGLK0'
+    local account archive_name
+
+    run v-add-mail-domain $userbk $domain
+    assert_success
+    for account in old crypt imported suspended bcrypt; do
+        run v-add-mail-account $userbk $domain $account t3st-p4ssw0rd
+        assert_success
+    done
+
+    USER_DATA=$HESTIA/data/users/$userbk
+    update_object_value "mail/$domain" 'ACCOUNT' 'old' '$MD5' "{MD5}$hash"
+    update_object_value "mail/$domain" 'ACCOUNT' 'crypt' '$MD5' "{MD5-CRYPT}$hash"
+    update_object_value "mail/$domain" 'ACCOUNT' 'imported' '$MD5' "{SHA512-CRYPT}$hash"
+    update_object_value "mail/$domain" 'ACCOUNT' 'suspended' '$MD5' "{MD5}$hash"
+    run v-suspend-mail-account $userbk $domain suspended
+    assert_success
+
+    source $HESTIA/func/domain.sh
+    run list_md5_mail_accounts $userbk $domain
+    assert_output "old@$domain
+crypt@$domain
+imported@$domain
+suspended@$domain"
+
+    run v-backup-user $userbk
+    assert_success
+    archive_name=$(grep -o "^BACKUP='[^']*'" "$USER_DATA/backup.conf" | tail -n1 | cut -d "'" -f 2)
+
+    run v-restore-mail-domain $userbk "$archive_name" $domain
+    rm -f "$BACKUP/$archive_name"
+    assert_success
+    assert_line --partial "- old@$domain"
+    assert_line --partial "- suspended@$domain"
+    refute_line --partial "- bcrypt@$domain"
+    refute_output --partial "$hash"
+    # Only the administrator gets a notification
+    run grep "Mailboxes with a weak password.*$domain" "$HESTIA/data/users/$ROOT_USER/notifications.conf"
+    assert_success
+    run grep "Mailboxes with a weak password" "$USER_DATA/notifications.conf"
+    assert_failure
+
+    # A new password replaces the hash
+    run v-change-mail-account-password $userbk $domain old n3w-p4ssw0rd
+    assert_success
+    run list_md5_mail_accounts $userbk $domain
+    refute_line "old@$domain"
+}
+
+@test "Restore[5]: Cleanup" {
     run v-delete-user $userbk
     assert_success
     refute_output

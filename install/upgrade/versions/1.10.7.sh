@@ -23,45 +23,92 @@ upgrade_config_set_value 'UPGRADE_UPDATE_FILEMANAGER_CONFIG' 'false'
 upgrade_config_set_value 'UPGRADE_UPDATE_MAIL_TEMPLATES' 'false'
 upgrade_config_set_value 'UPGRADE_REBUILD_USERS' 'false'
 
-# Allow the phpMyAdmin SSO API key to also call the new "log in with access to
-# all databases" commands used by the generic phpMyAdmin button
-if [[ -f "$HESTIA/data/api/phpmyadmin-sso" ]] && ! grep -q 'v-add-database-temp-user-all' "$HESTIA/data/api/phpmyadmin-sso"; then
-	echo "[ * ] Updating phpMyAdmin SSO API permissions"
-	sed -i "s|COMMANDS='v-add-database-temp-user,v-delete-database-temp-user'|COMMANDS='v-add-database-temp-user,v-delete-database-temp-user,v-add-database-temp-user-all,v-delete-database-temp-user-all'|g" "$HESTIA/data/api/phpmyadmin-sso"
-fi
+# Add actionflush to Hestia Fail2Ban action for existing installations (#5022 / #5936)
+f2b_action="/etc/fail2ban/action.d/hestia.conf"
+hestia_f2b_action="$HESTIA_INSTALL_DIR/fail2ban/action.d/hestia.conf"
 
-# hestia-sso.php is only ever written once, by v-add-sys-pma-sso at initial
-# setup -- a plain package upgrade never touches it again. Servers that
-# enabled SSO before this version would otherwise keep running the old
-# script forever, silently missing the "__all__" sentinel handling the
-# updated generic phpMyAdmin button (list_db.php) now relies on. Re-deploy
-# it here, reusing the already-generated keys instead of rotating them.
-if [[ -f "/usr/share/phpmyadmin/hestia-sso.php" ]] && ! grep -q '"__all__"' "/usr/share/phpmyadmin/hestia-sso.php"; then
-	echo "[ * ] Updating phpMyAdmin SSO script"
-	pma_key=$(grep -oP 'define\("PHPMYADMIN_KEY", "\K[^"]+' /usr/share/phpmyadmin/hestia-sso.php)
-	api_key=$(grep -oP 'define\("API_KEY", "\K[^"]+' /usr/share/phpmyadmin/hestia-sso.php)
-	api_host=$(grep -oP 'define\("API_HOST_NAME", "\K[^"]+' /usr/share/phpmyadmin/hestia-sso.php)
-	api_port=$(grep -oP 'define\("API_HESTIA_PORT", "\K[^"]+' /usr/share/phpmyadmin/hestia-sso.php)
-	if [[ -n "$pma_key" && -n "$api_key" && -n "$api_host" && -n "$api_port" ]]; then
-		cp -f "$HESTIA_INSTALL_DIR/phpmyadmin/hestia-sso.php" /usr/share/phpmyadmin/hestia-sso.php
-		chmod 640 /usr/share/phpmyadmin/hestia-sso.php
-		chown root:hestiamail /usr/share/phpmyadmin/hestia-sso.php
-		sed -i "s/%PHPMYADMIN_KEY%/$pma_key/g" /usr/share/phpmyadmin/hestia-sso.php
-		sed -i "s/%API_KEY%/$api_key/g" /usr/share/phpmyadmin/hestia-sso.php
-		sed -i "s/%API_HOST_NAME%/$api_host/g" /usr/share/phpmyadmin/hestia-sso.php
-		sed -i "s/%API_HESTIA_PORT%/$api_port/g" /usr/share/phpmyadmin/hestia-sso.php
+if [[ -f "$f2b_action" ]] && [[ -f "$hestia_f2b_action" ]] && ! grep -qE '^[[:space:]]*actionflush[[:space:]]*=' "$f2b_action"; then
+	echo "[ + ] Updating Hestia actions for Fail2Ban"
+
+	f2b_was_active=false
+	if systemctl is-active --quiet fail2ban; then
+		f2b_was_active=true
+	fi
+
+	backup_action="$(mktemp)"
+
+	if ! cp -p "$f2b_action" "$backup_action"; then
+		echo "[ ! ] Failed to create temporary backup"
+		rm -f "$backup_action"
+	elif ! cp -f "$hestia_f2b_action" "$f2b_action"; then
+		echo "[ ! ] Failed to update Hestia Fail2Ban action"
+		rm -f "$backup_action"
+	elif ! fail2ban-client -t &> /dev/null; then
+		echo "[ ! ] Error validating Fail2Ban configuration, restoring previous action"
+
+		if cp -p "$backup_action" "$f2b_action" && fail2ban-client -t; then
+			echo "[ + ] Previous Fail2Ban action restored successfully"
+			rm -f "$backup_action"
+		else
+			echo "[ ! ] CRITICAL: Failed to restore previous Fail2Ban configuration"
+			echo "[ ! ] Temporary backup preserved at: $backup_action"
+		fi
+	elif $f2b_was_active; then
+		if systemctl restart fail2ban && systemctl is-active --quiet fail2ban; then
+			echo "[ + ] Service Fail2Ban restarted successfully"
+			rm -f "$backup_action"
+		else
+			echo "[ ! ] Error restarting Fail2Ban, restoring previous action"
+
+			if cp -p "$backup_action" "$f2b_action" \
+				&& fail2ban-client -t \
+				&& systemctl restart fail2ban \
+				&& systemctl is-active --quiet fail2ban; then
+
+				echo "[ + ] Previous Fail2Ban action restored successfully"
+				rm -f "$backup_action"
+			else
+				echo "[ ! ] CRITICAL: Failed to restore previous Fail2Ban configuration"
+				echo "[ ! ] Temporary backup preserved at: $backup_action"
+			fi
+		fi
 	else
-		add_upgrade_message "Could not update the phpMyAdmin SSO script (/usr/share/phpmyadmin/hestia-sso.php) automatically. Please run 'v-delete-sys-pma-sso' followed by 'v-add-sys-pma-sso' to pick up the latest version."
+		rm -f "$backup_action"
 	fi
 fi
 
-# Pin phpMyAdmin's configuration storage connection to localhost, where the
-# 'phpmyadmin' database and 'pma' control user actually live. Without this,
-# a remote-host SSO login (see above) makes phpMyAdmin's own signon plugin
-# override $cfg['Servers'][$i]['host'] for the whole session, so config
-# storage tries to use that same remote host too and randomly fails with
-# "INSERT command denied ... for table `phpmyadmin`.`pma__userconfig`".
-if [[ -f "/etc/phpmyadmin/conf.d/01-localhost.php" ]] && ! grep -q "controlhost" "/etc/phpmyadmin/conf.d/01-localhost.php"; then
-	echo "[ * ] Pinning phpMyAdmin configuration storage to localhost"
-	echo "\$cfg['Servers'][\$i]['controlhost'] = 'localhost';" >> "/etc/phpmyadmin/conf.d/01-localhost.php"
+# Roundcube 1.7.6 requires symfony/polyfill-php84 for Pdo\Mysql on PHP < 8.4.
+# installto.sh does not update a Composer-managed vendor directory, so install
+# it before upgrade_roundcube runs (roundcube/roundcubemail#10399).
+rc_install_dir="/var/lib/roundcube"
+rc_composer_bin="$HOMEDIR/$ROOT_USER/.composer/composer"
+
+if [[ -f "$rc_install_dir/composer.json" ]] \
+	&& ! grep -q '"roundcube/roundcubemail"' "$rc_install_dir/composer.json" 2> /dev/null; then
+	echo "[ ! ] $rc_install_dir/composer.json does not look like a Roundcube composer.json"
+	add_upgrade_message "Roundcube was not upgraded: $rc_install_dir/composer.json is not a Roundcube composer.json."
+elif roundcube_polyfill_missing; then
+	if [[ ! -x "$rc_composer_bin" ]]; then
+		"$BIN/v-add-user-composer" "$ROOT_USER" &> /dev/null
+	fi
+
+	if [[ -x "$rc_composer_bin" ]]; then
+		rc_composer_home="$(mktemp -d)"
+		rc_composer_log="$(mktemp)"
+
+		if COMPOSER_ALLOW_SUPERUSER=1 COMPOSER_HOME="$rc_composer_home" /usr/bin/php -d disable_functions= \
+			"$rc_composer_bin" --working-dir="$rc_install_dir" require 'symfony/polyfill-php84:^1.34' \
+			--no-interaction --no-progress --update-no-dev > "$rc_composer_log" 2>&1; then
+			echo "[ + ] Installed symfony/polyfill-php84 for Roundcube"
+		else
+			echo "[ ! ] Failed to install symfony/polyfill-php84 for Roundcube"
+			sed 's/^/  /' "$rc_composer_log"
+			add_upgrade_message "Roundcube was not upgraded: failed to install symfony/polyfill-php84. See the upgrade log."
+		fi
+
+		rm -rf "$rc_composer_home" "$rc_composer_log"
+	else
+		echo "[ ! ] Composer is unavailable, unable to install symfony/polyfill-php84 for Roundcube"
+		add_upgrade_message "Roundcube was not upgraded: Composer is unavailable. See the upgrade log."
+	fi
 fi

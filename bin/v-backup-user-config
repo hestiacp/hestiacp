@@ -20,6 +20,8 @@ source /etc/hestiacp/hestia.conf
 source $HESTIA/func/main.sh
 # shellcheck source=/usr/local/hestia/func/domain.sh
 source $HESTIA/func/domain.sh
+# shellcheck source=/usr/local/hestia/func/app.sh
+source $HESTIA/func/app.sh
 # shellcheck source=/usr/local/hestia/func/db.sh
 source $HESTIA/func/db.sh
 # shellcheck source=/usr/local/hestia/func/backup.sh
@@ -46,11 +48,39 @@ check_hestia_demo_mode
 # Get current time
 start_time=$(date '+%s')
 
-tmpdir="/home/$user/backup/"
+tmpdir="/home/$user/backup"
 
-# We delete the backup dir first make sure all old database has been cleared
-rm -fr "/home/$user/backup/"
-mkdir -p "$tmpdir"
+# We delete the backup dir first to make sure all old data has been cleared
+rm -fr "$tmpdir"
+umask 077
+# mkdir fails if the path exists, so a symlink planted after rm is never followed
+mkdir -m 0700 -- "$tmpdir" 2> /dev/null
+check_result $? "Unable to create $tmpdir"
+# The owner of /home/$user can still rename "backup" while we work. Verify the
+# directory, hold it open on fd 9, and write through /proc/$$/fd/9 from here on.
+enter_user_dir "$user" "backup"
+exec 9< .
+# Require root:root 0700 as just created; do not take over a user-swapped dir.
+if [ "$(stat -L -c '%u:%g:%a' -- "/proc/$$/fd/9")" != '0:0:700' ]; then
+	check_result "$E_FORBIDEN" "$tmpdir is not owned by root with mode 0700"
+fi
+# Drop ACLs inherited from /home/$user so default ACLs cannot expose staged files
+if command -v setfacl > /dev/null; then
+	setfacl_err=$(LC_ALL=C setfacl -b -k "/proc/$$/fd/9" 2>&1) || {
+		setfacl_rc=$?
+		case "$setfacl_err" in
+			*"Operation not supported"* | *"Not supported"* | *"Function not implemented"*) ;;
+			*)
+				[ -n "$setfacl_err" ] && printf '%s\n' "$setfacl_err" >&2
+				check_result "$setfacl_rc" "Unable to remove ACLs from $tmpdir"
+				;;
+		esac
+	}
+fi
+if [ -n "$(ls -A "/proc/$$/fd/9")" ]; then
+	check_result "$E_FORBIDEN" "$tmpdir is not empty"
+fi
+tmpdir="/proc/$$/fd/9"
 
 # Backup sys configs
 echo "-- SYSTEM --" | tee $BACKUP/$user.log
@@ -96,7 +126,7 @@ if [ -n "$WEB_SYSTEM" ] && [ "$WEB" != '*' ]; then
 	# Parsing domain exclusions
 	conf="$USER_DATA/web.conf"
 	for domain in $(search_objects 'web' 'SUSPENDED' "*" 'DOMAIN'); do
-		exclusion=$(echo -e "$WEB" | tr ',' '\n' | grep "^$domain$\|^\*$")
+		exclusion=$(echo -e "$WEB" | tr ',' '\n' | grep -xF -e "$domain" -e '*')
 		if [ -z "$exclusion" ]; then
 			web_list="$web_list $domain"
 		else
@@ -122,7 +152,7 @@ if [ -n "$WEB_SYSTEM" ] && [ "$WEB" != '*' ]; then
 		# Backup web.conf
 		cd $tmpdir/web/$domain/
 		conf="$USER_DATA/web.conf"
-		grep "DOMAIN='$domain'" $conf > hestia/web.conf
+		grep -F "DOMAIN='$domain'" $conf > hestia/web.conf
 
 		# Backup vhost config
 		if [ -e "$HOMEDIR/$user/conf/web/$domain/$WEB_SYSTEM.conf" ]; then
@@ -182,7 +212,7 @@ if [ -n "$WEB_SYSTEM" ] && [ "$WEB" != '*' ]; then
 			fi
 		fi
 
-		domain_conf=$(grep "DOMAIN='$domain'" $conf)
+		domain_conf=$(grep -F "DOMAIN='$domain'" $conf)
 		parse_object_kv_list_non_eval domain_conf
 
 		mkdir -p -p template/$WEB_SYSTEM/
@@ -207,6 +237,9 @@ if [ -n "$WEB_SYSTEM" ] && [ "$WEB" != '*' ]; then
 			cp $HOMEDIR/$user/conf/web/$domain/ssl/$domain.* conf/
 			cp $USER_DATA/ssl/$domain.* hestia/
 		fi
+
+		# Backup web domain application settings
+		backup_app_conf "$user" "$domain" hestia
 	done
 
 	# Print total
@@ -224,7 +257,7 @@ if [ -n "$DNS_SYSTEM" ] && [ "$DNS" != '*' ]; then
 
 	# Parsing domain exclusions
 	for domain in $(search_objects 'dns' 'SUSPENDED' "*" 'DOMAIN'); do
-		exclusion=$(echo "$DNS" | tr ',' '\n' | grep "^$domain$")
+		exclusion=$(echo "$DNS" | tr ',' '\n' | grep -xF "$domain")
 		if [ -z "$exclusion" ]; then
 			dns_list="$dns_list $domain"
 		else
@@ -247,7 +280,7 @@ if [ -n "$DNS_SYSTEM" ] && [ "$DNS" != '*' ]; then
 		# Backup dns.conf
 		cd $tmpdir/dns/$domain/
 		conf="$USER_DATA/dns.conf"
-		grep "DOMAIN='$domain'" $conf > hestia/dns.conf
+		grep -F "DOMAIN='$domain'" $conf > hestia/dns.conf
 
 		# Backup dns recods
 		cp $USER_DATA/dns/$domain.conf hestia/$domain.conf
@@ -255,7 +288,7 @@ if [ -n "$DNS_SYSTEM" ] && [ "$DNS" != '*' ]; then
 			cp $HOMEDIR/$user/conf/dns/$domain.db conf/$domain.db
 		fi
 		# Backup DNSSEC public and private key if enabled
-		dnssec=$(grep "DOMAIN='$domain'" $USER_DATA/dns.conf | grep "DNSSEC='yes'")
+		dnssec=$(grep -F "DOMAIN='$domain'" $USER_DATA/dns.conf | grep "DNSSEC='yes'")
 		if [ -n "$dnssec" ]; then
 			format_domain_idn
 			cp $USER_DATA/keys/K$domain_idn*.* $tmpdir/dns/$domain/conf/keys
@@ -278,7 +311,7 @@ if [ -n "$MAIL_SYSTEM" ] && [ "$MAIL" != '*' ]; then
 	# Parsing domain exclusions
 	conf="$USER_DATA/mail.conf"
 	for domain in $(search_objects 'mail' 'SUSPENDED' "*" 'DOMAIN'); do
-		check_exl=$(echo "$MAIL" | tr ',' '\n' | grep "^$domain$")
+		check_exl=$(echo "$MAIL" | tr ',' '\n' | grep -xF "$domain")
 		if [ -z "$check_exl" ]; then
 			mail_list="$mail_list $domain"
 		else
@@ -305,7 +338,7 @@ if [ -n "$MAIL_SYSTEM" ] && [ "$MAIL" != '*' ]; then
 
 		# Backup mail.conf
 		conf="$USER_DATA/mail.conf"
-		grep "DOMAIN='$domain'" $conf > hestia/mail.conf
+		grep -F "DOMAIN='$domain'" $conf > hestia/mail.conf
 		cp $USER_DATA/mail/$domain.* hestia/
 		if [ -n "$(ls $USER_DATA/mail/ | grep *@$domain)" ]; then
 			cp $USER_DATA/mail/*@$domain.* hestia/
@@ -458,5 +491,6 @@ backup_str="$backup_str UDIR='${udir_list// /,}'"
 backup_str="$backup_str RUNTIME='$run_time' TIME='$time' DATE='$date'"
 backup_str="$backup_str BACKUP_MODE='$BACKUP_MODE'"
 echo "$backup_str" > $tmpdir/backup.conf
+chmod 660 "$BACKUP/$user.log"
 
 exit

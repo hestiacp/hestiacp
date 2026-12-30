@@ -19,17 +19,16 @@ server {
 	}
 
 	location / {
-                proxy_set_header Host $host;
-                proxy_set_header X-Real-IP $remote_addr;
-                proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-                proxy_set_header X-Forwarded-Proto $scheme;
-                proxy_set_header SCRIPT_NAME "";
-                proxy_set_header PATH_INFO $request_uri;
-		proxy_pass http://%ip%:%web_port%;
-	}
+		try_files $uri $uri/ =404;
 
-	location @fallback {
-		proxy_pass http://%ip%:%web_port%;
+		location ~ ^(.+\.php)(.*)$ {
+			include /etc/nginx/fastcgi_params;
+			fastcgi_split_path_info       ^(.+\.php)(.*)$;
+			fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
+    			fastcgi_param PATH_INFO       $fastcgi_path_info;
+			fastcgi_index index.php;
+			fastcgi_pass unix:/run/php/www.sock;
+		}
 	}
 
 	location /error/ {

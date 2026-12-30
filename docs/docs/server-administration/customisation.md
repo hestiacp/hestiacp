@@ -36,6 +36,22 @@ nano /var/www/html/index.html
 
 The default structure that will be added to a domain when it gets created is located in `/usr/local/hestia/data/templates/web/skel/public_html`.
 
+## Customising e-mails
+
+E-mail templates live in `/usr/local/hestia/data/templates/email/` and are kept during updates. A file in a language folder (for example `email/fr/reset_password.html`) is used for users with that language; a file directly in `email/` is used for every language. Examples are in `/usr/local/hestia/install/common/templates/email/examples/`.
+
+### One e-mail
+
+These e-mails, sent from the web interface, can be replaced: `account_ready`, `reset_password`, `email_credentials`, `database_credentials` and `ftp_credentials`. The first `<subject>…</subject>` in the file is the subject. Words between double braces, such as `{{user}}`, are filled in by Hestia; the examples show the ones each e-mail has.
+
+Every line break in a template becomes a line break in the e-mail. Write an HTML template on one line, or it will have extra empty lines.
+
+### Every e-mail
+
+`layout.html` is put around every e-mail Hestia sends, including the ones from the command line and the system (backups, updates, …). It needs `{{content}}` where the message goes, and can use `{{subject}}`, `{{appname}}` and `{{hostname}}`. A template that is already a whole HTML page (it contains `<html`) is sent without the layout.
+
+An image in a template or in the layout can be written as a `data:` URL: it is sent inside the e-mail, so nothing is loaded from the internet when the e-mail is opened.
+
 ## Running commands before and after updates
 
 With the release of Hestia 1.4.6 we have added pre-install and post-install hooks. For example, you can use hooks to:

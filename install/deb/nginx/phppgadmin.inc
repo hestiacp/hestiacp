@@ -1,5 +1,6 @@
 location /%pga_alias% {
 	alias /usr/share/phppgadmin/;
+	index index.php;
 
 	location ~ ^/%pga_alias%/(?<pga_php>.*\.php)$ {
 		alias         /usr/share/phppgadmin/$pga_php;

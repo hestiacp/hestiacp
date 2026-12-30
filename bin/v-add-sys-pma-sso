@@ -46,12 +46,12 @@ if [ -f "/usr/share/phpmyadmin/hestia-sso.php" ]; then
 	exit 2
 fi
 
-if [ -f "/usr/local/hesta/web/api/index.php" ]; then
+if [ ! -f "$HESTIA/web/api/index.php" ]; then
 	echo "Error: API script not installed"
 	exit 2
 fi
 
-if [ "API_SYSTEM" = "0" ]; then
+if [ "$API_SYSTEM" = "0" ]; then
 	echo "Error: API is not enabled"
 	exit 2
 fi
@@ -104,6 +104,14 @@ $BIN/v-change-sys-config-value 'PHPMYADMIN_KEY' "$phpmyadminkey"
 
 if [ -z "$(echo $API_ALLOWED_IP | grep 127.0.0.1)" ]; then
 	$BIN/v-add-sys-api-ip "127.0.0.1"
+fi
+
+# hestia-sso.inc.php has been recreated without the access restriction, add it again
+if [ "$PMA_RESTRICT_ACCESS" = "yes" ]; then
+	# v-add-sys-pma-restrict refuses to run while the restriction is marked as active
+	$BIN/v-change-sys-config-value 'PMA_RESTRICT_ACCESS' "no"
+	$BIN/v-add-sys-pma-restrict quiet
+	check_result $? "phpMyAdmin SSO is enabled, but access could not be restricted again. Please run v-add-sys-pma-restrict"
 fi
 
 #----------------------------------------------------------#

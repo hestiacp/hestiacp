@@ -39,7 +39,6 @@ check_args '3' "$#" 'USER DOMAIN ACCOUNT'
 is_format_valid 'user' 'domain' 'account'
 is_system_enabled "$MAIL_SYSTEM" 'MAIL_SYSTEM'
 is_object_valid 'user' 'USER' "$user"
-is_object_unsuspended 'user' 'USER' "$user"
 is_object_valid 'mail' 'DOMAIN' "$domain"
 is_object_unsuspended 'mail' 'DOMAIN' "$domain"
 is_object_valid "mail/$domain" 'ACCOUNT' "$account"
@@ -61,7 +60,7 @@ if [[ "$MAIL_SYSTEM" =~ exim ]]; then
 	sed -i "/^$account:/d" $HOMEDIR/$user/conf/mail/$domain/passwd
 	dovecot_version="$(dovecot --version | cut -f -2 -d .)"
 	if [[ "$dovecot_version" = "2.4" ]]; then
-		str="$account:$md5:$user:mail::$HOMEDIR/$user/mail/$domain/$account:${quota}:userdb_quota_storage_size=${quota}M"
+		str="$account:$md5:$user:mail::$HOMEDIR/$user/mail/$domain_idn/$account:${quota}:userdb_quota_storage_size=${quota}M"
 		echo $str >> $HOMEDIR/$user/conf/mail/$domain/passwd
 	else
 		str="$account:$md5:$user:mail::$HOMEDIR/$user:${quota}:userdb_quota_rule=*:storage=${quota}M"

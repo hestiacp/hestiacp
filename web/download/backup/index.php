@@ -9,6 +9,17 @@ verify_csrf($_GET);
 
 $backup = $_GET["backup"];
 
+if (
+	!preg_match('/^[a-zA-Z0-9][-a-zA-Z0-9._]{0,128}[a-zA-Z0-9]$/', $backup) ||
+	str_contains($backup, "..")
+) {
+	if (empty($_SESSION["error_msg"])) {
+		$_SESSION["error_msg"] = _("Invalid backup file name.");
+	}
+	header("Location: /list/backup/");
+	exit();
+}
+
 if (!file_exists("/backup/" . $backup)) {
 	$backup = quoteshellarg($_GET["backup"]);
 	exec(
@@ -35,7 +46,8 @@ if (!file_exists("/backup/" . $backup)) {
 	}
 
 	if (!empty($_SESSION["user"]) && $_SESSION["userContext"] != "admin") {
-		if (strpos($backup, $_SESSION["user"] . ".") === 0) {
+		$user = $_SESSION["user"];
+		if (preg_match("/^" . preg_quote($user, "/") . '\.\d{4}-.+\.tar$/', $backup) === 1) {
 			header("Content-type: application/gzip");
 			header("Content-Disposition: attachment; filename=\"" . $backup . "\";");
 			header("X-Accel-Redirect: /backup/" . $backup);

@@ -25,34 +25,66 @@ source_conf "$HESTIA/conf/hestia.conf"
 
 # JSON list function
 json_list() {
-	IFS=$'\n'
-	i=1
-	objects=$(grep ID $USER_DATA/dns/$domain.conf | wc -l)
-	echo "{"
-	while read str; do
-		unset TTL
-		parse_object_kv_list "$str"
-		[ -z "$TTL" ] && TTL="$zone_ttl"
-		VALUE=$(echo "$VALUE" | sed -e 's/"/\\"/g' -e "s/%quote%/'/g" -e 's/     /\\u0009/g')
-		echo -n '    "'$ID'": {
-        "RECORD": "'$RECORD'",
-        "TYPE": "'$TYPE'",
-        "PRIORITY": "'$PRIORITY'",
-        "VALUE": "'$VALUE'",
-        "ID": "'$ID'",
-        "SUSPENDED": "'$SUSPENDED'",
-        "TIME": "'$TIME'",
-        "DATE": "'$DATE'",
-        "TTL": "'$TTL'"
-    }'
-		if [ "$i" -lt "$objects" ]; then
-			echo ','
-		else
-			echo
-		fi
-		((i++))
-	done < <(cat $USER_DATA/dns/$domain.conf)
-	echo '}'
+	"$HESTIA_PHP" -- \
+		"$USER_DATA/dns/$domain.conf" \
+		"$HESTIA/func/object-parser.php" \
+		"$HESTIA_RESERVED_CONF_KEYS" \
+		"$HESTIA_OBJECT_KEY_EXCEPTIONS" \
+		"$zone_ttl" << 'EOPHP'
+<?php
+
+declare(strict_types=1);
+
+[
+    $script,
+    $file,
+    $parser,
+    $reservedString,
+    $exceptionsString,
+    $zoneTtl,
+] = $argv;
+
+require $parser;
+
+$lines = file($file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+
+if ($lines === false) {
+    objectParserFail('Could not read file: ' . $file);
+}
+
+$reserved = parseObjectKvList($reservedString);
+$exceptions = parseObjectKvList($exceptionsString);
+$output = [];
+
+foreach ($lines as $line) {
+    // Same backslash handling as the former `while read` loop (without -r)
+    $line = preg_replace('/\\\\(.?)/s', '$1', $line);
+    $record = parseObjectKvLine($line, $reserved, $exceptions);
+
+    $id = $record['ID']
+        ?? objectParserFail('Missing ID in: ' . $file);
+
+    $ttl = $record['TTL'] ?? '';
+
+    $output[$id] = [
+        'RECORD' => $record['RECORD'] ?? '',
+        'TYPE' => $record['TYPE'] ?? '',
+        'PRIORITY' => $record['PRIORITY'] ?? '',
+        'VALUE' => str_replace('%quote%', "'", $record['VALUE'] ?? ''),
+        'ID' => $id,
+        'SUSPENDED' => $record['SUSPENDED'] ?? '',
+        'TIME' => $record['TIME'] ?? '',
+        'DATE' => $record['DATE'] ?? '',
+        'TTL' => $ttl !== '' ? $ttl : $zoneTtl,
+    ];
+}
+
+echo objectParserEncodeJson($output);
+EOPHP
+
+	check_result "$?" \
+		"Invalid object format in file: $USER_DATA/dns/$domain.conf" \
+		"$E_INVALID"
 }
 
 # SHELL list function

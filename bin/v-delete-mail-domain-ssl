@@ -52,6 +52,9 @@ del_mail_ssl_config
 del_mail_ssl_certificates
 del_webmail_ssl_config
 
+# Deleting HTTP/3, it only works with SSL
+$BIN/v-delete-mail-domain-ssl-http3 "$user" "$domain" 'no' 'yes'
+
 #----------------------------------------------------------#
 #                       Hestia                             #
 #----------------------------------------------------------#
@@ -60,6 +63,15 @@ del_webmail_ssl_config
 update_object_value 'mail' 'DOMAIN' "$domain" '$SSL' 'no'
 update_object_value 'mail' 'DOMAIN' "$domain" '$LETSENCRYPT' 'no'
 decrease_user_value "$user" '$U_MAIL_SSL'
+
+# Restart web / proxy if necessary
+$BIN/v-restart-web "$restart"
+check_result $? "Web restart failed" > /dev/null
+
+if [ -n "$PROXY_SYSTEM" ]; then
+	$BIN/v-restart-proxy "$restart"
+	check_result $? "Proxy restart failed" > /dev/null
+fi
 
 # Restarting mail server
 $BIN/v-restart-mail "$restart"

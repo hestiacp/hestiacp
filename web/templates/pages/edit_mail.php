@@ -116,17 +116,28 @@
 				<div x-cloak x-show="letsEncryptEnabled" id="v_ssl_key_algo_wrapper" class="u-pl30 u-mb10">
 					<label for="v_ssl_key_algo" class="form-label"><?= tohtml( _("Key Type")) ?></label>
 					<select class="form-select" name="v_ssl_key_algo" id="v_ssl_key_algo">
-						<option value="ecdsa-256" <?php if ($v_ssl_key_algo == "ecdsa-256" || $v_ssl_key_algo == "ecdsa") echo 'selected'; ?>>
-							ECDSA P-256 (<?= tohtml( _("recommended")) ?>)
-						</option>
 						<option value="ecdsa-384" <?php if ($v_ssl_key_algo == "ecdsa-384") echo 'selected'; ?>>
-							ECDSA P-384
+							ECDSA P-384 (<?= tohtml( _("recommended")) ?>)
+						</option>
+						<option value="ecdsa-256" <?php if ($v_ssl_key_algo == "ecdsa-256" || $v_ssl_key_algo == "ecdsa") echo 'selected'; ?>>
+							ECDSA P-256
 						</option>
 						<option value="rsa" <?php if ($v_ssl_key_algo == "rsa") echo 'selected'; ?>>
 							RSA 4096
 						</option>
 					</select>
 				</div>
+				<?php if ($v_http3_available) { ?>
+					<div class="form-check u-mb10">
+						<input class="form-check-input" type="checkbox" name="v_ssl_http3" id="v_ssl_http3" <?php if ($v_ssl_http3 == 'yes') echo 'checked' ?>>
+						<label for="v_ssl_http3">
+							<?= tohtml( _("Enable HTTP/3 (QUIC) for webmail")) ?>
+							<a href="https://en.wikipedia.org/wiki/HTTP/3" target="_blank">
+								<i class="fas fa-question-circle"></i>
+							</a>
+						</label>
+					</div>
+				<?php } ?>
 				<div class="alert alert-info u-mb20" role="alert">
 					<i class="fas fa-exclamation"></i>
 					<div>
@@ -210,7 +221,9 @@
 				</div>
 				<div class="u-mb10">
 					<label for="v_smtp_relay_pass" class="form-label"><?= tohtml( _("Password")) ?></label>
-					<input type="text" class="form-control" name="v_smtp_relay_pass" id="v_smtp_relay_pass">
+					<div class="u-pos-relative">
+						<input type="text" class="form-control js-password-input" name="v_smtp_relay_pass" id="v_smtp_relay_pass">
+					</div>
 				</div>
 			</div>
 		</div>

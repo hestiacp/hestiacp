@@ -65,8 +65,10 @@ if [ ! -f "$tmpdir/backup.conf" ]; then
 fi
 
 domains=""
-parse_object_kv_list $(cat "$tmpdir/backup.conf")
+parse_untrusted_conf_file "$tmpdir/backup.conf" MAIL || exit $?
 IFS=',' read -a domains <<< "$MAIL"
+# backup.conf comes from the user's home, never use its names as paths unchecked
+is_backup_list_valid domain "${domains[@]}"
 
 # Checking exim username for later chowning
 exim_user="exim"
@@ -75,10 +77,11 @@ if [ "$check_exim_username" -eq 1 ]; then
 	exim_user="Debian-exim"
 fi
 
+restored_domains=()
 for domain in "${domains[@]}"; do
 	if [[ ",$mail," == *",$domain,"* || "$mail" = '*' ]]; then
 		# Checking domain existance
-		check_config=$(grep "DOMAIN='$domain'" $USER_DATA/mail.conf)
+		check_config=$(grep -F "DOMAIN='$domain'" $USER_DATA/mail.conf)
 		if [ -z "$check_config" ]; then
 			check_new=$(is_domain_new 'mail' $domain)
 			if [ "$check_new" = 'yes' ]; then
@@ -94,6 +97,9 @@ for domain in "${domains[@]}"; do
 		if [ "$?" -ne 0 ]; then
 			check_result $E_NOTEXIST "Unable to download domain from snapshot"
 		fi
+		# Root copies and parses these files below, don't follow anything in them
+		restic_check_staged_tree "$tmpdir" "home/$user/backup/mail/$domain"
+		check_result $? "Unable to restore $domain from snapshot"
 
 		# Restoring mail.conf
 		if [ -z "$check_config" ]; then
@@ -108,7 +114,7 @@ for domain in "${domains[@]}"; do
 		fi
 
 		# Restore SSL
-		check_config=$(grep "DOMAIN='$domain'" $USER_DATA/mail.conf | grep -o "SSL='yes'")
+		check_config=$(grep -F "DOMAIN='$domain'" $USER_DATA/mail.conf | grep -o "SSL='yes'")
 		if [ -n "$check_config" ]; then
 			if [ ! -e "$HESTIA/data/users/$user/ssl/" ]; then
 				mkdir -p "$HESTIA/data/users/$user/ssl/"
@@ -132,8 +138,8 @@ for domain in "${domains[@]}"; do
 				cp -f "$tmpdir/home/$user/backup/mail/$domain/conf/ssl/$domain.crt" "$USER_DATA/ssl/mail.$domain.crt"
 				cp -f "$tmpdir/home/$user/backup/mail/$domain/conf/ssl/$domain.key" "$USER_DATA/ssl/mail.$domain.key"
 				cp -f "$tmpdir/home/$user/backup/mail/$domain/conf/ssl/$domain.crt" "$USER_DATA/ssl/mail.$domain.pem"
-				if [ -e "$tmpdir/mail/$domain/conf/ssl/$domain.ca" ]; then
-					cp -f "$tmpdir/mail/$domain/conf/ssl/$domain.ca" "$USER_DATA/ssl/mail.$domain.ca"
+				if [ -e "$tmpdir/home/$user/backup/mail/$domain/conf/ssl/$domain.ca" ]; then
+					cp -f "$tmpdir/home/$user/backup/mail/$domain/conf/ssl/$domain.ca" "$USER_DATA/ssl/mail.$domain.ca"
 					echo >> "$USER_DATA/ssl/mail.$domain.pem"
 					cat "$USER_DATA/ssl/mail.$domain.ca" >> "$USER_DATA/ssl/mail.$domain.pem"
 				fi
@@ -201,21 +207,34 @@ for domain in "${domains[@]}"; do
 
 		domain_idn=$domain
 		format_domain_idn
-
-		if [ ! -d "$HOMEDIR/$user/mail/$domain_idn" ]; then
-			mkdir "$HOMEDIR/$user/mail/$domain_idn"
+		# idn2 maps Unicode dot variants to '.', re-check the name used in paths
+		if ! is_domain_name_safe "$domain_idn"; then
+			check_result "$E_PARSING" "Invalid mail domain in backup.conf"
 		fi
 
 		# Current Hestia store email in the $HOMEDIR/$user/mail/$domain_idn
-		# Reject symlinks to avoid root following them outside the user home
-		is_dir_symlink "$HOMEDIR/$user/mail/$domain_idn"
-		chmod u+w "$HOMEDIR/$user/mail/$domain_idn"
-		chown $user:$user "$HOMEDIR/$user/mail/$domain_idn"
+		# Operate relative to the verified root-owned mail directory and reject
+		# symlinks to avoid root following them outside the user home
+		(
+			enter_user_dir "$user" "mail" root
+			if [ -L "./$domain_idn" ]; then
+				check_result "$E_FORBIDEN" "$HOMEDIR/$user/mail/$domain_idn directory is a symlink"
+			fi
+			if [ ! -d "./$domain_idn" ]; then
+				mkdir -- "./$domain_idn"
+			fi
+			chmod u+w -- "./$domain_idn"
+			chown -h "$user:$user" -- "./$domain_idn"
+			exit 0
+		) || exit $?
 
-		restic --repo "${REPO%/}/$user" --password-file "$USER_DATA/restic.conf" restore "$snapshot" --include /home/$user/mail/$domain_idn --target /
-		if [ "$?" -ne 0 ]; then
+		# Never let restic (root) write into the user controlled home directory
+		if ! restic_restore_user_path "$snapshot" "mail/$domain_idn"; then
 			check_result "$E_NOTEXIST" "Unable to download user data"
 		fi
+
+		# Chowning as owner needs to be user:mail instead of user:user
+		chown_user_dir_files "$user" "mail/$domain_idn" "$user:mail" -user "$user"
 
 		# Chowning mail conf files to exim user
 		if [ -d "$HOMEDIR/$user/conf/mail/$domain" ]; then
@@ -224,8 +243,16 @@ for domain in "${domains[@]}"; do
 		fi
 
 		$BIN/v-rebuild-mail-domain "$user" "$domain"
+		restored_domains+=("$domain")
 	fi
 done
+warn_md5_mail_accounts "$user" "${restored_domains[@]}"
+
+# Dovecot keeps using the old certificates until it is reloaded
+if [ "${#restored_domains[@]}" -gt 0 ]; then
+	$BIN/v-restart-mail
+fi
+
 #----------------------------------------------------------#
 #                       Hestia                             #
 #----------------------------------------------------------#
@@ -240,7 +267,7 @@ $BIN/v-update-sys-ip-counters
 sed -i "/v-restore-mail-domain-restic '$user' '$snapshot' '$mail' /d" $HESTIA/data/queue/backup.pipe
 
 # Logging
-$BIN/v-log-action "system" "Info" "Backup" "Mail domain successfully restored (User: $user, Snapshot: $snapshot, Databse: $database)."
-$BIN/v-log-action "$user" "Info" "Backup" "Mail domain successfully restored (User: $user, Snapshot: $snapshot, Databse: $database)."
+$BIN/v-log-action "system" "Info" "Backup" "Mail domain successfully restored (User: $user, Snapshot: $snapshot, Domain: $mail)."
+$BIN/v-log-action "$user" "Info" "Backup" "Mail domain successfully restored (User: $user, Snapshot: $snapshot, Domain: $mail)."
 log_event "$OK" "$ARGUMENTS"
 exit

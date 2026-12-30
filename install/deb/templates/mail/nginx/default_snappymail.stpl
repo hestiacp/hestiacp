@@ -16,6 +16,11 @@ server {
 	if ($anti_replay = 307) { return 307 https://$host$request_uri; }
 	if ($anti_replay = 425) { return 425; }
 
+	location ~ /\.(?!well-known\/) {
+		deny all;
+		return 404;
+	}
+
 	location ^~ /data {
 		deny all;
 		return 404;
@@ -27,24 +32,22 @@ server {
 	}
 
 	location / {
-		alias /var/lib/snappymail/;
-
 		try_files $uri $uri/ =404;
-
-		proxy_ssl_server_name on;
-		proxy_ssl_name $host;
-		proxy_pass https://%ip%:%web_ssl_port%;
 
 		location ~* ^.+\.(ogg|ogv|svg|svgz|swf|eot|otf|woff|woff2|mov|mp3|mp4|webm|flv|ttf|rss|atom|jpg|jpeg|gif|png|webp|ico|bmp|mid|midi|wav|rtf|css|js|jar)$ {
 			expires 7d;
 			fastcgi_hide_header "Set-Cookie";
 		}
-	}
 
-	location @fallback {
-		proxy_ssl_server_name on;
-		proxy_ssl_name $host;
-		proxy_pass https://%ip%:%web_ssl_port%;
+		location ~ ^/(.*\.php)$ {
+			include /etc/nginx/fastcgi_params;
+
+			fastcgi_index index.php;
+			fastcgi_param HTTP_EARLY_DATA $rfc_early_data if_not_empty;
+			fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
+
+			fastcgi_pass unix:/run/php/www.sock;
+		}
 	}
 
 	location /error/ {

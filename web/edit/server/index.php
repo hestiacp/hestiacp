@@ -12,6 +12,14 @@ if ($_SESSION["userContext"] != "admin") {
 	exit();
 }
 
+// The POLICY_SYSTEM_PROTECTED_ADMIN, POLICY_SYSTEM_HIDE_ADMIN and POLICY_SYSTEM_HIDE_SERVICES
+// policies may only be changed by the real ROOT_USER (not another admin, and regardless of
+// impersonation state). The form only renders these fields for ROOT_USER; enforce it here too.
+$is_root_user =
+	!empty($_SESSION["ROOT_USER"]) &&
+	isset($_SESSION["user"]) &&
+	$_SESSION["user"] === $_SESSION["ROOT_USER"];
+
 // Get server hostname
 $v_hostname = exec("hostname");
 
@@ -42,6 +50,7 @@ $v_php_versions = [
 	"php-8.3",
 	"php-8.4",
 	"php-8.5",
+	"php-8.6",
 ];
 sort($v_php_versions);
 
@@ -543,6 +552,23 @@ if (!empty($_POST["save"])) {
 			}
 		}
 	}
+	// Set Web Apps support
+	if (empty($_SESSION["error_msg"])) {
+		if (!empty($_POST["v_web_apps"]) && $_SESSION["PLUGIN_WEB_APPS"] != $_POST["v_web_apps"]) {
+			$v_web_apps = $_POST["v_web_apps"] == "true" ? "true" : "false";
+			exec(
+				HESTIA_CMD .
+					($v_web_apps == "true" ? "v-add-sys-web-apps" : "v-delete-sys-web-apps"),
+				$output,
+				$return_var,
+			);
+			check_return_code($return_var, $output);
+			unset($output);
+			if (empty($_SESSION["error_msg"])) {
+				$_SESSION["PLUGIN_WEB_APPS"] = $v_web_apps;
+			}
+		}
+	}
 	// Set Web Terminal support
 	if (empty($_SESSION["error_msg"])) {
 		if (
@@ -699,7 +725,9 @@ if (!empty($_POST["save"])) {
 			);
 			check_return_code($return_var, $output);
 			unset($output);
-			unlink($v_mysql_pass);
+			if (file_exists($v_mysql_pass)) {
+				unlink($v_mysql_pass);
+			}
 			$v_db_adv = "yes";
 		}
 	}
@@ -760,7 +788,9 @@ if (!empty($_POST["save"])) {
 				);
 				check_return_code($return_var, $output);
 				unset($output);
-				unlink($v_smtp_relay_pass);
+				if (file_exists($v_smtp_relay_pass)) {
+					unlink($v_smtp_relay_pass);
+				}
 			}
 		}
 		if (!isset($_POST["v_smtp_relay"]) && $v_smtp_relay == true) {
@@ -998,7 +1028,9 @@ if (!empty($_POST["save"])) {
 				);
 				check_return_code($return_var, $output);
 				unset($output);
-				unlink($v_backup_pass);
+				if (file_exists($v_backup_pass)) {
+					unlink($v_backup_pass);
+				}
 				if (empty($_SESSION["error_msg"])) {
 					$v_backup_host = $_POST["v_backup_host"];
 				}
@@ -1043,7 +1075,9 @@ if (!empty($_POST["save"])) {
 				);
 				check_return_code($return_var, $output);
 				unset($output);
-				unlink($v_backup_pass);
+				if (file_exists($v_backup_pass)) {
+					unlink($v_backup_pass);
+				}
 				if (empty($_SESSION["error_msg"])) {
 					$v_backup_bucket = quoteshellarg($_POST["v_backup_bucket"]);
 				}
@@ -1128,7 +1162,9 @@ if (!empty($_POST["save"])) {
 				);
 				check_return_code($return_var, $output);
 				unset($output);
-				unlink($v_backup_pass);
+				if (file_exists($v_backup_pass)) {
+					unlink($v_backup_pass);
+				}
 				if (empty($_SESSION["error_msg"])) {
 					$v_backup_host = $_POST["v_backup_host"];
 				}
@@ -1171,7 +1207,9 @@ if (!empty($_POST["save"])) {
 				);
 				check_return_code($return_var, $output);
 				unset($output);
-				unlink($v_backup_pass);
+				if (file_exists($v_backup_pass)) {
+					unlink($v_backup_pass);
+				}
 				$v_backup_type = quoteshellarg($_POST["v_backup_type"]);
 				if (empty($_SESSION["error_msg"])) {
 					$v_backup_bucket = quoteshellarg($_POST["v_backup_bucket"]);
@@ -1218,7 +1256,7 @@ if (!empty($_POST["save"])) {
 							" " .
 							$v_backup_username .
 							" " .
-							$v_backup_password .
+							$v_backup_pass .
 							" " .
 							$v_backup_bpath .
 							" " .
@@ -1228,7 +1266,9 @@ if (!empty($_POST["save"])) {
 					);
 					check_return_code($return_var, $output);
 					unset($output);
-					unlink($v_backup_pass);
+					if (file_exists($v_backup_pass)) {
+						unlink($v_backup_pass);
+					}
 					if (empty($_SESSION["error_msg"])) {
 						$v_backup_host = $_POST["v_backup_host"];
 					}
@@ -1278,7 +1318,9 @@ if (!empty($_POST["save"])) {
 					);
 					check_return_code($return_var, $output);
 					unset($output);
-					unlink($v_backup_pass);
+					if (file_exists($v_backup_pass)) {
+						unlink($v_backup_pass);
+					}
 					if (empty($_SESSION["error_msg"])) {
 						$v_backup_bucket = quoteshellarg($_POST["v_backup_bucket"]);
 					}
@@ -1558,20 +1600,19 @@ if (!empty($_POST["save"])) {
 
 	if (
 		$_POST["v_api_system"] != $_SESSION["API_SYSTEM"] ||
-		$_POST["v_api"] != $_SESSION["API"] ||
 		$_POST["v_api_allowed_ip"] != $_SESSION["API_ALLOWED_IP"]
 	) {
 		if (empty($_SESSION["error_msg"])) {
-			if ($_POST["v_api"] == "no" && $_POST["v_api_system"] === 0) {
+			// Form values arrive as strings, so compare loosely: "0" === 0 is
+			// false and would run "enable" when the admin chose Disabled.
+			if ((int) $_POST["v_api_system"] === 0 && $_SESSION["API_SYSTEM"] != 0) {
 				exec(HESTIA_CMD . "v-change-sys-api 'disable'", $output, $return_var);
 				check_return_code($return_var, $output);
 				unset($output);
 			}
 			if (
-				$_POST["v_api"] == "yes" ||
-				($_POST["v_api_system"] !== 0 &&
-					$_POST["v_api_system"] != $_SESSION["API_SYSTEM"]) ||
-				$_POST["v_api"] != $_SESSION["API"]
+				(int) $_POST["v_api_system"] !== 0 &&
+				$_POST["v_api_system"] != $_SESSION["API_SYSTEM"]
 			) {
 				exec(HESTIA_CMD . "v-change-sys-api 'enable'", $output, $return_var);
 				check_return_code($return_var, $output);
@@ -1596,27 +1637,6 @@ if (!empty($_POST["save"])) {
 			}
 		}
 
-		// Change API access
-		if (empty($_SESSION["error_msg"])) {
-			if ($_POST["v_api"] != $_SESSION["API"]) {
-				$api_status = "no";
-				if ($_POST["v_api"] == "yes") {
-					$api_status = "yes";
-				}
-				exec(
-					HESTIA_CMD . "v-change-sys-config-value API " . quoteshellarg($api_status),
-					$output,
-					$return_var,
-				);
-				check_return_code($return_var, $output);
-				unset($output);
-				if (empty($_SESSION["error_msg"])) {
-					$v_api = $_POST["v_api"];
-				}
-				$v_security_adv = "yes";
-			}
-		}
-
 		// Change API allowed IPs
 		if (empty($_SESSION["error_msg"])) {
 			if ($_POST["v_api_allowed_ip"] != $_SESSION["API_ALLOWED_IP"]) {
@@ -1630,7 +1650,15 @@ if (!empty($_POST["save"])) {
 						$ips[] = trim($ip);
 					}
 				}
-				if (implode(",", $ips) != $_SESSION["API_ALLOWED_IP"]) {
+				if (in_array("allow-all", $ips) && count($ips) > 1) {
+					$_SESSION["error_msg"] = _(
+						"allow-all can not be combined with other IP addresses. Remove the other IP addresses or remove allow-all.",
+					);
+				}
+				if (
+					empty($_SESSION["error_msg"]) &&
+					implode(",", $ips) != $_SESSION["API_ALLOWED_IP"]
+				) {
 					exec(
 						HESTIA_CMD .
 							"v-change-sys-config-value API_ALLOWED_IP " .
@@ -1708,7 +1736,7 @@ if (!empty($_POST["save"])) {
 
 	// Change POLICY_SYSTEM_PROTECTED_ADMIN
 	if (empty($_SESSION["error_msg"])) {
-		if (!empty($_POST["v_policy_system_protected_admin"])) {
+		if ($is_root_user && !empty($_POST["v_policy_system_protected_admin"])) {
 			if (
 				$_POST["v_policy_system_protected_admin"] !=
 				$_SESSION["POLICY_SYSTEM_PROTECTED_ADMIN"]
@@ -1786,7 +1814,7 @@ if (!empty($_POST["save"])) {
 
 	// Change POLICY_SYSTEM_HIDE_ADMIN
 	if (empty($_SESSION["error_msg"])) {
-		if (!empty($_POST["v_policy_system_hide_admin"])) {
+		if ($is_root_user && !empty($_POST["v_policy_system_hide_admin"])) {
 			if ($_POST["v_policy_system_hide_admin"] != $_SESSION["POLICY_SYSTEM_HIDE_ADMIN"]) {
 				exec(
 					HESTIA_CMD .
@@ -1807,7 +1835,7 @@ if (!empty($_POST["save"])) {
 
 	// Change POLICY_SYSTEM_HIDE_SERVICES
 	if (empty($_SESSION["error_msg"])) {
-		if (!empty($_POST["v_policy_system_hide_services"])) {
+		if ($is_root_user && !empty($_POST["v_policy_system_hide_services"])) {
 			if (
 				$_POST["v_policy_system_hide_services"] != $_SESSION["POLICY_SYSTEM_HIDE_SERVICES"]
 			) {

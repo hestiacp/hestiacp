@@ -21,6 +21,8 @@ source /etc/hestiacp/hestia.conf
 source $HESTIA/func/main.sh
 # shellcheck source=/usr/local/hestia/func/domain.sh
 source $HESTIA/func/domain.sh
+# shellcheck source=/usr/local/hestia/func/app.sh
+source $HESTIA/func/app.sh
 # shellcheck source=/usr/local/hestia/func/db.sh
 source $HESTIA/func/db.sh
 # shellcheck source=/usr/local/hestia/func/backup.sh
@@ -83,7 +85,7 @@ get_user_disk_usage() {
 			| awk -F "DOMAIN='" '{print $2}' | cut -f 1 -d \')
 
 		for domain in $domains; do
-			check_exl=$(echo "$mail_exclusions" | tr ',' '\n' | grep "^$domain$")
+			check_exl=$(echo "$mail_exclusions" | tr ',' '\n' | grep -xF "$domain")
 			if [ -f "$USER_DATA/mail/$domain.conf" ] && [ -z "$check_exl" ]; then
 				accounts=$(grep 'ACCOUNT=' "$USER_DATA/mail/$domain.conf" \
 					| awk -F "ACCOUNT='" '{print $2}' | cut -f 1 -d \')
@@ -247,7 +249,7 @@ if [ -n "$WEB_SYSTEM" ] && [ "$WEB" != '*' ]; then
 	# Parsing domain exclusions
 	conf="$USER_DATA/web.conf"
 	for domain in $(search_objects 'web' 'SUSPENDED' "*" 'DOMAIN'); do
-		exclusion=$(echo -e "$WEB" | tr ',' '\n' | grep "^$domain$\|^\*$")
+		exclusion=$(echo -e "$WEB" | tr ',' '\n' | grep -xF -e "$domain" -e '*')
 		if [ -z "$exclusion" ]; then
 			web_list="$web_list $domain"
 		else
@@ -273,7 +275,7 @@ if [ -n "$WEB_SYSTEM" ] && [ "$WEB" != '*' ]; then
 		# Backup web.conf
 		cd $tmpdir/web/$domain/
 		conf="$USER_DATA/web.conf"
-		grep "DOMAIN='$domain'" $conf > hestia/web.conf
+		grep -F "DOMAIN='$domain'" $conf > hestia/web.conf
 
 		# Backup vhost config
 		if [ -e "$HOMEDIR/$user/conf/web/$domain/$WEB_SYSTEM.conf" ]; then
@@ -333,7 +335,7 @@ if [ -n "$WEB_SYSTEM" ] && [ "$WEB" != '*' ]; then
 			fi
 		fi
 
-		domain_conf=$(grep "DOMAIN='$domain'" $conf)
+		domain_conf=$(grep -F "DOMAIN='$domain'" $conf)
 		parse_object_kv_list_non_eval domain_conf
 
 		mkdir -p template/$WEB_SYSTEM/
@@ -359,8 +361,20 @@ if [ -n "$WEB_SYSTEM" ] && [ "$WEB" != '*' ]; then
 			cp $USER_DATA/ssl/$domain.* hestia/
 		fi
 
+		# Backup web domain application settings
+		backup_app_conf "$user" "$domain" hestia
+
 		# Changin dir to documentroot
-		cd $HOMEDIR/$user/web/$domain
+		# A user who owns $HOMEDIR/$user can replace "web" with a symlink, so
+		# verify the directory instead of following the path as root. A
+		# directory that can't be verified is backed up empty.
+		empty_dir=''
+		if ! cd_user_dir "$user" "web/$domain"; then
+			echo "$(date "+%F %T") skipping data of $domain: $cd_user_dir_error" \
+				| tee -a $BACKUP/$user.log
+			empty_dir=$(mktemp -p $BACKUP_TEMP -d)
+			cd "$empty_dir"
+		fi
 
 		# Define exclude arguments
 		exclusion=$(echo -e "$WEB" | tr ',' '\n' | grep "^$domain\|\*:")
@@ -394,6 +408,10 @@ if [ -n "$WEB_SYSTEM" ] && [ "$WEB" != '*' ]; then
 		else
 			tar "${fargs[@]}" -cpf- -- . | gzip -"$BACKUP_GZIP" - > $tmpdir/web/$domain/domain_data.tar.gz
 		fi
+		if [ -n "$empty_dir" ]; then
+			cd "$tmpdir"
+			rmdir "$empty_dir"
+		fi
 	done
 
 	# Print total
@@ -411,7 +429,7 @@ if [ -n "$DNS_SYSTEM" ] && [ "$DNS" != '*' ]; then
 
 	# Parsing domain exclusions
 	for domain in $(search_objects 'dns' 'SUSPENDED' "*" 'DOMAIN'); do
-		exclusion=$(echo "$DNS" | tr ',' '\n' | grep "^$domain$")
+		exclusion=$(echo "$DNS" | tr ',' '\n' | grep -xF "$domain")
 		if [ -z "$exclusion" ]; then
 			dns_list="$dns_list $domain"
 		else
@@ -434,7 +452,7 @@ if [ -n "$DNS_SYSTEM" ] && [ "$DNS" != '*' ]; then
 		# Backup dns.conf
 		cd $tmpdir/dns/$domain/
 		conf="$USER_DATA/dns.conf"
-		grep "DOMAIN='$domain'" $conf > hestia/dns.conf
+		grep -F "DOMAIN='$domain'" $conf > hestia/dns.conf
 
 		# Backup dns recods
 		cp $USER_DATA/dns/$domain.conf hestia/$domain.conf
@@ -442,7 +460,7 @@ if [ -n "$DNS_SYSTEM" ] && [ "$DNS" != '*' ]; then
 			cp $HOMEDIR/$user/conf/dns/$domain.db conf/$domain.db
 		fi
 		# Backup DNSSEC public and private key if enabled
-		dnssec=$(grep "DOMAIN='$domain'" $USER_DATA/dns.conf | grep "DNSSEC='yes'")
+		dnssec=$(grep -F "DOMAIN='$domain'" $USER_DATA/dns.conf | grep "DNSSEC='yes'")
 		if [ -n "$dnssec" ]; then
 			format_domain_idn
 			cp $USER_DATA/keys/K$domain_idn*.* $tmpdir/dns/$domain/conf/keys
@@ -465,7 +483,7 @@ if [ -n "$MAIL_SYSTEM" ] && [ "$MAIL" != '*' ]; then
 	# Parsing domain exclusions
 	conf="$USER_DATA/mail.conf"
 	for domain in $(search_objects 'mail' 'SUSPENDED' "*" 'DOMAIN'); do
-		check_exl=$(echo "$MAIL" | tr ',' '\n' | grep "^$domain$")
+		check_exl=$(echo "$MAIL" | tr ',' '\n' | grep -xF "$domain")
 		if [ -z "$check_exl" ]; then
 			mail_list="$mail_list $domain"
 		else
@@ -492,16 +510,23 @@ if [ -n "$MAIL_SYSTEM" ] && [ "$MAIL" != '*' ]; then
 
 		# Backup mail.conf
 		conf="$USER_DATA/mail.conf"
-		grep "DOMAIN='$domain'" $conf > hestia/mail.conf
+		grep -F "DOMAIN='$domain'" $conf > hestia/mail.conf
 		cp $USER_DATA/mail/$domain.* hestia/
 		if [ -n "$(ls $USER_DATA/mail/ | grep *@$domain)" ]; then
 			cp $USER_DATA/mail/*@$domain.* hestia/
 		fi
 
 		# Backup emails
-		cd $HOMEDIR/$user/mail/$domain_idn
+		# Same as for web: verify the directory instead of following the path
+		if ! cd_user_dir "$user" "mail/$domain_idn"; then
+			echo "$(date "+%F %T") skipping mailboxes of $domain: $cd_user_dir_error" \
+				| tee -a $BACKUP/$user.log
+			continue
+		fi
 		accounts=()
 		for account in *; do
+			# Skip the literal "*" when the domain has no mailboxes
+			[ -e "$account" ] || continue
 			exclusion=$(echo "$MAIL" | tr ',' '\n' | grep "$domain:")
 			exclusion=$(echo "$exclusion" | tr ':' '\n' | grep -E "^$account|\*")
 

@@ -156,7 +156,7 @@ r' "key"
 
 @test "is_domain_format_valid hestiacp.com." {
      run is_domain_format_valid 'mx.hestiacp.com.' "key"
-    assert_success
+    assert_failure $E_INVALID
 }
 
 @test "is_domain_format_valid LF." {
@@ -368,8 +368,8 @@ r'
     assert_success
 }
 
-@test "is_extention_format_valid test" {
-     run is_extention_format_valid 'c
+@test "is_extension_format_valid test" {
+     run is_extension_format_valid 'c
 1eshutdown
 r' "key"
     assert_failure $E_INVALID
@@ -547,4 +547,60 @@ r' "key"
 1eshutdown
 r' "key"
     assert_failure $E_INVALID
+}
+
+@test "is_comment_format_valid valid" {
+    run is_comment_format_valid 'My key 1_test-a.b' "comment"
+    assert_success
+}
+
+@test "is_comment_format_valid LF (Fail)" {
+    run is_comment_format_valid 'first
+USER admin
+last' "comment"
+    assert_failure $E_INVALID
+}
+
+@test "is_comment_format_valid tab (Fail)" {
+    run is_comment_format_valid $'first\tlast' "comment"
+    assert_failure $E_INVALID
+}
+
+@test "source_conf reads only KEY=value lines" {
+    conf="$BATS_TEST_TMPDIR/source_conf.conf"
+    printf "CONF_A='first'\nCONF_B='one\nCONF_A second\nCONF_C third\ntwo'\n  CONF_D = 'with spaces'\n" > "$conf"
+    unset CONF_A CONF_B CONF_C CONF_D
+    source_conf "$conf"
+    assert_equal "$CONF_A" 'first'
+    assert_equal "${CONF_C-unset}" 'unset'
+    assert_equal "$CONF_D" 'with spaces'
+}
+
+@test "restic_check_staged_tree drops the Let's Encrypt link of a mail domain" {
+    conf="$BATS_TEST_TMPDIR/home/user/backup/mail/example.com/conf"
+    mkdir -p "$conf"
+    echo 'location' > "$conf/nginx.conf_letsencrypt"
+    ln -s /home/user/conf/mail/example.com/nginx.conf_letsencrypt "$conf/nginx.ssl.conf_letsencrypt"
+    run restic_check_staged_tree "$BATS_TEST_TMPDIR" "home/user/backup/mail/example.com"
+    assert_success
+    assert [ ! -L "$conf/nginx.ssl.conf_letsencrypt" ]
+    assert_file_exist "$conf/nginx.conf_letsencrypt"
+}
+
+@test "restic_check_staged_tree refuses other links" {
+    conf="$BATS_TEST_TMPDIR/home/user/backup/mail/example.com/conf"
+    mkdir -p "$conf"
+    ln -s /etc/shadow "$conf/passwd"
+    run restic_check_staged_tree "$BATS_TEST_TMPDIR" "home/user/backup/mail/example.com"
+    assert_failure $E_FORBIDEN
+    assert_output --partial 'conf/passwd is not a regular file or directory'
+}
+
+@test "restic_check_staged_tree refuses a linked parent folder" {
+    mkdir -p "$BATS_TEST_TMPDIR/home/user/backup" "$BATS_TEST_TMPDIR/outside/example.com"
+    ln -s /nonexistent "$BATS_TEST_TMPDIR/outside/example.com/nginx.ssl.conf_letsencrypt"
+    ln -s "$BATS_TEST_TMPDIR/outside" "$BATS_TEST_TMPDIR/home/user/backup/mail"
+    run restic_check_staged_tree "$BATS_TEST_TMPDIR" "home/user/backup/mail/example.com"
+    assert_failure $E_FORBIDEN
+    assert [ -L "$BATS_TEST_TMPDIR/outside/example.com/nginx.ssl.conf_letsencrypt" ]
 }

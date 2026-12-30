@@ -17,10 +17,17 @@ is_ip_owner() {
 	fi
 }
 
+# Check if ip address is already registered in the system (any version)
+is_ip_exists() {
+	local check_ip="${1:-$ip}"
+	[ -e "$HESTIA/data/ips/$check_ip" ]
+}
+
 # Check if ip address is free
 is_ip_free() {
-	if [ -e "$HESTIA/data/ips/$ip" ]; then
-		check_result "$E_EXISTS" "$ip is already exists"
+	local check_ip="${1:-$ip}"
+	if [ -e "$HESTIA/data/ips/$check_ip" ]; then
+		check_result "$E_EXISTS" "$check_ip is already exists"
 	fi
 }
 
@@ -142,7 +149,8 @@ decrease_ip_value() {
 	fi
 
 	new_web=$((current_web - 1))
-	check_ip=$(grep $sip $USER_DATA/web.conf | wc -l)
+	# Match the complete address, 1.2.3.4 is also a part of 1.2.3.40
+	check_ip=$(grep -c -F -e " IP='$sip'" -e " IP6='$sip'" $USER_DATA/web.conf)
 	if [[ $check_ip = 0 ]]; then
 		new_usr=$(echo "$current_usr" \
 			| sed "s/,/\n/g" \
@@ -177,7 +185,9 @@ get_real_ip() {
 	else
 		nat=$(grep -H "^NAT='$1'" $HESTIA/data/ips/* | head -n1)
 		if [ -n "$nat" ]; then
-			echo "$nat" | cut -f 1 -d : | cut -f 7 -d /
+			# sed on the literal ":NAT=" boundary (not a bare ":" cut) so IPv6
+			# filenames, which themselves contain colons, aren't truncated.
+			echo "$nat" | sed "s/:NAT=.*//" | xargs -I{} basename {} 2> /dev/null
 		fi
 	fi
 }
@@ -225,7 +235,29 @@ get_broadcast() {
 	echo "$((${I[0]} | (255 ^ ${N[0]}))).$((${I[1]} | (255 ^ ${N[1]}))).$((${I[2]} | (255 ^ ${N[2]}))).$((${I[3]} | (255 ^ ${N[3]})))"
 }
 
-# Get user ips
+# Check if the given address is a private IPv4 address (RFC 1918, RFC 6598 shared
+# address space or RFC 3927 link local)
+is_private_ipv4() {
+	[[ "$1" =~ ^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.|169\.254\.) ]]
+}
+
+# Move private IPv4 addresses without a NAT address to the end of the list, the
+# first address is the default for new domains. Reads one address per line.
+sort_private_ips_last() {
+	local ip_name private=''
+	while read -r ip_name; do
+		if [ -z "$ip_name" ]; then
+			continue
+		elif is_private_ipv4 "$ip_name" && ! grep -q "^NAT='..*'" "$HESTIA/data/ips/$ip_name"; then
+			private+="$ip_name"$'\n'
+		else
+			echo "$ip_name"
+		fi
+	done
+	printf '%s' "$private"
+}
+
+# Get user ips, dedicated before shared
 get_user_ips() {
 	dedicated=$(grep -H "OWNER='$user'" $HESTIA/data/ips/*)
 	dedicated=$(echo "$dedicated" | cut -f 1 -d : | sed 's=.*/==' | grep -E ${REGEX_IPV4})
@@ -234,7 +266,8 @@ get_user_ips() {
 	for dedicated_ip in $dedicated; do
 		shared=$(echo "$shared" | grep -v $dedicated_ip)
 	done
-	echo -e "$dedicated\n$shared" | sed "/^$/d"
+	echo "$dedicated" | sort_private_ips_last
+	echo "$shared" | sort_private_ips_last
 }
 
 # Get user ip
@@ -247,6 +280,13 @@ get_user_ip() {
 	nat=$(grep "^NAT" $HESTIA/data/ips/$ip | cut -f 2 -d \')
 	if [ -n "$nat" ]; then
 		ip=$nat
+	fi
+}
+
+# Get user ip, skipped on IPv6-only servers (IPv6 but no IPv4 address available)
+get_user_ip_if_available() {
+	if [ -n "$(get_user_ips)" ] || [ -z "$(get_user_ip6s)" ]; then
+		get_user_ip
 	fi
 }
 
@@ -277,6 +317,68 @@ is_ip_valid() {
 		get_user_owner
 		if [ "$ip_owner" != "$user" ] && [ "$ip_owner" != "$owner" ]; then
 			check_result "$E_FORBIDEN" "$user user can't use IP $1"
+		fi
+	fi
+}
+
+# === IPv6 specific functions ===
+
+# Check if the given address is an IPv6 address (IPv6 always contains ":")
+is_ipv6_address() {
+	[[ "$1" == *:* ]]
+}
+
+# Normalize an IPv6 address to its canonical compressed form (RFC 5952)
+normalize_ipv6() {
+	local normalized
+	normalized=$($HESTIA_PHP -r '$ip = @inet_pton($argv[1]); echo ($ip === false) ? "" : inet_ntop($ip);' "$1" 2> /dev/null)
+	echo "${normalized:-$1}"
+}
+
+# Get user ip6s
+get_user_ip6s() {
+	local ip_file ip_name ip_owner ip_status dedicated='' shared=''
+	for ip_file in "$HESTIA"/data/ips/*:*; do
+		[ -f "$ip_file" ] || continue
+		ip_name="${ip_file##*/}"
+		ip_owner=$(grep "^OWNER=" "$ip_file" | cut -f 2 -d \')
+		ip_status=$(grep "^STATUS=" "$ip_file" | cut -f 2 -d \')
+		if [ "$ip_owner" = "$user" ]; then
+			dedicated="$dedicated $ip_name"
+		elif [ "$ip_owner" = "$ROOT_USER" ] && [ "$ip_status" = 'shared' ]; then
+			shared="$shared $ip_name"
+		fi
+	done
+	for ip_name in $dedicated $shared; do
+		echo "$ip_name"
+	done
+}
+
+# Get user ipv6 (sets $ipv6 and $local_ipv6, empty if no IPv6 is available)
+get_user_ipv6() {
+	ipv6=$(get_user_ip6s | head -n1)
+	local_ipv6="$ipv6"
+}
+
+# Validate ipv6 address
+is_ipv6_valid() {
+	local_ipv6="$1"
+	if [ -z "$local_ipv6" ] || ! is_ipv6_address "$local_ipv6"; then
+		check_result "$E_INVALID" "invalid IPv6 address :: $1"
+	fi
+	if [ ! -f "$HESTIA/data/ips/$1" ]; then
+		check_result "$E_NOTEXIST" "IPv6 $1 doesn't exist"
+	fi
+	if [ -n "$2" ]; then
+		ip_data=$(cat "$HESTIA/data/ips/$1")
+		ip_owner=$(echo "$ip_data" | grep OWNER= | cut -f2 -d \')
+		ip_status=$(echo "$ip_data" | grep STATUS= | cut -f2 -d \')
+		if [ "$ip_owner" != "$user" ] && [ "$ip_status" = 'dedicated' ]; then
+			check_result "$E_FORBIDEN" "$user user can't use IPv6 $1"
+		fi
+		get_user_owner
+		if [ "$ip_owner" != "$user" ] && [ "$ip_owner" != "$owner" ]; then
+			check_result "$E_FORBIDEN" "$user user can't use IPv6 $1"
 		fi
 	fi
 }

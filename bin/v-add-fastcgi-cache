@@ -55,7 +55,7 @@ check_hestia_demo_mode
 #----------------------------------------------------------#
 
 # Load domain data
-parse_object_kv_list $(grep "DOMAIN='$domain'" $USER_DATA/web.conf)
+parse_object_kv_list $(grep -F "DOMAIN='$domain'" $USER_DATA/web.conf)
 
 # Check that nginx is not in proxy mode
 if [ "$WEB_SYSTEM" != 'nginx' ]; then
@@ -83,7 +83,7 @@ str="fastcgi_cache_path /var/cache/nginx/micro/$domain levels=1:2"
 str="$str keys_zone=$domain:10m max_size=512m inactive=30m use_temp_path=off;"
 conf='/etc/nginx/conf.d/fastcgi_cache_pool.conf'
 if [ -f "$conf" ]; then
-	if [ -z "$(grep "=${domain}:" $conf)" ]; then
+	if [ -z "$(grep -F "=${domain}:" $conf)" ]; then
 		echo "$str" >> $conf
 	fi
 else
@@ -93,7 +93,7 @@ fi
 mkdir -p /var/cache/nginx/micro/$domain
 # Update permissions
 chown www-data:root /var/cache/nginx/micro/$domain
-chmod 640 /var/cache/nginx/micro/$domain
+chmod 700 /var/cache/nginx/micro/$domain
 #----------------------------------------------------------#
 #                       Hestia                             #
 #----------------------------------------------------------#

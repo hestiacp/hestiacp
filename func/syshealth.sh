@@ -52,7 +52,7 @@ function syshealth_update_web_config_format() {
 	# WEB DOMAINS
 	# Create array of known keys in configuration file
 	system="web"
-	known_keys="DOMAIN IP IP6 CUSTOM_DOCROOT CUSTOM_PHPROOT FASTCGI_CACHE FASTCGI_DURATION ALIAS TPL SSL SSL_FORCE SSL_HSTS SSL_HOME LETSENCRYPT FTP_USER FTP_MD5 FTP_PATH BACKEND PROXY PROXY_EXT STATS STATS_USER STATS_CRYPT REDIRECT REDIRECT_CODE AUTH_USER AUTH_HASH SUSPENDED TIME DATE"
+	known_keys="DOMAIN IP IP6 CUSTOM_DOCROOT CUSTOM_PHPROOT FASTCGI_CACHE FASTCGI_DURATION ALIAS TPL SSL SSL_FORCE SSL_HSTS SSL_HOME SSL_HTTP3 LETSENCRYPT FTP_USER FTP_MD5 FTP_PATH BACKEND PROXY PROXY_EXT STATS STATS_USER STATS_CRYPT REDIRECT REDIRECT_CODE AUTH_USER AUTH_HASH SUSPENDED TIME DATE"
 	write_kv_config_file
 	unset system
 	unset known_keys
@@ -64,7 +64,7 @@ function syshealth_update_dns_config_format() {
 	# DNS DOMAINS
 	# Create array of known keys in configuration file
 	system="dns"
-	known_keys="DOMAIN IP TPL TTL EXP SOA SERIAL SRC RECORDS DNSSEC KEY SLAVE MASTER SUSPENDED TIME DATE"
+	known_keys="DOMAIN IP IP6 TPL TTL EXP SOA SERIAL SRC RECORDS DNSSEC KEY SLAVE MASTER SUSPENDED TIME DATE"
 	write_kv_config_file
 	unset system
 	unset known_keys
@@ -83,7 +83,7 @@ function syshealth_update_mail_config_format() {
 	# MAIL DOMAINS
 	# Create array of known keys in configuration file
 	system="mail"
-	known_keys="DOMAIN ANTIVIRUS ANTISPAM DKIM DKIM_SELECTOR WEBMAIL SSL LETSENCRYPT CATCHALL ACCOUNTS RATE_LIMIT REJECT U_DISK SUSPENDED TIME DATE"
+	known_keys="DOMAIN ANTIVIRUS ANTISPAM DKIM DKIM_SELECTOR WEBMAIL SSL SSL_HTTP3 LETSENCRYPT CATCHALL ACCOUNTS RATE_LIMIT REJECT U_DISK SUSPENDED TIME DATE"
 	write_kv_config_file
 	unset system
 	unset known_keys
@@ -104,7 +104,7 @@ function syshealth_update_user_config_format() {
 	# USER CONFIGURATION
 	# Create array of known keys in configuration file
 	system="user"
-	known_keys="NAME PACKAGE CONTACT CRON_REPORTS MD5 RKEY TWOFA QRCODE PHPCLI ROLE SUSPENDED SUSPENDED_USERS SUSPENDED_WEB SUSPENDED_DNS SUSPENDED_MAIL SUSPENDED_DB SUSPENDED_CRON IP_AVAIL IP_OWNED U_USERS U_DISK U_DISK_DIRS U_DISK_WEB U_DISK_MAIL U_DISK_DB U_BANDWIDTH U_WEB_DOMAINS U_WEB_SSL U_WEB_ALIASES U_DNS_DOMAINS U_DNS_RECORDS U_MAIL_DKIM U_MAIL_DKIM U_MAIL_ACCOUNTS U_MAIL_DOMAINS U_MAIL_SSL U_DATABASES U_CRON_JOBS U_BACKUPS LANGUAGE THEME NOTIFICATIONS PREF_UI_SORT TIME DATE"
+	known_keys="NAME PACKAGE CONTACT CRON_REPORTS MD5 RKEY TWOFA QRCODE PHPCLI ROLE SUSPENDED SUSPENDED_USERS SUSPENDED_WEB SUSPENDED_DNS SUSPENDED_MAIL SUSPENDED_DB SUSPENDED_CRON IP_AVAIL IP_OWNED U_USERS U_DISK U_DISK_DIRS U_DISK_WEB U_DISK_MAIL U_DISK_DB U_BANDWIDTH U_WEB_DOMAINS U_WEB_SSL U_WEB_ALIASES U_DNS_DOMAINS U_DNS_RECORDS U_MAIL_DKIM U_MAIL_DKIM U_MAIL_ACCOUNTS U_MAIL_DOMAINS U_MAIL_SSL U_DATABASES U_CRON_JOBS U_BACKUPS U_BACKUPS_INCREMENTAL BACKUPS_INCREMENTAL LANGUAGE THEME NOTIFICATIONS PREF_UI_SORT TIME DATE"
 	write_kv_config_file
 	unset system
 	unset known_keys
@@ -136,7 +136,7 @@ function syshealth_update_ip_config_format() {
 	# IP ADDRESS
 	# Create array of known keys in configuration file
 	system="ip"
-	known_keys="OWNER STATUS NAME U_SYS_USERS U_WEB_DOMAINS INTERFACE NETMASK NAT TIME DATE"
+	known_keys="OWNER STATUS NAME U_SYS_USERS U_WEB_DOMAINS INTERFACE NETMASK NAT TIME DATE VERSION"
 	write_kv_config_file
 	unset system
 	unset known_keys
@@ -219,7 +219,7 @@ function syshealth_update_system_config_format() {
 	# SYSTEM CONFIGURATION
 	# Create array of known keys in configuration file
 	system="system"
-	known_keys="ANTISPAM_SYSTEM ANTIVIRUS_SYSTEM API_ALLOWED_IP API BACKEND_PORT BACKUP_GZIP BACKUP_MODE BACKUP_SYSTEM CRON_SYSTEM DB_PMA_ALIAS DB_SYSTEM DISK_QUOTA DNS_SYSTEM ENFORCE_SUBDOMAIN_OWNERSHIP FILE_MANAGER FIREWALL_EXTENSION FIREWALL_SYSTEM FTP_SYSTEM IMAP_SYSTEM INACTIVE_SESSION_TIMEOUT LANGUAGE LOGIN_STYLE MAIL_SYSTEM PROXY_PORT PROXY_SSL_PORT PROXY_SYSTEM RELEASE_BRANCH STATS_SYSTEM THEME UPDATE_HOSTNAME_SSL UPGRADE_SEND_EMAIL UPGRADE_SEND_EMAIL_LOG WEB_BACKEND WEBMAIL_ALIAS WEBMAIL_SYSTEM WEB_PORT WEB_RGROUPS WEB_SSL WEB_SSL_PORT WEB_SYSTEM WEB_TERMINAL WEB_TERMINAL_PORT VERSION DISABLE_IP_CHECK"
+	known_keys="ANTISPAM_SYSTEM ANTIVIRUS_SYSTEM API_ALLOWED_IP API_SYSTEM BACKEND_PORT BACKUP_GZIP BACKUP_MODE BACKUP_SYSTEM CRON_SYSTEM DB_PMA_ALIAS DB_SYSTEM DISK_QUOTA DNS_SYSTEM ENFORCE_SUBDOMAIN_OWNERSHIP FILE_MANAGER FIREWALL_EXTENSION FIREWALL_SYSTEM FTP_SYSTEM IMAP_SYSTEM INACTIVE_SESSION_TIMEOUT LANGUAGE LOGIN_STYLE MAIL_SYSTEM PROXY_PORT PROXY_SSL_PORT PROXY_SYSTEM RELEASE_BRANCH STATS_SYSTEM THEME UPDATE_HOSTNAME_SSL UPGRADE_SEND_EMAIL UPGRADE_SEND_EMAIL_LOG WEB_BACKEND WEBMAIL_ALIAS WEBMAIL_SYSTEM WEB_PORT WEB_RGROUPS WEB_SSL WEB_SSL_PORT WEB_SYSTEM WEB_TERMINAL WEB_TERMINAL_PORT VERSION DISABLE_IP_CHECK"
 	write_kv_config_file
 	unset system
 	unset known_keys
@@ -364,26 +364,10 @@ function syshealth_repair_system_config() {
 		$BIN/v-change-sys-config-value "ENFORCE_SUBDOMAIN_OWNERSHIP" "yes"
 	fi
 
-	if [[ -z $(check_key_exists 'API') ]]; then
-		echo "[ ! ] Adding missing variable to hestia.conf: API ('no')"
-		$BIN/v-change-sys-config-value "API" "no"
-	fi
-
-	# Enable API V2
+	# API access
 	if [[ -z $(check_key_exists 'API_SYSTEM') ]]; then
 		echo "[ ! ] Adding missing variable to hestia.conf: API_SYSTEM ('0')"
 		$BIN/v-change-sys-config-value "API_SYSTEM" "0"
-	fi
-
-	# API access allowed IP's
-	if [ "$API" = "yes" ]; then
-		check_api_key=$(grep "API_ALLOWED_IP" $HESTIA/conf/hestia.conf)
-		if [ -z "$check_api_key" ]; then
-			if [[ -z $(check_key_exists 'API_ALLOWED_IP') ]]; then
-				echo "[ ! ] Adding missing variable to hestia.conf: API_ALLOWED_IP ('allow-all')"
-				$BIN/v-change-sys-config-value "API_ALLOWED_IP" "allow-all"
-			fi
-		fi
 	fi
 
 	# Debug mode
@@ -395,6 +379,11 @@ function syshealth_repair_system_config() {
 	if [[ -z $(check_key_exists 'PLUGIN_APP_INSTALLER') ]]; then
 		echo "[ ! ] Adding missing variable to hestia.conf: PLUGIN_APP_INSTALLER ('true')"
 		$BIN/v-change-sys-config-value "PLUGIN_APP_INSTALLER" "true"
+	fi
+	# Web domain applications
+	if [[ -z $(check_key_exists 'PLUGIN_WEB_APPS') ]]; then
+		echo "[ ! ] Adding missing variable to hestia.conf: PLUGIN_WEB_APPS ('true')"
+		$BIN/v-change-sys-config-value "PLUGIN_WEB_APPS" "true"
 	fi
 	# Web Terminal
 	if [[ -z $(check_key_exists 'WEB_TERMINAL') ]]; then
@@ -659,8 +648,100 @@ syshealth_adapt_nginx_resolver() {
 			fi
 		done
 
+		# IPv6-only server: use the IPv6 nameservers
+		if [ -z "$resolver" ] && [ -z "$(ip -4 addr show scope global 2> /dev/null)" ]; then
+			for nameserver in $(grep -is '^nameserver' /etc/resolv.conf | cut -d' ' -f2 | tr '\r\n' ' ' | xargs); do
+				if [[ "$nameserver" == *:* ]] && [[ "$nameserver" != *%* ]]; then
+					resolver="${resolver:+$resolver }[$nameserver]"
+				fi
+			done
+		fi
+
 		if [ -n "$resolver" ]; then
 			sed -i "s/1.0.0.1 8.8.4.4 1.1.1.1 8.8.8.8/$resolver/g" "$NGINX_CONF"
 		fi
+	fi
+
+	# IPv6-only server: resolve IPv6 addresses as well
+	if [ -z "$(ip -4 addr show scope global 2> /dev/null)" ] && [ -n "$(ip -6 addr show scope global 2> /dev/null)" ]; then
+		sed -i 's/\(resolver .*\) ipv6=off;/\1;/' "$NGINX_CONF"
+	fi
+}
+
+# Exim only listens on and sends over IPv6 on IPv6-only servers, outgoing mail
+# over IPv6 needs a reverse DNS entry for the address of the server
+syshealth_adapt_exim_ipv6() {
+	local exim_ipv6_conf="/etc/exim4/hestia-ipv6.conf"
+	local ipv4_ips ipv6_ips
+	if [[ ! "$MAIL_SYSTEM" =~ exim ]] || [ ! -d /etc/exim4 ]; then
+		return 0
+	fi
+	ipv4_ips="$(ls $HESTIA/data/ips/ | grep -v ':')"
+	ipv6_ips="$(ls $HESTIA/data/ips/ | grep ':')"
+	if [ -z "$ipv4_ips" ] && [ -n "$ipv6_ips" ]; then
+		if [ ! -f "$exim_ipv6_conf" ]; then
+			echo "# Added by Hestia, IPv6-only server" > "$exim_ipv6_conf"
+			echo "HESTIA_IPV6 = yes" >> "$exim_ipv6_conf"
+			chmod 644 "$exim_ipv6_conf"
+			EXIM_IPV6_CHANGED='yes'
+		fi
+	elif [ -f "$exim_ipv6_conf" ]; then
+		rm -f "$exim_ipv6_conf"
+		EXIM_IPV6_CHANGED='yes'
+	fi
+}
+
+# Ensure ProFTPD AppArmor local rules allow certificates, socket, ~/web listing,
+# and capability chown (#6047). Pass --restart to restart proftpd when rules change.
+add_proftpd_apparmor_rules() {
+	local profile="/etc/apparmor.d/proftpd"
+	local rules_file="/etc/apparmor.d/local/proftpd"
+	local restart_on_change=false
+	local missing=false rule
+
+	PROFTPD_APPARMOR_UPDATED=false
+	if [ "${1:-}" = "--restart" ]; then
+		restart_on_change=true
+	fi
+
+	local -a rules=(
+		"# Configuration added by Hestia"
+		"/usr/local/hestia/ssl/certificate.crt r,"
+		"/usr/local/hestia/ssl/certificate.key r,"
+		"/run/proftpd.sock rw,"
+		"@{HOME}/web/ r,"
+		"capability chown,"
+	)
+
+	if [ ! -f "$rules_file" ]; then
+		missing=true
+	else
+		for rule in "${rules[@]}"; do
+			if ! grep -qxF -- "$rule" "$rules_file"; then
+				missing=true
+				break
+			fi
+		done
+	fi
+	[ "$missing" = true ] || return 0
+
+	mkdir -p /etc/apparmor.d/local
+	if [ -s "$rules_file" ] && [ -n "$(tail -c 1 "$rules_file")" ]; then
+		printf '\n' >> "$rules_file"
+	fi
+	for rule in "${rules[@]}"; do
+		if [ ! -f "$rules_file" ] || ! grep -qxF -- "$rule" "$rules_file"; then
+			printf '%s\n' "$rule" >> "$rules_file"
+		fi
+	done
+	chmod 644 "$rules_file"
+
+	echo "[ + ] Updating AppArmor rules for ProFTPd"
+	PROFTPD_APPARMOR_UPDATED=true
+	if command -v apparmor_parser > /dev/null 2>&1 && [ -f "$profile" ]; then
+		apparmor_parser -r "$profile" > /dev/null 2>&1 || true
+	fi
+	if [ "$restart_on_change" = true ] && command -v systemctl > /dev/null 2>&1; then
+		systemctl restart proftpd > /dev/null 2>&1 || true
 	fi
 }

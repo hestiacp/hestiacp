@@ -31,7 +31,14 @@ HESTIA_COMMON_DIR="$HESTIA/install/common"
 VERBOSE='no'
 
 # Define software versions
-HESTIA_INSTALL_VER='1.10.6'
+HESTIA_INSTALL_VER='1.11.0~alpha'
+# Package revision of the "hestia" .deb published for HESTIA_INSTALL_VER.
+# Normally 1; only bump this (and re-run the release workflow's version
+# validation) if the hestia package itself had to be republished at a higher
+# pkgrev without changing HESTIA_INSTALL_VER (e.g. a packaging-only fix).
+# hestia-nginx/hestia-php/hestia-web-terminal are installed unpinned below,
+# so their own pkgrev never affects this installer.
+HESTIA_INSTALL_PKGREV='1'
 
 # Build the full Hestia version
 # Split base version (1.10.0) from channel suffix (~alpha / ~beta), if present
@@ -55,16 +62,16 @@ case "$os" in
 		;;
 esac
 # Final version string, e.g.: 1.10.0-1+deb13~alpha / 1.10.0-1+ubuntu26.04
-HESTIA_INSTALL_BUILD="${HESTIA_BASE_VER}-1+${os_id}${HESTIA_CHANNEL}"
+HESTIA_INSTALL_BUILD="${HESTIA_BASE_VER}-${HESTIA_INSTALL_PKGREV}+${os_id}${HESTIA_CHANNEL}"
 
 # Supported PHP versions
-multiphp_v=("5.6" "7.0" "7.1" "7.2" "7.3" "7.4" "8.0" "8.1" "8.2" "8.3" "8.4" "8.5")
+multiphp_v=("5.6" "7.0" "7.1" "7.2" "7.3" "7.4" "8.0" "8.1" "8.2" "8.3" "8.4" "8.5" "8.6")
 # One of the following PHP versions is required for Roundcube / phpmyadmin
 multiphp_required=("8.1" "8.2" "8.3" "8.4" "8.5")
 # Default PHP version if none supplied
 fpm_v="8.5"
 # MariaDB version
-mariadb_v="11.8"
+mariadb_v="12.3"
 # Node.js version
 node_v="24"
 
@@ -73,10 +80,10 @@ software="acl apache2 apache2.2-common apache2-suexec-custom apache2-utils appar
   clamav-daemon cron curl dnsutils dovecot-imapd dovecot-managesieved dovecot-pop3d dovecot-sieve e2fslibs e2fsprogs
   exim4 exim4-daemon-heavy expect fail2ban flex ftp git hestia=${HESTIA_INSTALL_BUILD} hestia-nginx hestia-php hestia-web-terminal
   idn2 imagemagick ipset jq libapache2-mod-fcgid libapache2-mod-php$fpm_v libapache2-mod-rpaf libonig5 libzip4 lsb-release
-  lsof mariadb-client mariadb-common mariadb-server mc mysql-client mysql-common mysql-server nginx nodejs openssh-server
+  lsof mariadb-client mariadb-common mariadb-server mc mysql-client mysql-common mysql-server nftables nginx nodejs openssh-server
   php$fpm_v php$fpm_v-apcu php$fpm_v-bz2 php$fpm_v-cgi php$fpm_v-cli php$fpm_v-common php$fpm_v-curl php$fpm_v-gd
   php$fpm_v-imagick php$fpm_v-imap php$fpm_v-intl php$fpm_v-ldap php$fpm_v-mbstring php$fpm_v-mysql
-  php$fpm_v-pgsql php$fpm_v-pspell php$fpm_v-readline php$fpm_v-xml php$fpm_v-zip postgresql postgresql-contrib
+  php$fpm_v-pgsql php$fpm_v-pspell php$fpm_v-readline php$fpm_v-xml php$fpm_v-yaml php$fpm_v-zip postgresql postgresql-contrib
   proftpd-core proftpd-mod-crypto quota rrdtool rsyslog rsync util-linux spamassassin
   sysstat unzip vim-common vsftpd whois zip zstd bubblewrap restic"
 
@@ -483,6 +490,13 @@ check_result $? "Package installation failed, check log file for more details."
 wget --quiet "https://$RHOST" -O /dev/null
 check_result $? "Unable to connect to the Hestia APT repository"
 
+# Roundcube, the File Manager and phpPgAdmin are downloaded from GitHub, which
+# can't be reached over IPv6. IPv6-only servers need NAT64 and DNS64 for it.
+if [ -z "$(ip -4 addr show scope global 2> /dev/null)" ]; then
+	wget --quiet --timeout=10 --tries=2 "https://github.com" -O /dev/null
+	check_result $? "Unable to connect to GitHub. It can't be reached over IPv6, configure NAT64 and DNS64 on this IPv6-only server."
+fi
+
 # Check installed packages
 tmpfile=$(mktemp -p /tmp)
 dpkg --get-selections > $tmpfile
@@ -873,22 +887,17 @@ curl -s https://packages.sury.org/php/apt.gpg | gpg --dearmor | tee /usr/share/k
 cat > /etc/apt/apt.conf.d/60unattended-upgrades-hestia-php << 'EOF'
 Unattended-Upgrade::Origins-Pattern {
 	"origin=deb.sury.org";
-	"origin=LP-PPA-ondrej-php";
 };
 EOF
 
 # Installing sury Apache2 repo
-if [ "$apache" = 'yes' ] && [ "$release" = '22.04' ]; then
+if [ "$apache" = 'yes' ]; then
 	echo "[ * ] Apache2"
-	echo "deb http://ppa.launchpad.net/ondrej/apache2/ubuntu $codename main" > $apt/apache2.list
+	echo "deb [arch=$ARCH signed-by=/usr/share/keyrings/apache2-keyring.gpg] https://packages.sury.org/apache2/ $codename main" > $apt/apache2.list
+	curl -s https://packages.sury.org/apache2/apt.gpg | gpg --dearmor | tee /usr/share/keyrings/apache2-keyring.gpg > /dev/null 2>&1
 
-	# Let unattended-upgrades install Apache updates from the repository
-	# above; the stock configuration only allows distribution repositories
-	cat > /etc/apt/apt.conf.d/60unattended-upgrades-hestia-apache2 << 'EOF'
-Unattended-Upgrade::Origins-Pattern {
-	"origin=LP-PPA-ondrej-apache2";
-};
-EOF
+# There is no need for a separate unattended-upgrades configuration for Apache,
+# as the existing PHP configuration already covers the Sury Apache repository.
 fi
 
 # Installing MariaDB repo
@@ -1040,7 +1049,7 @@ rm -rf $HESTIA > /dev/null 2>&1
 if [ "$phpfpm" = 'yes' ]; then
 	fpm="php$fpm_v php$fpm_v-common php$fpm_v-bcmath php$fpm_v-cli
          php$fpm_v-curl php$fpm_v-fpm php$fpm_v-gd php$fpm_v-intl
-         php$fpm_v-mysql php$fpm_v-soap php$fpm_v-xml php$fpm_v-zip
+         php$fpm_v-mysql php$fpm_v-soap php$fpm_v-xml php$fpm_v-yaml php$fpm_v-zip
          php$fpm_v-mbstring php$fpm_v-bz2 php$fpm_v-pspell
          php$fpm_v-imagick"
 	software="$software $fpm"
@@ -1183,7 +1192,7 @@ trap 'rm -f /usr/sbin/policy-rc.d' EXIT
 echo "The installer is now downloading and installing all required packages."
 echo -ne "NOTE: This process may take 10 to 15 minutes to complete, please wait... "
 echo
-apt-get -y install $software > $LOG
+apt-get -y install $software > $LOG &
 BACK_PID=$!
 
 # Check if package installation is done, print a spinner
@@ -1575,24 +1584,30 @@ cp -rf $HESTIA_COMMON_DIR/templates/web/skel/document_errors/* /var/www/document
 # Installing firewall rules
 cp -rf $HESTIA_COMMON_DIR/firewall $HESTIA/data/
 rm -f $HESTIA/data/firewall/ipset/blacklist.sh $HESTIA/data/firewall/ipset/blacklist.ipv6.sh
+chmod 660 $HESTIA/data/firewall/rules6.conf
 
 # Delete rules for services that are not installed
 if [ "$vsftpd" = "no" ] && [ "$proftpd" = "no" ]; then
 	# Remove FTP
 	sed -i "/COMMENT='FTP'/d" $HESTIA/data/firewall/rules.conf
+	sed -i "/COMMENT='FTP'/d" $HESTIA/data/firewall/rules6.conf
 fi
 if [ "$exim" = "no" ]; then
 	# Remove SMTP
 	sed -i "/COMMENT='SMTP'/d" $HESTIA/data/firewall/rules.conf
+	sed -i "/COMMENT='SMTP'/d" $HESTIA/data/firewall/rules6.conf
 fi
 if [ "$dovecot" = "no" ]; then
 	# Remove IMAP / Dovecot
 	sed -i "/COMMENT='IMAP'/d" $HESTIA/data/firewall/rules.conf
+	sed -i "/COMMENT='IMAP'/d" $HESTIA/data/firewall/rules6.conf
 	sed -i "/COMMENT='POP3'/d" $HESTIA/data/firewall/rules.conf
+	sed -i "/COMMENT='POP3'/d" $HESTIA/data/firewall/rules6.conf
 fi
 if [ "$named" = "no" ]; then
 	# Remove IMAP / Dovecot
 	sed -i "/COMMENT='DNS'/d" $HESTIA/data/firewall/rules.conf
+	sed -i "/COMMENT='DNS'/d" $HESTIA/data/firewall/rules6.conf
 fi
 
 # Installing API
@@ -1697,6 +1712,17 @@ for nameserver in $(grep -is '^nameserver' /etc/resolv.conf | cut -d' ' -f2 | tr
 		fi
 	fi
 done
+# IPv6-only server: use the IPv6 nameservers and resolve IPv6 addresses as well
+if [ -z "$(ip -4 addr show scope global 2> /dev/null)" ] && [ -n "$(ip -6 addr show scope global 2> /dev/null)" ]; then
+	if [ -z "$resolver" ]; then
+		for nameserver in $(grep -is '^nameserver' /etc/resolv.conf | cut -d' ' -f2 | tr '\r\n' ' ' | xargs); do
+			if [[ "$nameserver" == *:* ]] && [[ "$nameserver" != *%* ]]; then
+				resolver="${resolver:+$resolver }[$nameserver]"
+			fi
+		done
+	fi
+	sed -i 's/\(resolver .*\) ipv6=off;/\1;/' /etc/nginx/nginx.conf
+fi
 if [ -n "$resolver" ]; then
 	sed -i "s/1.0.0.1 8.8.4.4 1.1.1.1 8.8.8.8/$resolver/g" /etc/nginx/nginx.conf
 fi
@@ -1739,6 +1765,7 @@ if [ "$apache" = 'yes' ]; then
 
 	# Copy configuration files
 	cp -f $HESTIA_INSTALL_DIR/apache2/apache2.conf /etc/apache2/
+	cp -f $HESTIA_INSTALL_DIR/apache2/hestia-dotenv.conf /etc/apache2/conf.d/
 	cp -f $HESTIA_INSTALL_DIR/apache2/status.conf /etc/apache2/mods-available/hestia-status.conf
 	cp -f /etc/apache2/mods-available/status.load /etc/apache2/mods-available/hestia-status.load
 	cp -f $HESTIA_INSTALL_DIR/logrotate/apache2 /etc/logrotate.d/
@@ -1776,8 +1803,13 @@ if [ "$apache" = 'yes' ]; then
 	# Prevent remote access to server-status page
 	sed -i '/Allow from all/d' /etc/apache2/mods-available/hestia-status.conf
 
+	# Override sury ProtectHome=read-only so Apache can write to /home
+	mkdir -p /etc/systemd/system/apache2.service.d
+	echo -e "[Service]\nProtectHome=no" > /etc/systemd/system/apache2.service.d/hestia.conf
+	systemctl daemon-reload > /dev/null 2>&1
+
 	update-rc.d apache2 defaults > /dev/null 2>&1
-	systemctl start apache2 >> $LOG
+	systemctl restart apache2 >> $LOG
 	check_result $? "apache2 start failed"
 else
 	update-rc.d apache2 disable > /dev/null 2>&1
@@ -1802,6 +1834,10 @@ if [ "$phpfpm" = "yes" ]; then
 	echo "[ * ] Configuring PHP-FPM $fpm_v..."
 	# Create www.conf for webmail and php(*)admin
 	cp -f $HESTIA_INSTALL_DIR/php-fpm/www.conf /etc/php/$fpm_v/fpm/pool.d/www.conf
+	# Private temp and session folders for the www pool (see open_basedir in www.conf)
+	mkdir -p /var/lib/hestiamail/tmp /var/lib/hestiamail/sessions
+	chown -R hestiamail:hestiamail /var/lib/hestiamail
+	chmod 700 /var/lib/hestiamail /var/lib/hestiamail/tmp /var/lib/hestiamail/sessions
 	update-rc.d php$fpm_v-fpm defaults > /dev/null 2>&1
 	systemctl start php$fpm_v-fpm >> $LOG
 	check_result $? "php-fpm start failed"
@@ -1836,6 +1872,10 @@ chmod 755 /etc/cron.daily/php-session-cleanup
 if [ "$vsftpd" = 'yes' ]; then
 	echo "[ * ] Configuring Vsftpd server..."
 	cp -f $HESTIA_INSTALL_DIR/vsftpd/vsftpd.conf /etc/
+	# Listen on IPv6 as well (dual-stack) if the server has an IPv6 address
+	if [ -n "$(ip -6 addr show scope global 2> /dev/null)" ]; then
+		sed -i 's/^listen=YES$/listen=NO\nlisten_ipv6=YES/' /etc/vsftpd.conf
+	fi
 	touch /var/log/vsftpd.log
 	chown root:adm /var/log/vsftpd.log
 	chmod 640 /var/log/vsftpd.log
@@ -1862,7 +1902,7 @@ if [ "$proftpd" = 'yes' ]; then
 
 	# In Ubuntu 26.04 we need to:
 	#   1.- Add modules.conf to proftpd.conf so tls mod is loaded.
-	#   2.- Add rules to AppArmor to allow ProFTPD to read the certificates and create the socket.
+	#   2.- Add rules to AppArmor to allow ProFTPD to read the certificates, create the socket, list ~/web, and drop capabilities cleanly (#6047).
 	ubuntu_major="${release%%.*}"
 	if [[ "$ubuntu_major" -ge 26 ]]; then
 		# Add modules.conf
@@ -1873,24 +1913,10 @@ if [ "$proftpd" = 'yes' ]; then
 		fi
 
 		# Add ruleset for AppArmor
-		mkdir -p /etc/apparmor.d/local
-		if [[ ! -f /etc/apparmor.d/local/proftpd ]]; then
-			cat > /etc/apparmor.d/local/proftpd << 'EOF'
-# Configuration added by Hestia
-/usr/local/hestia/ssl/certificate.crt r,
-/usr/local/hestia/ssl/certificate.key r,
-/run/proftpd.sock rw,
-EOF
-			apparmor_parser -r /etc/apparmor.d/proftpd 2> /dev/null
-		elif ! grep -qF "# Configuration added by Hestia" /etc/apparmor.d/local/proftpd; then
-			cat >> /etc/apparmor.d/local/proftpd << 'EOF'
-# Configuration added by Hestia
-/usr/local/hestia/ssl/certificate.crt r,
-/usr/local/hestia/ssl/certificate.key r,
-/run/proftpd.sock rw,
-EOF
-			apparmor_parser -r /etc/apparmor.d/proftpd 2> /dev/null
-		fi
+		(
+			source "$HESTIA/func/syshealth.sh"
+			add_proftpd_apparmor_rules >> "$LOG" 2>&1 || true
+		)
 	fi
 
 	update-rc.d proftpd defaults > /dev/null 2>&1
@@ -1997,11 +2023,6 @@ if [ "$mysql" = 'yes' ] || [ "$mysql8" = 'yes' ]; then
 	mkdir -p /etc/phpmyadmin/conf.d/
 	mkdir /usr/share/phpmyadmin/tmp
 
-	# Configuring Apache2 for PHPMYADMIN
-	if [ "$apache" = 'yes' ]; then
-		touch /etc/apache2/conf.d/phpmyadmin.inc
-	fi
-
 	# Overwrite old files
 	cp -rf phpMyAdmin-$pma_v-all-languages/* /usr/share/phpmyadmin
 
@@ -2059,11 +2080,6 @@ if [ "$postgresql" = 'yes' ]; then
 
 	ln -s /etc/phppgadmin/config.inc.php /usr/share/phppgadmin/conf/
 
-	# Configuring phpPgAdmin
-	if [ "$apache" = 'yes' ]; then
-		cp -f $HESTIA_INSTALL_DIR/pga/phppgadmin.conf /etc/apache2/conf.d/phppgadmin.inc
-	fi
-
 	rm phppgadmin-v$pga_v.tar.gz
 	write_config_value "DB_PGA_ALIAS" "phppgadmin"
 	$HESTIA/bin/v-change-sys-db-alias 'pga' "phppgadmin"
@@ -2081,6 +2097,10 @@ if [ "$named" = 'yes' ]; then
 	echo "[ * ] Configuring Bind DNS server..."
 	cp -f $HESTIA_INSTALL_DIR/bind/named.conf /etc/bind/
 	cp -f $HESTIA_INSTALL_DIR/bind/named.conf.options /etc/bind/
+	# Answer DNS queries over IPv6 as well
+	if [ -n "$(ip -6 addr show scope global 2> /dev/null)" ] && ! grep -q "listen-on-v6" /etc/bind/named.conf.options; then
+		sed -i 's/^\(\s*\)allow-recursion/\1listen-on-v6 { any; };\n\1allow-recursion/' /etc/bind/named.conf.options
+	fi
 	chown root:bind /etc/bind/named.conf
 	chown root:bind /etc/bind/named.conf.options
 	chown bind:bind /var/cache/bind
@@ -2394,12 +2414,9 @@ fi
 #----------------------------------------------------------#
 
 if [ "$api" = "yes" ]; then
-	# Keep legacy api enabled until transition is complete
-	write_config_value "API" "yes"
 	write_config_value "API_SYSTEM" "1"
 	write_config_value "API_ALLOWED_IP" ""
 else
-	write_config_value "API" "no"
 	write_config_value "API_SYSTEM" "0"
 	write_config_value "API_ALLOWED_IP" ""
 	$HESTIA/bin/v-change-sys-api disable
@@ -2411,11 +2428,6 @@ fi
 
 echo "[ * ] Configuring File Manager..."
 $HESTIA/bin/v-add-sys-filemanager quiet
-# Configuring sudoers to remove unsupported requiretty option on Ubuntu 26.04
-ubuntu_major="${release%%.*}"
-if [[ "$ubuntu_major" -ge 26 ]]; then
-	echo 'KexAlgorithms +diffie-hellman-group-exchange-sha256' > /etc/ssh/sshd_config.d/hestia-kex.conf
-fi
 
 #----------------------------------------------------------#
 #              Configure Web terminal                      #
@@ -2454,8 +2466,12 @@ $HESTIA/bin/v-update-sys-ip > /dev/null 2>&1
 default_nic="$(ip -d -j route show | jq -r '.[] | if .dst == "default" then .dev else empty end')"
 # IPv4
 primary_ipv4="$(ip -4 -d -j addr show "$default_nic" | jq -r '.[] | select(length > 0) | .addr_info[] | if .scope == "global" then .local else empty end' | head -n1)"
-# IPv6
-#primary_ipv6="$(ip -6 -d -j addr show "$default_nic" | jq -r '.[] | select(length > 0) | .addr_info[] | if .scope == "global" then .local else empty end' | head -n1)"
+# IPv6, unique local addresses (fc00::/7) are skipped since they are not
+# reachable from the internet
+default_nic6="$(ip -6 -d -j route show | jq -r '.[] | if .dst == "default" then .dev else empty end' | head -n1)"
+[ -z "$default_nic6" ] && default_nic6="$default_nic"
+primary_ipv6="$(ip -6 -d -j addr show "$default_nic6" | jq -r '.[] | select(length > 0) | .addr_info[] | select(.scope == "global" and .temporary != true and .deprecated != true and (.local | test("^f[cd]") | not)) | .local' | head -n1)"
+primary_ipv6_prefix="$(ip -6 -d -j addr show "$default_nic6" | jq -r --arg IP "$primary_ipv6" '.[].addr_info[] | select(.local == $IP) | .prefixlen' | head -n1)"
 ip="$primary_ipv4"
 local_ip="$primary_ipv4"
 
@@ -2512,6 +2528,11 @@ if [ "$apache" = 'yes' ] && [ "$nginx" = 'yes' ]; then
 	systemctl restart apache2
 fi
 
+# Registering the primary IPv6 address (dual-stack)
+if [ -n "$primary_ipv6" ]; then
+	$HESTIA/bin/v-add-sys-ip "$primary_ipv6" "${primary_ipv6_prefix:-64}" "$default_nic6" "$username" 'shared' > /dev/null 2>&1
+fi
+
 # Adding default domain
 $HESTIA/bin/v-add-web-domain "$username" "$servername" "$ip"
 check_result $? "can't create $servername domain"
@@ -2533,7 +2554,6 @@ echo "10 05 * * * sudo /usr/local/hestia/bin/v-backup-users" >> /var/spool/cron/
 echo "20 00 * * * sudo /usr/local/hestia/bin/v-update-user-stats" >> /var/spool/cron/crontabs/hestiaweb
 echo "*/5 * * * * sudo /usr/local/hestia/bin/v-update-sys-rrd" >> /var/spool/cron/crontabs/hestiaweb
 echo "$min $hour * * * sudo /usr/local/hestia/bin/v-update-letsencrypt-ssl" >> /var/spool/cron/crontabs/hestiaweb
-echo "41 4 * * * sudo /usr/local/hestia/bin/v-update-sys-hestia-all" >> /var/spool/cron/crontabs/hestiaweb
 
 chmod 600 /var/spool/cron/crontabs/hestiaweb
 chown hestiaweb:hestiaweb /var/spool/cron/crontabs/hestiaweb
@@ -2590,6 +2610,12 @@ chown hestiaweb:hestiaweb $HESTIA/data/sessions
 mkdir -p /backup/
 chmod 755 /backup/
 
+# Allow the ftp client (tnftp AppArmor profile) to read/write backup archives
+(
+	source "$HESTIA/func/backup.sh"
+	add_tnftp_apparmor_rules /backup
+)
+
 # Create cronjob to generate ssl
 echo "@reboot root sleep 10 && rm /etc/cron.d/hestia-ssl && PATH='/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:' && /usr/local/hestia/bin/v-add-letsencrypt-host" > /etc/cron.d/hestia-ssl
 
@@ -2615,6 +2641,11 @@ fi' >> /root/.zshrc
 #----------------------------------------------------------#
 #                   Hestia Access Info                     #
 #----------------------------------------------------------#
+
+# IPv6-only server: show the IPv6 address
+if [ -z "$ip" ] && [ -n "$primary_ipv6" ]; then
+	ip="[$primary_ipv6]"
+fi
 
 # Comparing hostname and IP
 host_ip=$(host $servername | head -n 1 | awk '{print $NF}')

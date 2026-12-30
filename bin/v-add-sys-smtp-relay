@@ -30,9 +30,9 @@ source_conf "$HESTIA/conf/hestia.conf"
 #----------------------------------------------------------#
 
 check_args '1' "$#" 'HOST [USERNAME] [PASSWORD] [PORT]'
+is_password_valid
 is_format_valid 'port' 'host' 'password'
 is_username_format_valid "$username" 'username'
-is_password_valid
 format_no_quotes "$password" 'passowrd'
 is_system_enabled "$MAIL_SYSTEM" 'MAIL_SYSTEM'
 
@@ -48,6 +48,8 @@ change_sys_value 'SMTP_RELAY_HOST' "$host"
 change_sys_value 'SMTP_RELAY_PORT' "$port"
 change_sys_value 'SMTP_RELAY_USER' "$username"
 
+# Contains the relay password, only root and exim may read it
+install -m 640 -o root -g Debian-exim /dev/null /etc/exim4/smtp_relay.conf
 cat > /etc/exim4/smtp_relay.conf << EOL
 host:$host
 port:$port

@@ -44,7 +44,21 @@ _KEX_CONF="/etc/ssh/sshd_config.d/hestia-kex.conf"
 _KEX_LINE="KexAlgorithms +diffie-hellman-group-exchange-sha256"
 
 echo "[ * ] Checking SSH KexAlgorithms config:"
-if [[ ! -f "$_KEX_CONF" ]] || ! grep -qxF "$_KEX_LINE" "$_KEX_CONF"; then
+# hestia-php with sodium lets the File Manager use the default KEX algorithms,
+# so the legacy diffie-hellman-group-exchange-sha256 override is not needed
+if "$HESTIA/php/bin/php" -m 2> /dev/null | grep -qx 'sodium'; then
+	if [[ -f "$_KEX_CONF" ]]; then
+		echo "[ + ] Removing $_KEX_CONF, hestia-php includes sodium"
+		rm -f "$_KEX_CONF"
+		if sshd -t &> /dev/null; then
+			systemctl try-reload-or-restart ssh
+		else
+			echo "[ ! ] sshd configuration test failed, ssh not reloaded" >&2
+		fi
+	else
+		echo "[ - ] hestia-php includes sodium, no SSH KexAlgorithms override needed"
+	fi
+elif [[ ! -f "$_KEX_CONF" ]] || ! grep -qxF "$_KEX_LINE" "$_KEX_CONF"; then
 	echo "[ + ] Configuring SSH KexAlgorithms"
 	echo "$_KEX_LINE" > "$_KEX_CONF"
 	"$BIN"/v-restart-service ssh
@@ -218,26 +232,9 @@ if [[ "$FTP_SYSTEM" =~ proftpd ]]; then
 			echo "[ - ] ProFTPd already configured, nothing to do"
 		fi
 	fi
-	mkdir -p /etc/apparmor.d/local
-	if [[ ! -f /etc/apparmor.d/local/proftpd ]]; then
-		echo "[ + ] Updating AppArmor rules for ProFTPd"
-		cat > /etc/apparmor.d/local/proftpd << 'EOF'
-# Configuration added by Hestia
-/usr/local/hestia/ssl/certificate.crt r,
-/usr/local/hestia/ssl/certificate.key r,
-/run/proftpd.sock rw,
-EOF
-		apparmor_parser -r /etc/apparmor.d/proftpd 2> /dev/null
-		restart_proftpd=true
-	elif ! grep -qF "# Configuration added by Hestia" /etc/apparmor.d/local/proftpd; then
-		echo "[ + ] Updating AppArmor rules for ProFTPd"
-		cat >> /etc/apparmor.d/local/proftpd << 'EOF'
-# Configuration added by Hestia
-/usr/local/hestia/ssl/certificate.crt r,
-/usr/local/hestia/ssl/certificate.key r,
-/run/proftpd.sock rw,
-EOF
-		apparmor_parser -r /etc/apparmor.d/proftpd 2> /dev/null
+	source "$HESTIA/func/syshealth.sh"
+	add_proftpd_apparmor_rules || true
+	if [ "$PROFTPD_APPARMOR_UPDATED" = true ]; then
 		restart_proftpd=true
 	fi
 	if $restart_proftpd; then
@@ -249,6 +246,33 @@ EOF
 		fi
 	fi
 fi
+
+#----------------------------------------------------------#
+#              FTP backup client configuration             #
+#----------------------------------------------------------#
+
+if [[ -f /etc/apparmor.d/tnftp ]]; then
+	echo
+	echo "[ * ] Checking AppArmor rules for ftp backups:"
+	if (
+		source "$HESTIA/func/backup.sh"
+		add_tnftp_apparmor_rules "$BACKUP"
+	); then
+		echo "[ - ] AppArmor rules for ftp backups are in place"
+	else
+		echo "[ ! ] AppArmor rules for ftp backups need a manual check" >&2
+	fi
+fi
+
+#----------------------------------------------------------#
+#                     Mailbox passwords                    #
+#----------------------------------------------------------#
+
+echo
+echo "[ * ] Checking mailbox passwords:"
+# shellcheck source=/usr/local/hestia/func/domain.sh
+source "$HESTIA/func/domain.sh"
+warn_md5_mail_accounts | grep . || echo "[ - ] No mailboxes with a weak password found"
 
 echo
 echo "[ * ] Configuration finished!"

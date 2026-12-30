@@ -180,15 +180,15 @@ remote_dns_health_check() {
 
 cluster_cmd() {
 	case $TYPE in
-		ssh) send_ssh_cmd $* ;;
-		api) send_api_cmd $* ;;
+		ssh) send_ssh_cmd "$@" ;;
+		api) send_api_cmd "$@" ;;
 	esac
 }
 
 cluster_file() {
 	case $TYPE in
-		ssh) send_scp_file $* ;;
-		api) send_api_file $* ;;
+		ssh) send_scp_file "$@" ;;
+		api) send_api_file "$@" ;;
 	esac
 }
 

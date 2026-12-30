@@ -150,9 +150,11 @@ chown hestiaweb: "${FM_INSTALL_DIR}/repository"
 
 "$BIN/v-change-sys-config-value" 'FILE_MANAGER' 'true'
 
-# Apply SSH config if running on Debian 13
+# Apply SSH config if running on Debian 13 and hestia-php lacks sodium
+# (with sodium the File Manager can use the default KEX algorithms)
 source /etc/os-release
-if [[ "$ID" == "debian" && "$VERSION_ID" == "13" ]]; then
+if [[ "$ID" == "debian" && "$VERSION_ID" == "13" ]] \
+	&& ! "$HESTIA/php/bin/php" -m 2> /dev/null | grep -qx 'sodium'; then
 	_KEX_CONF="/etc/ssh/sshd_config.d/hestia-kex.conf"
 	_KEX_LINE="KexAlgorithms +diffie-hellman-group-exchange-sha256"
 

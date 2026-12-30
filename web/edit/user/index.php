@@ -111,6 +111,22 @@ if ($v_suspended == "yes") {
 $v_time = $data[$v_username]["TIME"];
 $v_date = $data[$v_username]["DATE"];
 
+// List passkeys
+exec(
+	HESTIA_CMD . "v-list-user-passkeys " . quoteshellarg($v_username) . " json",
+	$output,
+	$return_var,
+);
+$passkeys = $return_var === 0 ? json_decode(implode("", $output), true) : [];
+if (!is_array($passkeys)) {
+	$passkeys = [];
+}
+unset($output);
+// Passkeys need the domain name of the Control Panel, they don't work with an IP address
+require_once $_SERVER["DOCUMENT_ROOT"] . "/inc/passkeys.php";
+$passkey_rp = passkey_relying_party();
+$passkeys_available = $passkey_rp !== null;
+
 if (empty($v_phpcli)) {
 	$v_phpcli = substr(DEFAULT_PHP_VERSION, 4);
 }
@@ -184,7 +200,9 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 			);
 			check_return_code($return_var, $output);
 			unset($output);
-			unlink($v_password);
+			if (file_exists($v_password)) {
+				unlink($v_password);
+			}
 			$v_password = quoteshellarg($_POST["v_password"]);
 		}
 	}
@@ -409,9 +427,8 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 			if ($_GET["user"] == $_SESSION["user"]) {
 				unset($_SESSION["language"]);
 				$_SESSION["language"] = $_POST["v_language"];
+				// Reload in the new language at the end, after the rest of the form is saved
 				$refresh = $_SERVER["REQUEST_URI"];
-				header("Location: $refresh");
-				exit();
 			}
 		}
 		unset($output);
@@ -568,6 +585,11 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 	// Set success message
 	if (empty($_SESSION["error_msg"])) {
 		$_SESSION["ok_msg"] = _("Changes have been saved.");
+	}
+
+	if (!empty($refresh)) {
+		header("Location: $refresh");
+		exit();
 	}
 }
 

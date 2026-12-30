@@ -24,20 +24,21 @@ server {
 	}
 
 	location / {
-		alias /var/lib/snappymail/;
-
 		try_files $uri $uri/ =404;
-
-		proxy_pass http://%ip%:%web_port%;
 
 		location ~* ^.+\.(ogg|ogv|svg|svgz|swf|eot|otf|woff|woff2|mov|mp3|mp4|webm|flv|ttf|rss|atom|jpg|jpeg|gif|png|webp|ico|bmp|mid|midi|wav|rtf|css|js|jar)$ {
 			expires 7d;
 			fastcgi_hide_header "Set-Cookie";
 		}
-	}
 
-	location @fallback {
-		proxy_pass http://%ip%:%web_port%;
+		location ~ ^/(.*\.php)$ {
+			include /etc/nginx/fastcgi_params;
+
+			fastcgi_index index.php;
+			fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
+
+			fastcgi_pass unix:/run/php/www.sock;
+		}
 	}
 
 	location /error/ {

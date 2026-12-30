@@ -76,6 +76,20 @@ If you want to use your own SSL certificate you can enter the SSL certificate in
 
 If you are having issues with enabling Let’s Encrypt, please refer to our [SSL certificates](../server-administration/ssl-certificates) documentation.
 
+### Enabling HTTP/3 for webmail
+
+HTTP/3 makes webmail load faster on mobile and lossy connections. To enable it, check **Enable HTTP/3 (QUIC) for webmail** under the SSL options and click **<i class="fas fa-fw fa-save"></i> Save**. It needs SSL and a webmail client (or the **Disabled** page), and works with every webmail client. It only affects webmail: IMAP, POP3 and SMTP are not changed. HTTP/3 is served on the IPv4 and the IPv6 address of the webmail.
+
+From the command line, use `v-add-mail-domain-ssl-http3` and `v-delete-mail-domain-ssl-http3`. Whether a mail domain has HTTP/3 enabled is shown in the `SSL_HTTP3` field of `v-list-mail-domain` and in the `HTTP3` column of `v-list-mail-domains`.
+
+HTTP/3 runs over UDP. When the Hestia firewall is enabled, UDP port 443 is opened automatically, in the IPv6 firewall too. If that rule is deleted, rebuilding a domain with HTTP/3 enabled adds it again. If there is another firewall in front of the server (for example at your hosting provider), allow UDP port 443 there as well, otherwise browsers fall back to HTTP/2 after a QUIC error.
+
+Disabling SSL also disables HTTP/3. Disabling the webmail client keeps the setting, and HTTP/3 comes back when a webmail client is enabled again. If you wrote `nginx.ssl.conf_http3` in `/home/<user>/conf/mail/<domain>/` yourself, Hestia keeps your file.
+
+::: info
+HTTP/3 needs nginx (as web server or as proxy) with the `http_v3_module`. The nginx packages Hestia installs include it. The option is not shown when nginx doesn't support it.
+:::
+
 ### SMTP relay
 
 This option allows the user to use a different SMTP relay than server defined one or bypass the default Exim route. This can enhance deliverability.
@@ -129,7 +143,7 @@ The maximum space the account is allowed to use. This includes mail, contacts, e
 
 ### Aliases
 
-Add an alias to redirect mail to the main account. Enter the username only. For example: `alice`.
+Add an alias to redirect mail to the main account. Enter the username only. For example: `alice`. An alias delivers only to this account; to send one address to several people, see [Forward mail](#forward-mail).
 
 ### Discard all mail
 
@@ -137,7 +151,7 @@ All incoming mail will not get forwarded and will get deleted.
 
 ### Do not store forwarded mail
 
-If this option is selected, all forwarded mail will get deleted.
+If this option is selected, mail is only forwarded and no copy is kept in the mailbox.
 
 ### Auto-Reply
 
@@ -145,7 +159,20 @@ Setup an auto-reply.
 
 ### Forward mail
 
-Forward all incoming mail to the entered email address.
+Forward all incoming mail to one or more email addresses. Enter one address per line.
+
+To make a role address such as `support@example.com` reach several people, create the account, add each recipient as a forward address and select [Do not store forwarded mail](#do-not-store-forwarded-mail) so the account works as a forward-only address.
+
+If you remove all forward addresses, also clear [Do not store forwarded mail](#do-not-store-forwarded-mail), or incoming mail is discarded.
+
+On the command line, create the account if it does not exist yet, run `v-add-mail-account-forward` once per address, then `v-add-mail-account-fwd-only` for a forward-only account:
+
+```bash
+v-add-mail-account admin example.com support 'PASSWORD'
+v-add-mail-account-forward admin example.com support alice@example.com
+v-add-mail-account-forward admin example.com support bob@example.com
+v-add-mail-account-fwd-only admin example.com support
+```
 
 ::: warning
 A lot of spam filters may flag the forwarded mail as spam by default!

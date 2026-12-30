@@ -24,11 +24,11 @@ source_conf "$HESTIA/conf/hestia.conf"
 # Perform verification if read-only mode is enabled
 check_hestia_demo_mode
 
-# Detect and install Node.js if necessary
-if [ -z $(which "node") ]; then
+# Detect and install Node.js / npm if necessary
+if [ -z "$(which "node")" ] || [ -z "$(which "npm")" ]; then
+	node_v="24"
 	echo "Installing Node.js $node_v"
 	apt="/etc/apt/sources.list.d"
-	node_v="20"
 	if [ $(uname -m) = "x86_64" ]; then
 		ARCH=amd64
 	elif [ $(uname -m) = "aarch64" ]; then
@@ -44,7 +44,21 @@ Unattended-Upgrade::Origins-Pattern {
 	"site=deb.nodesource.com";
 };
 EOF
+	apt-get -qq update > /dev/null
 	apt-get -qq install nodejs -y
+
+	# NodeSource's nodejs package bundles npm, but Debian/Ubuntu's own nodejs
+	# package doesn't (used if the NodeSource repo above failed to register).
+	# Only install the distro's separate npm package when npm is still missing,
+	# as it conflicts with NodeSource's bundled npm.
+	if [ -z "$(which "npm")" ]; then
+		apt-get -qq install npm -y
+	fi
+
+	if [ -z "$(which "node")" ] || [ -z "$(which "npm")" ]; then
+		echo "Error: Failed to install Node.js/npm"
+		exit 1
+	fi
 fi
 
 # Define download function

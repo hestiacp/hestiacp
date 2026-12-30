@@ -41,6 +41,7 @@ is_format_valid 'user' 'backup'
 #----------------------------------------------------------#
 
 $BIN/v-restore-user "$user" "$backup" 'no' 'no' 'no' "$database" 'no' 'no' "$notify"
+check_result $? "Restore of database $database failed"
 
 #----------------------------------------------------------#
 #                       Hestia                             #

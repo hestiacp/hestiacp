@@ -2,6 +2,273 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Breaking changes
+
+- Remove the legacy API. The API no longer accepts the admin username and password or keys generated with `v-generate-api-key`; use access keys (`v-add-access-key`) instead. A DNS cluster that still syncs with a username and password or an old key stops syncing until its hosts are added again with an access key. Syncing from Hestia to a Vesta or myVesta slave with a username and password still works
+- Remove `v-generate-api-key`, `v-check-api-key` and `v-revoke-api-key`, the `legacy` option of `v-change-sys-api`, and the "Enable legacy API access" option in the server settings
+- Remove the `API` setting from `hestia.conf` and from the output of `v-list-sys-config`. In the `plain` and `csv` output its column now holds `API_SYSTEM`. The upgrade removes the setting and the old key store (`$HESTIA/data/keys`), and warns when phpMyAdmin single sign-on still uses an old key
+- Remove support for the weak MD5 and DES password hashes of Hestia users. Users who still have one in `/etc/shadow` can't log in to the panel with their password until it is reset with the "forgot password" link or `v-change-user-password`. Since 1.10.10, users with such a hash got a notification to change their password when they logged in, and the upgrade now lists the affected users. `v-generate-password-hash` no longer supports `md5` and `des`
+
+### Features
+
+- Add IPv6 support: web domains can listen on IPv4 and IPv6 (dual-stack) or on IPv6 only, DNS zones get AAAA records for the IPv6 address of the domain, and an IPv6 firewall (ip6tables) runs next to the IPv4 one, with fail2ban bans for both. IPv6 bans block the whole /64 network of the address (`FIREWALL_IPV6_BAN_PREFIX`). IPv6 addresses can be added in the panel and with `v-add-sys-ip`, and set per domain with `v-change-web-domain-ipv6` and `v-change-dns-domain-ipv6`. The installer registers the primary IPv6 address of the server, and `install/upgrade/manual/add_ipv6.sh` adds IPv6 to existing servers. Servers without IPv4 need NAT64 to download from GitHub #5808
+- Add `v-list-network` to list the network interfaces with their IPv4 and IPv6 addresses #5808
+- Add web domain applications: run Node.js, Python or custom-command apps per web domain as systemd services under the domain owner, proxied by nginx (new `app` template), with PM2-style start/stop/restart, live CPU/memory/uptime/restarts, logs, `.env` editor and dependency install from the panel (`v-*-web-domain-app*`)
+- Add `v-add-sys-nodejs`, `v-delete-sys-nodejs` and `v-list-sys-nodejs` to install additional Node.js versions for web domain applications
+- Include web domain applications (settings and environment) in user and restic backups and restore them
+- Add a package limit for web domain applications (`WEB_APPS`, `0` for existing packages after an upgrade) and a server-wide switch (`v-add-sys-web-apps`, `v-delete-sys-web-apps`)
+- Add an HTTP/3 (QUIC) option for web domains with SSL (`v-add-web-domain-ssl-http3`, `v-delete-web-domain-ssl-http3`, and a checkbox in the web domain settings). It works with every nginx web and proxy template, including custom ones, and on the IPv4 and IPv6 address of the domain
+- Add an HTTP/3 (QUIC) option for webmail of mail domains with SSL (`v-add-mail-domain-ssl-http3`, `v-delete-mail-domain-ssl-http3`, and a checkbox in the mail domain settings). It works with every webmail client
+- Show whether HTTP/3 is enabled (`SSL_HTTP3`) in `v-list-web-domain`, `v-list-web-domains`, `v-list-mail-domain` and `v-list-mail-domains`
+
+### Changes
+
+- Remove the `wordpress-http3`, `wordpress-disable-xmlrpc-http3` and `wordpress_mu_subdir-http3` templates from new installations. Use the matching template without `-http3` with the HTTP/3 option instead. Existing servers keep their copies, which are no longer updated
+- Use ECDSA P-384 (`ecdsa-384`) as the recommended and default key type for new Let's Encrypt and self-signed certificates, instead of ECDSA P-256. Existing certificates keep their key type when they are renewed or reissued
+- Warn about mailboxes with an old MD5 password, mostly set with Hestia 1.5 or older, when restoring a backup and in the Debian 13 and Ubuntu 26.04 migration scripts. Dovecot 2.4 refuses these passwords by default, so the mailboxes may not be able to log in there
+- Don't fall back to an MD5 hash for new mailbox passwords. `v-add-mail-account` and `v-change-mail-account-password` now stop with an error when `doveadm` can create neither a bcrypt nor an Argon2id hash. On servers without Dovecot, they use SHA512-CRYPT
+
+### Bugfixes
+
+- Open UDP port 443 in the firewall when HTTP/3 is used. Only TCP was open, so QUIC packets were dropped and browsers showed QUIC errors before falling back to HTTP/2. Rebuilding a web or mail domain with HTTP/3 enabled adds the rule again if it was deleted
+- Set the nginx `quic reuseport` option once per IP address instead of in the first HTTP/3 domain, so HTTP/3 connections no longer stall when several domains share an IP or that domain is removed. nginx now listens on UDP 443 on every IP when it supports HTTP/3; browsers only use it on domains with HTTP/3 enabled #6021
+- Fix misaligned columns in the `plain` and `csv` output of `v-list-mail-domains` and the `csv` output of `v-list-mail-domain`
+- Adapt the listen ports of `hestia-nginx` before restarting Hestia in the `hestia-php` package. On servers without IPv6, updates stopped with an error when `hestia-php` was configured before `hestia-nginx`
+- Match complete IP addresses when counting the domains on an IP address. `10.0.0.1` was also counted for domains on `10.0.0.10`, so the counters were wrong and an address could be reported as still in use #5808
+- Remove the blank line in front of the address in `/etc/network/interfaces` in `v-delete-sys-ip`. Every time an address was added and deleted, one more blank line was left behind #5808
+- Don't print a `sed` error in `v-delete-firewall-chain` when no IP address has been banned yet #5808
+- Use the whole password for the web statistics login. A password with a space was cut at the first space, so `P$ssword 2026` was saved as `P$ssword`. New passwords are also hashed with SHA-512 instead of MD5. Existing passwords don't change until they are set again
+- Restore the phpMyAdmin access restriction (`PMA_RESTRICT_ACCESS`) in `v-add-sys-pma-sso`. Disabling and enabling Single Sign-On again, as upgrades do, removed the restriction while it was still shown as enabled
+- Send mail forwarded by mail accounts and catchalls through the SMTP relay. It was always delivered directly, even with a global or per-domain relay. The relay of the domain that forwards the mail is used, and on Exim 4.95 or newer the envelope sender is rewritten (SRS) as for direct delivery. The upgrade updates existing Exim configurations, unless these parts were customized #6107
+- Keep the mailboxes of suspended mail domains, and the aliases and forwards of suspended mail accounts, when a mail domain is rebuilt. They were missing after unsuspending until the next rebuild, so logins failed and mail was rejected. A rebuild also no longer gives a mail account without its own rate limit the limit of the account before it
+- Save the rate limit of a mail account on new installations. It was only written to the Exim configuration, so the next rebuild replaced it with the limit of the domain or the server
+- Match domain names literally. A dot matched any character, so deleting, renaming or moving `a.b.com` also removed or changed `a-b.com` of the same user, excluding `a-b.com` from backups also excluded `a.b.com`, and settings of the wrong domain could be read
+- Don't store a trailing slash in custom document and PHP roots, and remove it from existing values when generating the PHP-FPM pool. Custom document roots with a PHP root produced paths like `public_html//tmp` and `public_html/:` #6185
+- Set mode 440 on `/etc/sudoers.d/hestiaweb` when upgrading. The 1.9.0 upgrade could leave it at 0644, so `visudo -c` reported bad permissions
+- Log the missing names in the activity log. The HTTP auth user, the removed backup host and the domains restored with restic were left blank, changing DNSSEC was logged as a new SOA expiration date, and a full restic restore was logged as a restored mail domain
+- Restore mail domains with a Let's Encrypt certificate from restic backups. A link in their configuration made the restore of the domain, or of the whole user, fail. The CA certificate is now restored too, so mail clients and webmail can verify the certificate again, and Dovecot is reloaded to use it #6242
+
+## [1.10.11] - Service Release
+
+### Security
+
+- Isolate PHP-FPM pools from each other: OPcache is separated per pool, sockets belong to `www-data`, and Apache2 keeps PHP handlers set in `.htaccess` on the domain's own pool (Apache2 2.4.63 or newer). The `www` pool used by phpMyAdmin, phpPgAdmin and webmail is restricted with `open_basedir`, private temporary and session folders and OPcache turned off. On servers with nginx, these tools are now served by nginx only. The upgrade rebuilds all users and rotates the phpMyAdmin SSO keys and the phpMyAdmin, Roundcube and SnappyMail secrets. It warns when Apache2 is older than 2.4.63 or when custom templates lack the new isolation
+- Fail when a web template needs a PHP-FPM pool that the domain doesn't have, instead of reusing the socket of the previously processed domain. Suspending and unsuspending a domain recreates a missing pool first
+- Make the mail domain configuration folder (`conf/mail/<domain>`) writable by root only. The upgrade fixes the permissions of existing mail domains and moves web server configuration files with another owner to the upgrade backup
+- Refuse line breaks and tabs in access key and firewall rule comments, and only read `KEY=value` lines from configuration files, so a comment can no longer add settings. The upgrade warns about access keys with a comment of several lines
+- Write the web statistics password files as the user, so a symlink in the `stats` folder can no longer redirect a write by root
+- Deny direct Apache access to files and URL paths beginning with `.env`; nginx already blocks them on the public ports, but the Apache backend could expose them when reached directly
+- Restrict the permissions of the Restic staging folder and configuration files, which hold password hashes, private keys and database dumps
+- Validate the backup file name in `v-restore-user`, `v-schedule-user-restore` and the backup download page #5967
+- Validate the access key ID and IP address before writing them to `auth.log`, so failed logins can no longer add lines to the log
+- Pass the MySQL root password through a configuration file instead of the command line when restoring databases
+- Don't follow redirects when the quick installers download files
+- Verify the SHA-512 checksum of WP-CLI in `v-add-user-wp-cli`, and never run the WP-CLI installer as root #6092
+- Write `.bash_aliases` and create the Composer folder as the user in `v-add-user-wp-cli`, `v-add-user-composer` and `v-change-user-php-cli`, falling back to root only when the home folder belongs to root #6095 #6103
+- Disable the legacy API on new installations. The upgrade warns servers in a DNS cluster that user/password and `v-generate-api-key` authentication will be removed in 1.11 #6149
+- Update hestia-nginx to 1.30.9 #6146
+- Update OpenSSL to 3.5.10 in hestia-nginx #6105
+
+### Features
+
+- Add `v-list-sys-inventory`: lists all users with their package, suspension status and disk usage, and their web, mail and DNS domains and databases in one call #6152
+- Add `v-list-sys-mail-queue` to list the mail queue. `v-delete-sys-mail-queue` now also deletes single messages, frozen bounces (`bounces`) or the whole queue (`all`) #6153
+- Add sorting and search to the backup and incremental backup lists, deletion of single snapshots, and a snapshot counter in the top menu #5970
+- Email the administrator when Let's Encrypt certificates fail to renew, with one summary per run #6124
+- Add an optional layout (`data/templates/email/layout.html`) that is put around every email Hestia sends #6114
+- Allow DNSSEC without a DNS cluster #6084
+- Build sodium, pgsql, bz2, zlib and gd into hestia-php #6137
+- Offer Arabic in the WordPress quick installer #6100
+- Upgrade rclone during the Hestia upgrade #6083
+- Add per-package revision numbers to the package build scripts #6020
+
+### Changes
+
+- Answer `503` with a `Retry-After` header for suspended web domains #6160
+- Use HTML as the default compose mode in Roundcube #6151
+- Spread the daily Hestia automatic update between 01:00 and 06:55 instead of running it at 04:41 on every server. The upgrade only moves jobs that still use the old default time #6067
+- Reload nginx instead of restarting it when web domains are added or deleted, so the panel no longer disconnects #6061
+- Reload bind instead of restarting it on DNS cluster secondaries #6026
+- Speed up writing DNS zones and listing DNS records, which took several seconds on large zones #6086
+- Don't send auto-replies to bounces, mailing lists, bulk mail, spam and other auto-replies (RFC 3834), and reply at most once a day per sender #6109
+- Skip the Exim HELO and DNS checks for local submissions and relay hosts, so applications that send mail through `sendmail -bs` or `127.0.0.1` are no longer rejected #6112
+- Update PHP in hestia-php to 8.5.14 #6173
+- Update PCRE2 in hestia-nginx to 10.50 #6173
+- Update SnappyMail to 3.3.3 #6096 #6104 #6148 #6173
+- Update PHPMailer to 7.5.0 #6097 #6132
+- Update all non-major dependencies #6093 #6094 #6106
+
+### Bug fixes
+
+- Reject web domain redirects that contain characters with a special meaning in the nginx config, such as `;`, `{`, `}` and `$`. They were written to the config as is and prevented nginx from restarting. Use percent-encoding (for example `%3B`) instead #6169
+- Only accept the redirect status codes 301, 302, 303, 307 and 308 in `v-add-web-domain-redirect`. Any number was accepted before, including codes that do not redirect or that prevented nginx from restarting #6169
+- Move spam to the Spam folder and skip auto-replies when a message brings its own `X-Spam-Status: No` header. Only the first header was checked. The upgrade updates existing Exim configurations #6115
+- Use the punycode domain for mailbox paths in Dovecot 2.4, so mail for IDN domains is delivered again. The upgrade rebuilds mail domains #6157
+- Import database dumps with `--binary-mode` and report failed imports in `v-restore-user` #6164
+- Convert relative paths to absolute paths in the `v-*-fs-*` commands #6058 #6088
+- Create the database before downloading the files in the quick installers, so a database name that is too long no longer leaves a half-installed app #6128
+- Restart the web server in `v-delete-mail-domain-ssl`, and remove the SSL certificate before the mail configuration when deleting a mail domain, so nginx no longer fails to restart #6122
+- Don't add the `www` alias when the alias is set to `0` #6163
+- Fix a grep warning when adding a web domain on nginx older than 1.25.1 #6172
+- Reload PHP-FPM in `v-add-domain`, `v-delete-domain`, `v-delete-web-domains`, `v-unsuspend-domain` and `v-unsuspend-web-domains`, so new pools no longer answer `503` until a manual reload #6071 #6076
+- Keep `SSL_KEY_ALGO` when restoring web domains #6144
+- Keep `U_MAIL_SSL` when the package of a user changes, recount it, and show it in the JSON output of `v-list-user` and `v-list-users` #6108 #6111
+- Reset the Let's Encrypt renewal fail counter after a successful renewal of web domains, and reset the counter of the mail domain instead of the web domain #6117
+- Show the number of cron jobs instead of web domains in the tooltip of the Cron menu #6110
+- Use https for the webmail link in the mail account settings when the mail domain has SSL, and hide it when webmail is disabled #6127
+- Use the `ftp_credentials` email template when sending FTP credentials #6116
+- Make the API checks in `v-add-sys-pma-sso` work #6120
+- Fix `v-add-sys-snappymail` on MySQL 8 #6167
+- Install `php-yaml`, required by ThirtyBees 1.7.0 #6098
+- Fix the Roundcube upgrade when PHP functions such as `system()` are disabled #6070
+- Override `ProtectHome` of the Sury Apache2 service, so users can upload and change files again #6080
+- Fix the FTP backup download and AppArmor rules on Ubuntu 26.04 #6085
+- Preserve arguments with spaces in `v-run-cli-cmd` #5749 #5856
+- Install Node.js 24 and make sure npm is available in `v-update-sys-hestia-git` #6134
+- Fix the tar warning when backing up a user without mail accounts #6079 #6087
+- Fix the incremental backup list toolbar, an error when the list is empty, and the escaping of the backup type #5968
+- Repair MySQL database grants on servers with `partial_revokes` enabled #6063
+- Fix the PostgreSQL configuration backup during upgrades #6057
+- Correct the native names of Arabic, Croatian and Lao in the language list #6099
+
+## [1.10.10] - Service Release
+
+### Security
+
+- Prevent phpMyAdmin SSO token forgery: sign tokens with a stronger signature and validate the host field; the 1.10.10 upgrade reinstalls the SSO endpoint with fresh keys, so existing SSO links stop working
+- Grant MySQL database users access to the exact database name only; `_` and `%` were treated as wildcards, so a grant could cover other databases, including the `mysql` system schema. The 1.10.10 upgrade replaces existing wildcard grants
+- Prevent directory names created by the user in the web statistics folder from being run as `sed` commands by root
+- Run the `v-dump-site` archiver as the user, so a symlinked `public_html` or `web` directory can no longer add other files from the server to the archive
+- Validate the resolved document root path in `v-change-web-domain-docroot`, and reject spaces, so the path can no longer break out of the web server configuration
+- Create the Let's Encrypt ACME challenge files as the user instead of root
+- Validate the FTP path in `v-add-web-domain-ftp` and the cron time fields
+- Update hestia-nginx to 1.30.8 (CVE-2026-132779: excessive CPU usage with `ssl_early_data`) #6036
+- Create `smtp_relay.conf` without world read access, as it holds the relay password; the 1.10.10 upgrade fixes the permissions of existing files #6027
+- Reject symlinks and create missing `auth.log` files with mode 660 in `v-log-user-login`, and validate the login status argument #5991
+- Optionally delete a user's backups with `v-delete-user`, so backups of former users are no longer kept forever (new BACKUPS argument, default `no`) #6045
+
+### Features
+
+- Add support for PHP 8.6 #6017
+
+### Changes
+
+- Use the Sury repositories instead of the deprecated Launchpad PPAs for Apache2 and PHP on Ubuntu; the 1.10.10 upgrade migrates existing Apache2 sources #6048
+- Warn users whose password is still hashed with DES or MD5, which will no longer be supported for login #6039
+- Update SnappyMail to 3.1.4 #6056
+- Update Roundcube to 1.7.7 #6033
+- Update all non-major dependencies and jsdom to v31 #6028 #6029
+
+### Bug fixes
+
+- Test the php-fpm configuration before restarting it, so one broken pool no longer takes down every website using that PHP version, and a failing PHP version no longer prevents the restart of the others #6040
+- Remove php-fpm pools left behind by a deleted user #6040
+- Refuse to delete a PHP version with `v-delete-web-php` while web domains still use it or it is the default version #6043
+- Update the system PHP alternative before rebuilding domains in `v-change-sys-php`, so default-backend domains no longer stay on the previous PHP version #6038
+- Keep "force SSL", HSTS and the FastCGI cache when a web domain is suspended #6041 #6046
+- Accept IPv6 addresses in `v-log-user-login`, so IPv6 logins and failed logins are recorded #5991
+- Create the user's `conf` directory with mode 755, so DNS zones and mail load on systems with a hardened umask #6044
+- Remove the restore of a missing backup from the queue instead of retrying it forever #6042
+- Fix the per-domain Exim SMTP relay lookup for authenticated null-sender mail (read receipts, out-of-office replies); the 1.10.10 upgrade updates existing installations #5913
+- Add `mail_compress` to the Dovecot 2.4 global `mail_plugins` so `doveadm` works with compressed mail; the 1.10.10 upgrade updates existing installations #6032
+- Migrate PHP sources that still use the old `ppa.launchpad.net` hostname to Sury; the 1.10.6 migration only matched `ppa.launchpadcontent.net`, so servers installed on Ubuntu 20.04 or older were missed #6052
+- Fix web app quick installers failing when the server is behind NAT, by sending their requests to the internal IP instead of the public one #5994
+- Fix `v-list-sys-info` detecting Debian and Ubuntu systems with an `/etc/sysconfig` directory as Amazon Linux, and the Hestia version leaking into the OS version #6050
+- Fix `v-schedule-letsencrypt-domain` #6031
+- Fix the Flarum quick install for Flarum 2.x #6025
+- Don't build packages when a higher package revision is already available
+
+## [1.10.9] - Service Release
+
+### Changes
+
+- Update hestia-php to 8.5.13
+
+## [1.10.8] - Service Release
+
+### Security
+
+- Generate 2FA QR codes locally instead of sending the secret to api.qrserver.com, and refuse to save a broken 2FA secret #5869
+- Only allow internal `/edit/` links as the post-login redirect, blocking open redirects such as `//evil.com` #5990
+- Only allow users to download their own backup archives (`<user>.<date>….tar`), not other files starting with their username #5990
+
+### Changes
+
+- Update SnappyMail to 3.1.3 #6009
+- Update Nginx to 1.30.7 #6008
+- Add `bacon/bacon-qr-code` 3.1.1 to the panel PHP dependencies
+- Run `user_exec` commands from the user's home directory instead of the caller's working directory #5989
+- Explain multiple forward addresses and forward-only mail accounts in the documentation #5984
+- Skip uploading release packages that already exist with the same SHA256 checksum #5978
+- Build arm64 packages on native arm64 runners #5976
+- Update all non-major dependencies and linters #5995 #5996
+
+### Bug fixes
+
+- Fix the password reset and 2FA reset pages when opened from the email link: always provide a CSRF token, show a "session expired" message instead of silently redirecting to the login page, and log failed attempts correctly #5990
+- Fix the `dovecot-iptables` Fail2Ban jail never matching any login failure: add a Hestia-specific Dovecot filter (covering PAM/SQL/LDAP backends) and set `maxretry = 10`; the 1.10.8 upgrade updates the jail on existing installations #5977
+- Fix duplicate entries in the traffic queue and remove existing duplicates during upgrade #6002
+- Restore the Roundcube vendor marker so upgrades no longer depend on root's composer #6000
+- Pass `--working-dir` to composer in `v-add-sys-dependencies`
+
+## [1.10.7] - Service Release
+
+### Security
+
+- Harden `v-quick-install` and fix `v-quick-install-app` option parsing and PHP version check #5946 #5747 #5748, (GHSA-chw8-phjg-wmq7)
+- Anchor archive extension checks in `v-extract-fs-archive` #5819
+- Delete access keys when deleting a user #5941
+- Add NetAPI honeypot attackers to the malicious IP blacklist #5974
+- Fix symlink following by root in user home directories: verify directories component by component and do user-owned file operations with the user's privileges in mail/web domain scripts, rebuild and domain moves, SSH key scripts, user backup/restore and restic restores (restic now restores into a root-only staging directory) (GHSA-hc82-cqjf-hcpg, GHSA-wp7p-qfxc-cg88 and GHSA-pfj7-fhx8-q4qx )
+- Fail `v-add-mail-account` when the mailbox can't be created
+- Harden API authentication: validate API key names and refuse symlinked or out-of-store key files in `v-check-api-key`, fail closed on empty client IPs, trim and strictly compare the allowed IP list, and reject non-string request fields
+- Harden handling of password and hash files: check ownership, refuse symlinks and path traversal, fail closed on invalid files, remove them after reading, create API temp files with `tmpfile()`, clean up SMTP relay password files and pass the backup password through a file instead of argv (GHSA-vxpc-8vm2-8rv3)
+- Block mutating GET requests in read-only sessions and exit after redirecting logged-in users from password reset
+- Protect `ROOT_USER` SSH keys like access keys and enforce the protected-admin policy in the web terminal (GHSA-p4vq-6v6h-cc74)
+
+### Changes
+
+- Add `.xz`/`.txz` archive support to `v-extract-fs-archive` and fix extraction of single-file archives with URL query strings #5852
+- Add a visibility toggle button to password inputs #5742 #5959
+- Support the `rounds=` parameter in sha-512 shadow hashes #5955 #5956
+- Update Roundcube to 1.7.6 and install `symfony/polyfill-php84` before the upgrade #5972
+- Update SnappyMail to 3.0.1 #5960
+- Update SnappyMail plugins during upgrade #5961
+- Update MariaDB target version to 12.3 #5536
+- Update Zlib to 1.4
+- Update `cloudflare-ip-validator` to 1.0.1 #5947
+- Raise `pm.max_children` of the panel PHP-FPM pool from 4 to 8
+- Prevent CNAME DNS records from coexisting with other records for the same name
+- Include the installed `hestia-web-terminal` package in system update checks and automatic updates
+- Add `actionflush` to the Fail2Ban action; the 1.10.7 upgrade updates the action on existing installations #5022
+- Update all non-major dependencies and Biome to 2.6.6 #5945 #5944
+- Add a manual apt release workflow, build all Hestia debs locally for BATS and drop bullseye from the release matrix #5902 #5907
+
+### Bug fixes
+
+- Fix Let's Encrypt dns-01 challenge status polling #5842 #5854
+- Fix the broken redirect URL when impersonating a user from search results #5957
+- Fix search returning no results while impersonating a user #5958
+- Skip `v-add-mail-domain-reject` when `v-add-mail-domain` fails #5037 #5950
+- Pass the domain resolve URL to all ClassicPress and Dolibarr setup requests #5656 #5951
+- Fix apps and options in `v-quick-install-app` #5943
+- Keep signed zone files when rebuilding DNSSEC domains #5939
+- Fix `v-delete-user-backup-exclusion` #5928
+- Format the target domain in `v-change-web-domain-name` #4958
+- Include the target domain's private directory in `open_basedir` for cross-domain docroots
+- Fix web domain unsuspend target and allow suspending mail/db objects of suspended users
+- Fix incremental backup file restoration from the web UI and CLI
+- Include MySQL events in database dumps and append wildcard user grants
+- Refresh the PHP-FPM pool path and previous version on backend template change
+- Normalize `record` and `rtype` arguments in `v-change-dns-record`
+- Fix the Backblaze B2 CLI download on arm64 #5905
+- Fix the fail2ban multiport chain deletion #5022
+- Fix the Roundcube upgrade hanging by exporting `COMPOSER_ALLOW_SUPERUSER` earlier
+- Remove `policy-rc.d` on installer exit
+- Fail loudly when the installer's backend package install fails
+
 ## [1.10.6] - Service Release
 
 ### Security

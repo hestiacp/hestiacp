@@ -107,6 +107,101 @@ mysql_sql_escape() {
 	printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e "s/'/''/g"
 }
 
+# Escape the wildcard syntax used in database-level grants by MariaDB and
+# by MySQL with partial_revokes disabled.
+mysql_escape_db_grant_name() {
+	printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/_/\\_/g' -e 's/%/\\%/g'
+}
+
+# Return the exact database name for a GRANT on the connected server.
+mysql_grant_db_name() {
+	local partial_revokes
+	if [ "$mysql_fork" = 'mysql' ] && [ "${mysql_ver%%.*}" -ge 8 ]; then
+		partial_revokes=$(mysql_query_raw "SHOW GLOBAL VARIABLES WHERE Variable_name = 'partial_revokes'") || return 1
+		case "$partial_revokes" in
+			$'partial_revokes\tON')
+				# MySQL matches the name literally, including any backslashes.
+				printf '%s' "$1"
+				return
+				;;
+			$'partial_revokes\tOFF' | '') ;;
+			*) return 1 ;;
+		esac
+	fi
+	mysql_escape_db_grant_name "$1"
+}
+
+mysql_revoke_named_db_grants() {
+	mysql_query "REVOKE ALL ON \`$1\`.* FROM \`$2\`@\`%\`" > /dev/null
+	mysql_query "REVOKE ALL ON \`$1\`.* FROM \`$2\`@localhost" > /dev/null
+}
+
+# Remove the grant format that does not apply to the connected server. The
+# unescaped form is the correct grant when partial_revokes is enabled.
+# Usage: mysql_revoke_obsolete_db_grants <database> <dbuser> <current_grant_name>
+mysql_revoke_obsolete_db_grants() {
+	local obsolete_grant="$1"
+	if [ "$3" = "$1" ]; then
+		obsolete_grant=$(mysql_escape_db_grant_name "$1")
+	fi
+	if [ "$obsolete_grant" != "$3" ]; then
+		mysql_revoke_named_db_grants "$obsolete_grant" "$2"
+	fi
+}
+
+# Revoke all database-level grants of a user on a database, both the escaped
+# form and the legacy unescaped form.
+# Usage: mysql_revoke_db_grants <database> <dbuser>
+mysql_revoke_db_grants() {
+	local escaped_grant
+	escaped_grant=$(mysql_escape_db_grant_name "$1")
+	mysql_revoke_named_db_grants "$escaped_grant" "$2"
+	if [ "$escaped_grant" != "$1" ]; then
+		mysql_revoke_named_db_grants "$1" "$2"
+	fi
+}
+
+# Replace obsolete grants with exact grants for every MySQL database in the
+# users' db.conf files. Suspended databases lose both forms of the grant.
+mysql_migrate_legacy_db_grants() {
+	local db_conf db_line failed=0
+	for db_conf in "$HESTIA"/data/users/*/db.conf; do
+		[ -f "$db_conf" ] || continue
+		while IFS= read -r db_line; do
+			[[ "$db_line" == *"TYPE='mysql'"* ]] || continue
+			# Subshell: parse_object_kv_list and mysql_connect overwrite
+			# globals (USER, HOST, ...) and mysql_connect may exit
+			(
+				parse_object_kv_list "$db_line"
+				db_name="$DB"
+				db_user="$DBUSER"
+				db_suspended="$SUSPENDED"
+				if [ -z "$db_name" ] || [ -z "$db_user" ] || [ -z "$HOST" ]; then
+					echo "Error: incomplete MySQL database configuration in $db_conf" >&2
+					exit 1
+				fi
+				mysql_connect "$HOST"
+				if [ "$db_suspended" = 'yes' ]; then
+					# A missing grant makes REVOKE fail, including on repeat runs.
+					mysql_revoke_db_grants "$db_name" "$db_user" || true
+				else
+					db_grant=$(mysql_grant_db_name "$db_name")
+					check_result $? "Unable to determine grant syntax for database $db_name"
+					mysql_revoke_obsolete_db_grants "$db_name" "$db_user" "$db_grant"
+					grant_failed=0
+					mysql_query "GRANT ALL ON \`$db_grant\`.* TO \`$db_user\`@\`%\`" > /dev/null || grant_failed=1
+					mysql_query "GRANT ALL ON \`$db_grant\`.* TO \`$db_user\`@localhost" > /dev/null || grant_failed=1
+					if [ "$grant_failed" -ne 0 ]; then
+						echo "Error: unable to restore MySQL grants for $db_name on $HOST" >&2
+						exit 1
+					fi
+				fi
+			) || failed=1
+		done < "$db_conf"
+	done
+	return "$failed"
+}
+
 mysql_query() {
 	sql_tmp=$(mktemp)
 	echo "$1" > $sql_tmp
@@ -302,7 +397,10 @@ decrease_dbhost_values() {
 
 # Create MySQL database
 add_mysql_database() {
+	local db_grant
 	mysql_connect $host
+	db_grant=$(mysql_grant_db_name "$database")
+	check_result $? "Unable to determine grant syntax for database $database"
 
 	mysql_ver_sub=$(echo $mysql_ver | cut -d '.' -f1)
 	mysql_ver_sub_sub=$(echo $mysql_ver | cut -d '.' -f2)
@@ -322,17 +420,17 @@ add_mysql_database() {
             IDENTIFIED BY '$dbpass_esc'"
 		mysql_query "$query" > /dev/null
 
-		query="GRANT ALL ON \`$database\`.* TO \`$dbuser\`@\`%\`"
+		query="GRANT ALL ON \`$db_grant\`.* TO \`$dbuser\`@\`%\`"
 		mysql_query "$query" > /dev/null
 
-		query="GRANT ALL ON \`$database\`.* TO \`$dbuser\`@localhost"
+		query="GRANT ALL ON \`$db_grant\`.* TO \`$dbuser\`@localhost"
 		mysql_query "$query" > /dev/null
 	else
-		query="GRANT ALL ON \`$database\`.* TO \`$dbuser\`@\`%\`
+		query="GRANT ALL ON \`$db_grant\`.* TO \`$dbuser\`@\`%\`
             IDENTIFIED BY '$dbpass_esc'"
 		mysql_query "$query" > /dev/null
 
-		query="GRANT ALL ON \`$database\`.* TO \`$dbuser\`@localhost
+		query="GRANT ALL ON \`$db_grant\`.* TO \`$dbuser\`@localhost
             IDENTIFIED BY '$dbpass_esc'"
 		mysql_query "$query" > /dev/null
 	fi
@@ -397,22 +495,26 @@ add_pgsql_database() {
 }
 
 add_mysql_database_temp_user() {
+	local db_grant
 	mysql_connect $host
+	db_grant=$(mysql_grant_db_name "$database") || return 1
 
 	mysql_ver_sub=$(echo $mysql_ver | cut -d '.' -f1)
-	mysql_ver_sub_sub=$(echo $mysql_ver | cut -d '.' -f2)
 
 	dbpass_esc=$(mysql_sql_escape "$dbpass")
 
 	if [ "$mysql_fork" = "mysql" ] && [ "$mysql_ver_sub" -ge 8 ]; then
 		query="CREATE USER \`$dbuser\`@\`%\`
 			IDENTIFIED BY '$dbpass_esc'"
-		mysql_query "$query" > /dev/null
+		mysql_query "$query" > /dev/null || return 1
 
-		query="GRANT ALL ON \`$database\`.* TO \`$dbuser\`@\`%\`"
-		mysql_query "$query" > /dev/null
+		query="GRANT ALL ON \`$db_grant\`.* TO \`$dbuser\`@\`%\`"
+		if ! mysql_query "$query" > /dev/null; then
+			mysql_query "DROP USER '$dbuser'@'%'" > /dev/null
+			return 1
+		fi
 	else
-		query="GRANT ALL ON \`$database\`.* TO \`$dbuser\`@\`%\`
+		query="GRANT ALL ON \`$db_grant\`.* TO \`$dbuser\`@\`%\`
     		IDENTIFIED BY '$dbpass_esc'"
 		mysql_query "$query" > /dev/null
 	fi
@@ -420,6 +522,8 @@ add_mysql_database_temp_user() {
 
 delete_mysql_database_temp_user() {
 	mysql_connect $host
+	query="REVOKE ALL ON \`$(mysql_escape_db_grant_name "$database")\`.* FROM \`$dbuser\`@\`%\`"
+	mysql_query "$query" > /dev/null
 	query="REVOKE ALL ON \`$database\`.* FROM \`$dbuser\`@\`%\`"
 	mysql_query "$query" > /dev/null
 	query="DROP USER '$dbuser'@'%'"
@@ -493,7 +597,11 @@ get_database_values() {
 
 # Change MySQL database password
 change_mysql_password() {
+	local db_grant
 	mysql_connect $HOST
+	db_grant=$(mysql_grant_db_name "$database")
+	check_result $? "Unable to determine grant syntax for database $database"
+	mysql_revoke_obsolete_db_grants "$database" "$DBUSER" "$db_grant"
 
 	mysql_ver_sub=$(echo $mysql_ver | cut -d '.' -f1)
 	mysql_ver_sub_sub=$(echo $mysql_ver | cut -d '.' -f2)
@@ -510,21 +618,21 @@ change_mysql_password() {
 			mysql_query "$query" > /dev/null
 		else
 			# mysql < 8
-			query="GRANT ALL ON \`$database\`.* TO \`$DBUSER\`@\`%\`
+			query="GRANT ALL ON \`$db_grant\`.* TO \`$DBUSER\`@\`%\`
                   IDENTIFIED BY '$dbpass_esc'"
 			mysql_query "$query" > /dev/null
 
-			query="GRANT ALL ON \`$database\`.* TO \`$DBUSER\`@localhost
+			query="GRANT ALL ON \`$db_grant\`.* TO \`$DBUSER\`@localhost
                   IDENTIFIED BY '$dbpass_esc'"
 			mysql_query "$query" > /dev/null
 		fi
 	else
 		# mariadb
-		query="GRANT ALL ON \`$database\`.* TO \`$DBUSER\`@\`%\`
+		query="GRANT ALL ON \`$db_grant\`.* TO \`$DBUSER\`@\`%\`
               IDENTIFIED BY '$dbpass_esc'"
 		mysql_query "$query" > /dev/null
 
-		query="GRANT ALL ON \`$database\`.* TO \`$DBUSER\`@localhost
+		query="GRANT ALL ON \`$db_grant\`.* TO \`$DBUSER\`@localhost
               IDENTIFIED BY '$dbpass_esc'"
 		mysql_query "$query" > /dev/null
 	fi
@@ -580,11 +688,7 @@ delete_mysql_database() {
 	query="DROP DATABASE \`$database\`"
 	mysql_query "$query"
 
-	query="REVOKE ALL ON \`$database\`.* FROM \`$DBUSER\`@\`%\`"
-	mysql_query "$query" > /dev/null
-
-	query="REVOKE ALL ON \`$database\`.* FROM \`$DBUSER\`@localhost"
-	mysql_query "$query" > /dev/null
+	mysql_revoke_db_grants "$database" "$DBUSER"
 
 	if [ "$(grep "DBUSER='$DBUSER'" $USER_DATA/db.conf | wc -l)" -lt 2 ]; then
 		query="DROP USER '$DBUSER'@'%'"
@@ -653,10 +757,7 @@ is_dbhost_free() {
 # Suspend MySQL database
 suspend_mysql_database() {
 	mysql_connect $HOST
-	query="REVOKE ALL ON \`$database\`.* FROM \`$DBUSER\`@\`%\`"
-	mysql_query "$query" > /dev/null
-	query="REVOKE ALL ON \`$database\`.* FROM \`$DBUSER\`@localhost"
-	mysql_query "$query" > /dev/null
+	mysql_revoke_db_grants "$database" "$DBUSER"
 }
 
 # Suspend PostgreSQL database
@@ -668,10 +769,14 @@ suspend_pgsql_database() {
 
 # Unsuspend MySQL database
 unsuspend_mysql_database() {
+	local db_grant
 	mysql_connect $HOST
-	query="GRANT ALL ON \`$database\`.* TO \`$DBUSER\`@\`%\`"
+	db_grant=$(mysql_grant_db_name "$database")
+	check_result $? "Unable to determine grant syntax for database $database"
+	mysql_revoke_obsolete_db_grants "$database" "$DBUSER" "$db_grant"
+	query="GRANT ALL ON \`$db_grant\`.* TO \`$DBUSER\`@\`%\`"
 	mysql_query "$query" > /dev/null
-	query="GRANT ALL ON \`$database\`.* TO \`$DBUSER\`@localhost"
+	query="GRANT ALL ON \`$db_grant\`.* TO \`$DBUSER\`@localhost"
 	mysql_query "$query" > /dev/null
 }
 
@@ -716,11 +821,7 @@ get_pgsql_disk_usage() {
 delete_mysql_user() {
 	mysql_connect $HOST
 
-	query="REVOKE ALL ON \`$database\`.* FROM \`$old_dbuser\`@\`%\`"
-	mysql_query "$query" > /dev/null
-
-	query="REVOKE ALL ON \`$database\`.* FROM \`$old_dbuser\`@localhost"
-	mysql_query "$query" > /dev/null
+	mysql_revoke_db_grants "$database" "$old_dbuser"
 
 	query="DROP USER '$old_dbuser'@'%'"
 	mysql_query "$query" > /dev/null

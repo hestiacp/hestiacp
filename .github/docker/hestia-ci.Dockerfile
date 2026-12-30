@@ -10,12 +10,14 @@ RUN apt-get update \
 	&& echo "${EATMYDATA_SO}" > /etc/ld.so.preload \
 	&& apt-get full-upgrade -y \
 	&& apt-get install -y --no-install-recommends \
+		7zip \
 		apt-utils \
 		apt-transport-https \
 		ca-certificates \
 		curl \
 		dbus \
 		fail2ban \
+		file \
 		git \
 		gnupg \
 		htop \

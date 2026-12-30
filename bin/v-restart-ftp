@@ -49,22 +49,20 @@ if [ "$1" = "no" ]; then
 fi
 
 # Schedule restart
-if [ "$1" = 'scheduled' ] || [ -z "$1" ] && [ "$SCHEDULED_RESTART" = 'yes' ]; then
+if [ "$1" = 'scheduled' ] || { [ -z "$1" ] && [ "$SCHEDULED_RESTART" = 'yes' ]; }; then
 	sed -i "/\/$SCRIPT now/d" $HESTIA/data/queue/restart.pipe
 	echo "$BIN/$SCRIPT now" >> $HESTIA/data/queue/restart.pipe
 	exit
 fi
+
+# Each queued request gets one attempt: a failure is reported, not retried
+clear_restart_queue
 
 # Restart system
 $BIN/v-restart-service "$FTP_SYSTEM" "$1" > /dev/null 2>&1
 if [ $? -ne 0 ]; then
 	send_email_report
 	check_result "$E_RESTART" "$FTP_SYSTEM restart failed"
-fi
-
-# Update restart queue
-if [ -e "$HESTIA/data/queue/restart.pipe" ]; then
-	sed -i "/\/$SCRIPT now/d" $HESTIA/data/queue/restart.pipe
 fi
 
 #----------------------------------------------------------#

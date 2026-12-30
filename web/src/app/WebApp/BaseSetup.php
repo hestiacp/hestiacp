@@ -8,6 +8,7 @@ use Hestia\System\HestiaApp;
 use Hestia\WebApp\InstallationTarget\InstallationTarget;
 use Hestia\WebApp\InstallationTarget\TargetDatabase;
 use RuntimeException;
+use Throwable;
 
 use function basename;
 use function dirname;
@@ -15,6 +16,7 @@ use function is_string;
 use function sprintf;
 use function str_replace;
 use function str_starts_with;
+use function trigger_error;
 
 abstract class BaseSetup implements InstallerInterface
 {
@@ -44,13 +46,21 @@ abstract class BaseSetup implements InstallerInterface
 
     public function install(InstallationTarget $target, array $options): void
     {
-        $this->appcontext->deleteFile($target->getDocRoot('robots.txt'));
-        $this->appcontext->deleteFile($target->getDocRoot('index.html'));
-
-        $this->retrieveResources($target, $options);
+        // Create the database first, so invalid database details don't leave a half-finished install
         $this->setupDatabase($target->database);
-        $this->setupWebServer($target->domain->domainName, $options['php_version']);
-        $this->setupApplication($target, $options);
+
+        try {
+            $this->appcontext->deleteFile($target->getDocRoot('robots.txt'));
+            $this->appcontext->deleteFile($target->getDocRoot('index.html'));
+
+            $this->retrieveResources($target, $options);
+            $this->setupWebServer($target->domain->domainName, $options['php_version']);
+            $this->setupApplication($target, $options);
+        } catch (Throwable $e) {
+            $this->rollbackDatabase($target->database);
+
+            throw $e;
+        }
     }
 
     abstract protected function setupApplication(InstallationTarget $target, array $options): void;
@@ -115,6 +125,21 @@ abstract class BaseSetup implements InstallerInterface
                 $database->password,
                 $database->host,
             );
+        }
+    }
+
+    private function rollbackDatabase(TargetDatabase $database): void
+    {
+        // Never drop an existing database the user chose to install into
+        if (!$database->createDatabase) {
+            return;
+        }
+
+        try {
+            $this->appcontext->databaseDelete($database->name);
+        } catch (Throwable $e) {
+            // Log only, so the error that caused the rollback is the one reported to the user
+            trigger_error($e->getMessage());
         }
     }
 

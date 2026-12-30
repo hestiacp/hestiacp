@@ -39,6 +39,7 @@ unset($output);
 
 // Parse domain
 $v_ip = trim($data[$v_domain]["IP"]);
+$v_ip6 = trim($data[$v_domain]["IP6"] ?? "");
 $v_template = $data[$v_domain]["TPL"];
 $v_aliases = str_replace(",", "\n", $data[$v_domain]["ALIAS"]);
 $valiases = explode(",", $data[$v_domain]["ALIAS"]);
@@ -65,6 +66,19 @@ if (!empty($v_ssl)) {
 	$v_ssl_forcessl = $data[$v_domain]["SSL_FORCE"];
 	$v_ssl_hsts = $data[$v_domain]["SSL_HSTS"];
 }
+$v_ssl_http3 = $data[$v_domain]["SSL_HTTP3"] ?? "no";
+
+// HTTP/3 needs nginx built with the http_v3_module. A domain that already has it
+// keeps the option visible, so that it can still be disabled.
+$v_http3_available = $v_ssl_http3 == "yes";
+if (
+	!$v_http3_available &&
+	($_SESSION["PROXY_SYSTEM"] == "nginx" || $_SESSION["WEB_SYSTEM"] == "nginx")
+) {
+	exec("/usr/sbin/nginx -V 2>&1", $nginx_build);
+	$v_http3_available = strpos(implode(" ", $nginx_build), "http_v3_module") !== false;
+	unset($nginx_build);
+}
 $v_letsencrypt = $data[$v_domain]["LETSENCRYPT"];
 if (empty($v_letsencrypt)) {
 	$v_letsencrypt = "no";
@@ -72,7 +86,7 @@ if (empty($v_letsencrypt)) {
 
 $v_ssl_key_algo = strtolower($data[$v_domain]["SSL_KEY_ALGO"] ?? "");
 if (empty($v_ssl_key_algo) || !in_array($v_ssl_key_algo, ["ecdsa-256", "ecdsa-384", "rsa"], true)) {
-	$v_ssl_key_algo = $v_ssl == "yes" ? "rsa" : "ecdsa-256";
+	$v_ssl_key_algo = $v_ssl == "yes" ? "rsa" : "ecdsa-384";
 }
 
 $v_ssl_home = $data[$v_domain]["SSL_HOME"] ?? "";
@@ -159,16 +173,34 @@ if ($v_suspended == "yes") {
 $v_time = $data[$v_domain]["TIME"];
 $v_date = $data[$v_domain]["DATE"];
 
-// List ip addresses
+// List IP addresses — split into IPv4 and IPv6 for separate dropdowns
 exec(HESTIA_CMD . "v-list-user-ips " . $user . " json", $output, $return_var);
 $ips = json_decode(implode("", $output), true);
 unset($output);
+// Split IPs by version using the KEY (IP address), not the value (metadata)
+$ips_v4 = array_filter($ips, fn($ip) => strpos($ip, ":") === false, ARRAY_FILTER_USE_KEY);
+$ips_v6 = array_filter($ips, fn($ip) => strpos($ip, ":") !== false, ARRAY_FILTER_USE_KEY);
 
-$v_ip_public = empty($ips[$v_ip]["NAT"]) ? $v_ip : $ips[$v_ip]["NAT"];
+// Guard against empty v_ip (IPv6-only domain or None selected)
+$v_ip_public =
+	!empty($v_ip) && isset($ips[$v_ip])
+		? (empty($ips[$v_ip]["NAT"])
+			? $v_ip
+			: $ips[$v_ip]["NAT"])
+		: $v_ip;
+
+// The "app" template is managed by web domain apps (/edit/app/): only list it
+// when the domain already uses it
+function hide_app_template($list, $current) {
+	if (!is_array($list) || $current === "app") {
+		return $list;
+	}
+	return array_values(array_filter($list, fn($tpl) => $tpl !== "app"));
+}
 
 // List web templates
 exec(HESTIA_CMD . "v-list-web-templates json", $output, $return_var);
-$templates = json_decode(implode("", $output), true);
+$templates = hide_app_template(json_decode(implode("", $output), true), $v_template);
 unset($output);
 
 // List backend templates
@@ -181,7 +213,10 @@ if (!empty($_SESSION["WEB_BACKEND"])) {
 // List proxy templates
 if (!empty($_SESSION["PROXY_SYSTEM"])) {
 	exec(HESTIA_CMD . "v-list-web-templates-proxy json", $output, $return_var);
-	$proxy_templates = json_decode(implode("", $output), true);
+	$proxy_templates = hide_app_template(
+		json_decode(implode("", $output), true),
+		$v_proxy_template,
+	);
 	unset($output);
 }
 
@@ -199,12 +234,20 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 	// Check token
 	verify_csrf($_POST);
 
-	$v_ssl_key_algo_post = "ecdsa-256";
+	// Default for new Let's Encrypt certificates. Domains that already have one
+	// keep their current key algorithm unless the user picks another one
+	$v_ssl_key_algo_post = $v_letsencrypt == "yes" ? $v_ssl_key_algo : "ecdsa-384";
 	if (!empty($_POST["v_ssl_key_algo"])) {
 		$v_ssl_key_algo_candidate = strtolower(trim($_POST["v_ssl_key_algo"]));
 		if (in_array($v_ssl_key_algo_candidate, ["ecdsa-256", "ecdsa-384", "rsa"], true)) {
 			$v_ssl_key_algo_post = $v_ssl_key_algo_candidate;
 		}
+	}
+
+	// Prevent saving with no IP at all (both IPv4 and IPv6 None)
+	$posted_ip6_check = $_POST["v_ip6"] ?? "";
+	if (empty($_POST["v_ip"]) && empty($posted_ip6_check)) {
+		$_SESSION["error_msg"] = _("A domain must have at least one IP address (IPv4 or IPv6).");
 	}
 
 	// Change web domain IP
@@ -214,6 +257,83 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 	if (!empty($_POST["v_ip"])) {
 		$v_newip = $_POST["v_ip"];
 		$v_newip_public = empty($ips[$v_newip]["NAT"]) ? $v_newip : $ips[$v_newip]["NAT"];
+	}
+
+	// Change web domain IPv6, only addresses available to the user are accepted
+	$v_newip6 = $_POST["v_ip6"] ?? "";
+	if (!empty($v_newip6) && !array_key_exists($v_newip6, $ips_v6)) {
+		$_SESSION["error_msg"] = _("Invalid IPv6 address.");
+	}
+	$change_ipv6 = function () use (
+		$user,
+		$v_domain,
+		$v_ip6,
+		$v_newip6,
+		$valiases,
+		&$restart_web,
+		&$restart_proxy,
+		&$restart_dns,
+	) {
+		if ($v_newip6 == $v_ip6 || !empty($_SESSION["error_msg"])) {
+			return;
+		}
+		exec(
+			HESTIA_CMD .
+				"v-change-web-domain-ipv6 " .
+				$user .
+				" " .
+				quoteshellarg($v_domain) .
+				" " .
+				quoteshellarg($v_newip6) .
+				" 'no'",
+			$output,
+			$return_var,
+		);
+		check_return_code($return_var, $output);
+		unset($output);
+		$restart_web = "yes";
+		$restart_proxy = "yes";
+
+		// Change dns domain IPv6 of the domain and its aliases
+		foreach (array_merge([$v_domain], $valiases) as $v_dns_domain) {
+			if (empty($v_dns_domain) || !empty($_SESSION["error_msg"])) {
+				continue;
+			}
+			exec(
+				HESTIA_CMD .
+					"v-list-dns-domain " .
+					$user .
+					" " .
+					quoteshellarg($v_dns_domain) .
+					" json",
+				$output,
+				$return_var,
+			);
+			unset($output);
+			if ($return_var == 0) {
+				exec(
+					HESTIA_CMD .
+						"v-change-dns-domain-ipv6 " .
+						$user .
+						" " .
+						quoteshellarg($v_dns_domain) .
+						" " .
+						quoteshellarg($v_newip6) .
+						" 'no'",
+					$output,
+					$return_var,
+				);
+				check_return_code($return_var, $output);
+				unset($output);
+				$restart_dns = "yes";
+			}
+		}
+	};
+
+	// A domain needs at least one address: IPv6 is added before the IPv4
+	// address is removed and removed after an IPv4 address is added
+	if (empty($_POST["v_ip"])) {
+		$change_ipv6();
 	}
 
 	if ($v_ip != $_POST["v_ip"] && empty($_SESSION["error_msg"])) {
@@ -235,21 +355,37 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 		unset($output);
 	}
 
-	// Change dns domain IP
+	// Change dns domain IP of the domain and its aliases, if the IPv4 address
+	// is removed the A records are removed from zones with an IPv6 address
 	if ($v_ip != $_POST["v_ip"] && empty($_SESSION["error_msg"])) {
-		exec(
-			HESTIA_CMD . "v-list-dns-domain " . $user . " " . quoteshellarg($v_domain) . " json",
-			$output,
-			$return_var,
-		);
-		unset($output);
-		if ($return_var == 0) {
+		foreach (array_merge([$v_domain], $valiases) as $v_dns_domain) {
+			if (empty($v_dns_domain) || !empty($_SESSION["error_msg"])) {
+				continue;
+			}
+			exec(
+				HESTIA_CMD .
+					"v-list-dns-domain " .
+					$user .
+					" " .
+					quoteshellarg($v_dns_domain) .
+					" json",
+				$output,
+				$return_var,
+			);
+			$dns_domain = json_decode(implode("", $output), true);
+			unset($output);
+			if ($return_var != 0) {
+				continue;
+			}
+			if (empty($v_newip_public) && empty($dns_domain[$v_dns_domain]["IP6"])) {
+				continue;
+			}
 			exec(
 				HESTIA_CMD .
 					"v-change-dns-domain-ip " .
 					$user .
 					" " .
-					quoteshellarg($v_domain) .
+					quoteshellarg($v_dns_domain) .
 					" " .
 					quoteshellarg($v_newip_public) .
 					" 'no'",
@@ -259,34 +395,6 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 			check_return_code($return_var, $output);
 			unset($output);
 			$restart_dns = "yes";
-		}
-	}
-
-	// Change dns ip for each alias
-	if ($v_ip != $_POST["v_ip"] && empty($_SESSION["error_msg"])) {
-		foreach ($valiases as $v_alias) {
-			exec(
-				HESTIA_CMD . "v-list-dns-domain " . $user . " " . quoteshellarg($v_alias) . " json",
-				$output,
-				$return_var,
-			);
-			unset($output);
-			if ($return_var == 0) {
-				exec(
-					HESTIA_CMD .
-						"v-change-dns-domain-ip " .
-						$user .
-						" " .
-						quoteshellarg($v_alias) .
-						" " .
-						quoteshellarg($v_newip_public),
-					$output,
-					$return_var,
-				);
-				check_return_code($return_var, $output);
-				unset($output);
-				$restart_dns = "yes";
-			}
 		}
 	}
 
@@ -308,6 +416,10 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 			unset($output);
 			$restart_email = "yes";
 		}
+	}
+
+	if (!empty($_POST["v_ip"])) {
+		$change_ipv6();
 	}
 
 	if (
@@ -761,13 +873,19 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 
 			// Cleanup certificate tempfiles
 			if (!empty($_POST["v_ssl_crt"])) {
-				unlink($tmpdir . "/" . $v_domain . ".crt");
+				if (file_exists($tmpdir . "/" . $v_domain . ".crt")) {
+					unlink($tmpdir . "/" . $v_domain . ".crt");
+				}
 			}
 			if (!empty($_POST["v_ssl_key"])) {
-				unlink($tmpdir . "/" . $v_domain . ".key");
+				if (file_exists($tmpdir . "/" . $v_domain . ".key")) {
+					unlink($tmpdir . "/" . $v_domain . ".key");
+				}
 			}
 			if (!empty($_POST["v_ssl_ca"])) {
-				unlink($tmpdir . "/" . $v_domain . ".ca");
+				if (file_exists($tmpdir . "/" . $v_domain . ".ca")) {
+					unlink($tmpdir . "/" . $v_domain . ".ca");
+				}
 			}
 			rmdir($tmpdir);
 		}
@@ -821,6 +939,7 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 		$v_ssl = "no";
 		$v_ssl_forcessl = "no";
 		$v_ssl_hsts = "no";
+		$v_ssl_http3 = "no";
 		$restart_web = "yes";
 		$restart_proxy = "yes";
 	}
@@ -982,13 +1101,19 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 
 			// Cleanup certificate tempfiles
 			if (!empty($_POST["v_ssl_crt"])) {
-				unlink($tmpdir . "/" . $v_domain . ".crt");
+				if (file_exists($tmpdir . "/" . $v_domain . ".crt")) {
+					unlink($tmpdir . "/" . $v_domain . ".crt");
+				}
 			}
 			if (!empty($_POST["v_ssl_key"])) {
-				unlink($tmpdir . "/" . $v_domain . ".key");
+				if (file_exists($tmpdir . "/" . $v_domain . ".key")) {
+					unlink($tmpdir . "/" . $v_domain . ".key");
+				}
 			}
 			if (!empty($_POST["v_ssl_ca"])) {
-				unlink($tmpdir . "/" . $v_domain . ".ca");
+				if (file_exists($tmpdir . "/" . $v_domain . ".ca")) {
+					unlink($tmpdir . "/" . $v_domain . ".ca");
+				}
 			}
 			rmdir($tmpdir);
 		}
@@ -1054,6 +1179,41 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 		check_return_code($return_var, $output);
 		unset($output);
 		$v_ssl_hsts = "no";
+		$restart_web = "yes";
+		$restart_proxy = "yes";
+	}
+
+	// Add HTTP/3
+	if (
+		!empty($_POST["v_ssl_http3"]) &&
+		!empty($_POST["v_ssl"]) &&
+		$v_ssl_http3 != "yes" &&
+		empty($_SESSION["error_msg"])
+	) {
+		exec(
+			HESTIA_CMD . "v-add-web-domain-ssl-http3 " . $user . " " . quoteshellarg($v_domain),
+			$output,
+			$return_var,
+		);
+		check_return_code($return_var, $output);
+		unset($output);
+		if ($return_var == 0) {
+			$v_ssl_http3 = "yes";
+		}
+		$restart_web = "yes";
+		$restart_proxy = "yes";
+	}
+
+	// Delete HTTP/3
+	if ($v_ssl_http3 == "yes" && empty($_POST["v_ssl_http3"]) && empty($_SESSION["error_msg"])) {
+		exec(
+			HESTIA_CMD . "v-delete-web-domain-ssl-http3 " . $user . " " . quoteshellarg($v_domain),
+			$output,
+			$return_var,
+		);
+		check_return_code($return_var, $output);
+		unset($output);
+		$v_ssl_http3 = "no";
 		$restart_web = "yes";
 		$restart_proxy = "yes";
 	}
@@ -1154,7 +1314,9 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 			);
 			check_return_code($return_var, $output);
 			unset($output);
-			unlink($v_stats_password);
+			if (file_exists($v_stats_password)) {
+				unlink($v_stats_password);
+			}
 			$v_stats_password = quoteshellarg($_POST["v_stats_password"]);
 		}
 	}
@@ -1198,7 +1360,9 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 			);
 			check_return_code($return_var, $output);
 			unset($output);
-			unlink($v_stats_password);
+			if (file_exists($v_stats_password)) {
+				unlink($v_stats_password);
+			}
 			$v_stats_password = quoteshellarg($_POST["v_stats_password"]);
 		}
 	}
@@ -1274,10 +1438,6 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 						$from_name = !empty($_SESSION["FROM_NAME"])
 							? $_SESSION["FROM_NAME"]
 							: $_SESSION["APP_NAME"];
-						$template = get_email_template(
-							"ftpaccount_created",
-							$data[$user]["LANGUAGE"],
-						);
 						if (!empty($template)) {
 							preg_match("/<subject>(.*?)<\/subject>/si", $template, $matches);
 							$subject = $matches[1];
@@ -1334,7 +1494,9 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 						unset($v_ftp_email);
 					}
 					unset($output);
-					unlink($v_ftp_password);
+					if (file_exists($v_ftp_password)) {
+						unlink($v_ftp_password);
+					}
 					$v_ftp_password = quoteshellarg($v_ftp_user_data["v_ftp_password"]);
 				}
 
@@ -1433,7 +1595,9 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 						$output,
 						$return_var,
 					);
-					unlink($v_ftp_password);
+					if (file_exists($v_ftp_password)) {
+						unlink($v_ftp_password);
+					}
 				}
 				if (!empty($v_ftp_user_data["v_ftp_email"]) && empty($_SESSION["error_msg"])) {
 					$to = $v_ftp_user_data["v_ftp_email"];
@@ -1445,7 +1609,6 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 					$from_name = !empty($_SESSION["FROM_NAME"])
 						? $_SESSION["FROM_NAME"]
 						: $_SESSION["APP_NAME"];
-					$template = get_email_template("ftpaccount_created", $data[$user]["LANGUAGE"]);
 					if (!empty($template)) {
 						preg_match("/<subject>(.*?)<\/subject>/si", $template, $matches);
 						$subject = $matches[1];

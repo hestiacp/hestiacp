@@ -37,9 +37,29 @@ source /usr/local/hestia/func/upgrade.sh
 source /usr/local/hestia/conf/hestia.conf
 source /usr/local/hestia/install/upgrade/upgrade.conf
 
+# Adapt the listen ports of hestia-nginx before the restart. When hestia-nginx is
+# updated too, its new nginx.conf may not have been adapted yet, and hestia can't
+# start with an IPv6 listen port on servers without IPv6
+source /usr/local/hestia/func/syshealth.sh
+if [ -f "$HESTIA/nginx/conf/nginx.conf" ] && declare -f syshealth_adapt_hestia_nginx_listen_ports > /dev/null; then
+	syshealth_adapt_hestia_nginx_listen_ports
+fi
+
 # Restart hestia service
 if [ -f "/etc/init.d/hestia" ]; then
 	systemctl restart hestia > /dev/null 2>&1
+fi
+
+# hestia-php with sodium lets the File Manager use the default KEX algorithms:
+# drop the legacy diffie-hellman-group-exchange-sha256 override. Done here as
+# well as in the 1.11.0 upgrade because hestia is usually upgraded before
+# hestia-php, so sodium may not be available yet when that upgrade runs
+_KEX_CONF="/etc/ssh/sshd_config.d/hestia-kex.conf"
+if [ -f "$_KEX_CONF" ] && "$HESTIA/php/bin/php" -m 2> /dev/null | grep -qx 'sodium'; then
+	rm -f "$_KEX_CONF"
+	if sshd -t > /dev/null 2>&1; then
+		systemctl try-reload-or-restart ssh > /dev/null 2>&1 || true
+	fi
 fi
 
 # Check if preinstall hook exists

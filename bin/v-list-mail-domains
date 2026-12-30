@@ -29,6 +29,7 @@ json_list() {
 	objects=$(grep DOMAIN $USER_DATA/mail.conf | wc -l)
 	echo "{"
 	while read str; do
+		SSL_HTTP3=''
 		parse_object_kv_list "$str"
 		echo -n '    "'$DOMAIN'": {
         "ANTIVIRUS": "'$ANTIVIRUS'",
@@ -40,6 +41,7 @@ json_list() {
         "ACCOUNTS": "'$ACCOUNTS'",
         "U_DISK": "'$U_DISK'",
         "SSL": "'$SSL'",
+        "SSL_HTTP3": "'${SSL_HTTP3:-no}'",
         "SUSPENDED": "'$SUSPENDED'",
         "TIME": "'$TIME'",
         "DATE": "'$DATE'",
@@ -59,11 +61,12 @@ json_list() {
 # SHELL list function
 shell_list() {
 	IFS=$'\n'
-	echo "DOMAIN   ANTIVIRUS   ANTISPAM   DKIM  SSL   ACC   DISK   SPND   DATE"
-	echo "------   ---------   --------   ----  ---   ---   ----   ---   ----"
+	echo "DOMAIN   ANTIVIRUS   ANTISPAM   DKIM  SSL   HTTP3   ACC   DISK   SPND   DATE"
+	echo "------   ---------   --------   ----  ---   -----   ---   ----   ---   ----"
 	while read str; do
+		SSL_HTTP3=''
 		parse_object_kv_list "$str"
-		echo -n "$DOMAIN $ANTIVIRUS $ANTISPAM $DKIM $SSL $ACCOUNTS $U_DISK "
+		echo -n "$DOMAIN $ANTIVIRUS $ANTISPAM $DKIM $SSL ${SSL_HTTP3:-no} $ACCOUNTS $U_DISK "
 		echo "$SUSPENDED $DATE"
 	done < <(cat $USER_DATA/mail.conf)
 }
@@ -72,9 +75,10 @@ shell_list() {
 plain_list() {
 	IFS=$'\n'
 	while read str; do
+		SSL_HTTP3=''
 		parse_object_kv_list "$str"
-		echo -ne "$DOMAIN\t$ANTIVIRUS\t$ANTISPAM\t$DKIM\t$SSL\$CATCHALL\t"
-		echo -e "$ACCOUNTS\t$U_DISK\t$SUSPENDED\t$TIME\t$DATE\t$WEBMAIL_ALIAS\t$WEBMAIL"
+		echo -ne "$DOMAIN\t$ANTIVIRUS\t$ANTISPAM\t$DKIM\t$SSL\t$CATCHALL\t"
+		echo -e "$ACCOUNTS\t$U_DISK\t$SUSPENDED\t$TIME\t$DATE\t$WEBMAIL_ALIAS\t$WEBMAIL\t${SSL_HTTP3:-no}"
 	done < <(cat $USER_DATA/mail.conf)
 }
 
@@ -82,12 +86,12 @@ plain_list() {
 csv_list() {
 	IFS=$'\n'
 	echo -n "DOMAIN,ANTIVIRUS,ANTISPAM,DKIM,SSL,CATCHALL,ACCOUNTS,U_DISK,"
-	echo "SUSPENDED,TIME,DATE,WEBMAIL_ALIAS,WEBMAIL"
+	echo "SUSPENDED,TIME,DATE,WEBMAIL_ALIAS,WEBMAIL,SSL_HTTP3"
 	while read str; do
+		SSL_HTTP3=''
 		parse_object_kv_list "$str"
 		echo -n "$DOMAIN,$ANTIVIRUS,$ANTISPAM,$DKIM,$SSL,$CATCHALL,$ACCOUNTS,"
-		echo "'$U_DISK,$SUSPENDED,$TIME,$DATE,$WEBMAIL_ALIAS,$WEBMAIL"
-		echo
+		echo "$U_DISK,$SUSPENDED,$TIME,$DATE,$WEBMAIL_ALIAS,$WEBMAIL,${SSL_HTTP3:-no}"
 	done < <(cat $USER_DATA/mail.conf)
 }
 

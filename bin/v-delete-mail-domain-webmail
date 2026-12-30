@@ -54,6 +54,8 @@ if [ -n "$WEBMAIL_ALIAS" ]; then
 	# Delete webmail configuration
 	del_webmail_config
 	del_webmail_ssl_config
+	# SSL_HTTP3 is kept: the listener comes back when webmail is enabled again
+	delete_mail_http3_config "$user" "$domain"
 
 	# Ensure that corresponding DNS records are removed
 	if [ -n "$DNS_SYSTEM" ]; then

@@ -636,6 +636,27 @@ is a path to a directory where 2 or 3 ssl files can be found. Certificate file
 mail.domain.tld.crt and its key mail.domain.tld.key are mandatory. Certificate
 authority mail.domain.tld.ca file is optional.
 
+## v-add-mail-domain-ssl-http3
+
+[Source](https://github.com/hestiacp/hestiacp/blob/release/bin/v-add-mail-domain-ssl-http3)
+
+enable HTTP/3 (QUIC) for the webmail of a mail domain
+
+**Options**: `USER` `DOMAIN` `[RESTART]` `[QUIET]`
+
+**Examples**:
+
+```bash
+v-add-mail-domain-ssl-http3 admin example.com
+```
+
+This function enables HTTP/3 for the webmail of a mail domain with SSL:
+nginx gets a QUIC listener on the HTTPS port of the webmail and announces
+HTTP/3 to browsers with an Alt-Svc header. It works with every webmail
+client and template. When the firewall is enabled, UDP on the HTTPS port is
+opened as well, since HTTP/3 runs over UDP. Requires nginx with the
+http_v3_module.
+
 ## v-add-mail-domain-webmail
 
 [Source](https://github.com/hestiacp/hestiacp/blob/release/bin/v-add-mail-domain-webmail)
@@ -681,13 +702,14 @@ add new remote dns host
 **Examples**:
 
 ```bash
+v-add-remote-dns-host slave.your_host.com 8083 'accesskey:secretkey' ''
 v-add-remote-dns-host slave.your_host.com 8083 admin your_passw0rd
-v-add-remote-dns-host slave.your_host.com 8083 api_key ''
 ```
 
 This function adds remote dns server to the dns cluster.
-As alternative api_key generated on the slave server.
-See v-generate-api-key can be used to connect the remote dns server
+Use an access key generated on the slave server with v-add-access-key.
+A user and password (or an API key) only works with slaves that do not
+support access keys, such as Vesta / myVesta servers.
 
 ## v-add-remote-dns-record
 
@@ -1241,6 +1263,26 @@ Adding hsts to a domain
 
 This function enables HSTS for the requested domain.
 
+## v-add-web-domain-ssl-http3
+
+[Source](https://github.com/hestiacp/hestiacp/blob/release/bin/v-add-web-domain-ssl-http3)
+
+enable HTTP/3 (QUIC) for a web domain
+
+**Options**: `USER` `DOMAIN` `[RESTART]` `[QUIET]`
+
+**Examples**:
+
+```bash
+v-add-web-domain-ssl-http3 admin example.com
+```
+
+This function enables HTTP/3 for a web domain with SSL: nginx gets a QUIC
+listener on the HTTPS port of the domain and announces HTTP/3 to browsers
+with an Alt-Svc header. It works with every web and proxy template. When the
+firewall is enabled, UDP on the HTTPS port is opened as well, since HTTP/3
+runs over UDP. Requires nginx with the http_v3_module.
+
 ## v-add-web-domain-ssl-preset
 
 [Source](https://github.com/hestiacp/hestiacp/blob/release/bin/v-add-web-domain-ssl-preset)
@@ -1782,9 +1824,7 @@ Enable / Disable API access
 **Examples**:
 
 ```bash
-v-change-sys-api enable legacy
-# Enable legacy api currently default on most of api based systems
-example: v-change-sys-api enable api
+v-change-sys-api enable api
 # Enable api
 v-change-sys-api disable
 # Disable API
@@ -2520,22 +2560,6 @@ v-check-access-key key_id secret v-purge-nginx-cache 127.0.0.1 json
 - Checks if the key user is suspended;
 - Checks if the key has permission to run the command.
 
-## v-check-api-key
-
-[Source](https://github.com/hestiacp/hestiacp/blob/release/bin/v-check-api-key)
-
-check api key
-
-**Options**: `KEY` `[IP]`
-
-**Examples**:
-
-```bash
-v-check-api-key random_key 127.0.0.1
-```
-
-This function checks a key file in $HESTIA/data/keys/
-
 ## v-check-fs-permission
 
 [Source](https://github.com/hestiacp/hestiacp/blob/release/bin/v-check-fs-permission)
@@ -3267,6 +3291,24 @@ v-delete-mail-domain-ssl user demo.com
 
 This function delete ssl certificates.
 
+## v-delete-mail-domain-ssl-http3
+
+[Source](https://github.com/hestiacp/hestiacp/blob/release/bin/v-delete-mail-domain-ssl-http3)
+
+disable HTTP/3 (QUIC) for the webmail of a mail domain
+
+**Options**: `USER` `DOMAIN` `[RESTART]` `[QUIET]`
+
+**Examples**:
+
+```bash
+v-delete-mail-domain-ssl-http3 admin example.com
+```
+
+This function disables HTTP/3 for the webmail of a mail domain: the QUIC
+listener and the Alt-Svc header are removed. The firewall rule for UDP is
+kept, other domains may still use it.
+
 ## v-delete-mail-domain-webmail
 
 [Source](https://github.com/hestiacp/hestiacp/blob/release/bin/v-delete-mail-domain-webmail)
@@ -3441,10 +3483,19 @@ This function deletes a DNSBL server from Exim.
 
 delete exim mail queue
 
-**Options**: –
+**Options**: `[ID[,ID...]|bounces|all]`
+
+**Examples**:
+
+```bash
+v-delete-sys-mail-queue 1vRTmd-0000000Fm5V-1Xk3,1vRTme-0000000Fm6A-0bQ9
+```
 
 This function checks for messages stuck in the exim mail queue
 and prompts the user to clear the queue if desired.
+With message ids only these messages are deleted, "bounces" deletes all
+frozen messages with an empty sender (bounces that can't be delivered)
+and "all" deletes the whole queue. These run without a prompt.
 
 ## v-delete-sys-pma-restrict
 
@@ -3944,6 +3995,25 @@ v-delete-web-domain-ssl-hsts user domain.tld
 
 This function removes force SSL configurations.
 
+## v-delete-web-domain-ssl-http3
+
+[Source](https://github.com/hestiacp/hestiacp/blob/release/bin/v-delete-web-domain-ssl-http3)
+
+disable HTTP/3 (QUIC) for a web domain
+
+**Options**: `USER` `DOMAIN` `[RESTART]` `[QUIET]`
+
+**Examples**:
+
+```bash
+v-delete-web-domain-ssl-http3 admin example.com
+```
+
+This function disables HTTP/3 for a web domain: the QUIC listener and the
+Alt-Svc header are removed. Custom templates with their own QUIC listener
+keep serving HTTP/3. The firewall rule for UDP is kept,
+other domains may still use it.
+
 ## v-delete-web-domain-stats
 
 [Source](https://github.com/hestiacp/hestiacp/blob/release/bin/v-delete-web-domain-stats)
@@ -4093,16 +4163,6 @@ v-extract-fs-archive admin latest.tar.gz /home/admin
 ```
 
 This function extracts archive into directory on the file system
-
-## v-generate-api-key
-
-[Source](https://github.com/hestiacp/hestiacp/blob/release/bin/v-generate-api-key)
-
-generate api key
-
-**Options**: –
-
-This function creates a key file in $HESTIA/data/keys/
 
 ## v-generate-password-hash
 
@@ -5012,6 +5072,25 @@ list system interfaces
 
 This function for obtaining the list of network interfaces.
 
+## v-list-sys-inventory
+
+[Source](https://github.com/hestiacp/hestiacp/blob/release/bin/v-list-sys-inventory)
+
+list all users with their web, mail and dns domains and databases
+
+**Options**: `[FORMAT]`
+
+**Examples**:
+
+```bash
+v-list-sys-inventory json
+```
+
+This function lists every user with package, suspension and disk usage and
+the web domains, mail domains, dns domains and databases of the user, in one
+call. It reads the configuration files directly and contains no contact data.
+SSL_NOT_AFTER is the expiry date of the certificate in UTC.
+
 ## v-list-sys-ip
 
 [Source](https://github.com/hestiacp/hestiacp/blob/release/bin/v-list-sys-ip)
@@ -5064,6 +5143,25 @@ list dnsbl config parameters
 **Options**: `[FORMAT]`
 
 This function lists the active DNSBL servers used by Exim.
+
+## v-list-sys-mail-queue
+
+[Source](https://github.com/hestiacp/hestiacp/blob/release/bin/v-list-sys-mail-queue)
+
+list exim mail queue
+
+**Options**: `[FORMAT]`
+
+**Examples**:
+
+```bash
+v-list-sys-mail-queue json
+```
+
+This function lists the messages in the exim mail queue with age, size,
+sender domain, the domains of the recipients that are not delivered yet,
+frozen state and the last delivery error of the message log. Addresses are
+only shown with their domain, the local part is replaced with "\*".
 
 ## v-list-sys-mail-status
 
@@ -6346,22 +6444,6 @@ example: v-restore-web-domain-restic user snapsho '*'
 ```
 
 This function for restoring database from restic snapshot.
-
-## v-revoke-api-key
-
-[Source](https://github.com/hestiacp/hestiacp/blob/release/bin/v-revoke-api-key)
-
-revokes api key
-
-**Options**: `[HASH]`
-
-**Examples**:
-
-```bash
-v-revoke-api-key mykey
-```
-
-This function removes a key from in $HESTIA/data/keys/
 
 ## v-run-cli-cmd
 

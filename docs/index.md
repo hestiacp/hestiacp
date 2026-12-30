@@ -44,3 +44,5 @@ features:
     link: /donate
     linkText: Donate
 ---
+
+<AptStats src="https://hestiacp.com/api/apt-stats.json" />

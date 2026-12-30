@@ -51,11 +51,25 @@ check_hestia_demo_mode
 get_domain_values 'mail'
 accounts=$(wc -l "$USER_DATA/mail/$domain.conf" | cut -f 1 -d ' ')
 
+# Delete SSL certificates and configuration
+# Must run before the mail config directory is removed, as it contains the
+# certificate. Services are restarted once, after all configuration is removed
+if [ "$SSL" = 'yes' ] || [ -e "$HOMEDIR/$user/conf/mail/$domain/ssl/$domain.crt" ]; then
+	$BIN/v-delete-mail-domain-ssl "$user" "$domain" 'no'
+	restart_mail='yes'
+fi
+
 # Deleting exim configuration files
 if [[ "$MAIL_SYSTEM" =~ exim ]]; then
 	rm -f /etc/$MAIL_SYSTEM/domains/$domain_idn
 	rm -rf $HOMEDIR/$user/conf/mail/$domain
-	rm -rf $HOMEDIR/$user/mail/$domain_idn
+	# Lists of the senders that got an autoreply ("once" in the exim config)
+	rm -f /var/spool/exim4/autoreply.*"@$domain_idn"
+	# Delete relative to the verified root-owned mail directory, so a swapped
+	# "mail" symlink can't redirect the removal outside the user's home. If the
+	# directory can't be verified the data is left alone, the domain is still
+	# removed from the configuration.
+	(enter_user_dir "$user" "mail" root && rm -rf -- "./$domain_idn")
 fi
 
 # Deleting dkim dns record
@@ -68,16 +82,18 @@ if [ "$DKIM" = 'yes' ] && [ -e "$USER_DATA/dns/$domain.conf" ]; then
 	done
 fi
 
-# Delete SSL certificates and configuration
-if [ "$SSL" = 'yes' ] || [ -e "$HOMEDIR/$user/conf/mail/$domain/ssl/$domain.crt" ]; then
-	$BIN/v-delete-mail-domain-ssl "$user" "$domain"
-fi
-
-# Delete webmail configuration if it exists
+# Delete webmail configuration if it exists, this also restarts web and proxy
 if [ -n "$WEB_SYSTEM" ] || [ -n "$PROXY_SYSTEM" ]; then
 	if [ -n "$IMAP_SYSTEM" ]; then
 		$BIN/v-delete-mail-domain-webmail "$user" "$domain" 'yes'
 	fi
+fi
+
+# Delete the webmail logs, written by the nginx webmail templates (kept when only
+# webmail is turned off or the domain is suspended)
+if [ -n "$WEBMAIL_ALIAS" ]; then
+	webmail_log="/var/log/nginx/domains/$WEBMAIL_ALIAS.$domain"
+	rm -f "$webmail_log".log "$webmail_log".log.[0-9]* "$webmail_log".error.log "$webmail_log".error.log.[0-9]*
 fi
 
 # Run extension trigger
@@ -90,7 +106,7 @@ fi
 #----------------------------------------------------------#
 
 # Delete domain config
-sed -i "/DOMAIN='$domain'/ d" $USER_DATA/mail.conf
+sed -i "/DOMAIN='${domain//./[.]}'/ d" $USER_DATA/mail.conf
 rm -f $USER_DATA/mail/$domain.conf
 rm -f $USER_DATA/mail/$domain.pem
 rm -f $USER_DATA/mail/$domain.pub
@@ -109,6 +125,12 @@ if [ -n "$SUSPENDED" ]; then
 	if [ "$SUSPENDED" == "yes" ]; then
 		decrease_user_value "$user" '$SUSPENDED_MAIL'
 	fi
+fi
+
+# Restarting mail server
+if [ "$restart_mail" = 'yes' ]; then
+	$BIN/v-restart-mail
+	check_result $? "Mail restart failed" > /dev/null
 fi
 
 # Logging

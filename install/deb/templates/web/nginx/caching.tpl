@@ -61,5 +61,7 @@ server {
 		alias %home%/%user%/web/%domain%/document_errors/;
 	}
 
+	include /etc/nginx/conf.d/phpmyadmin.inc*;
+	include /etc/nginx/conf.d/phppgadmin.inc*;
 	include %home%/%user%/conf/web/%domain%/nginx.conf_*;
 }

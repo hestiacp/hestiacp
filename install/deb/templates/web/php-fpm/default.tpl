@@ -9,7 +9,7 @@
 
 [%backend%]
 listen = /run/php/php%backend_version%-fpm-%domain%.sock
-listen.owner = %user%
+listen.owner = www-data
 listen.group = www-data
 listen.mode = 0660
 

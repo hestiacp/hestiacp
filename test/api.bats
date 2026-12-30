@@ -20,16 +20,22 @@ function setup() {
     source $HESTIA/func/ip.sh
 }
 
-@test "[Success][ Admin/password ] List users" {
+@test "[Fail][ Admin/password ] Legacy authentication is removed" {
     run curl -k -s -X POST -H "Content-Type: application/x-www-form-urlencoded" -d "user=admin&password=$password&returncode=no&cmd=v-list-users&arg1=plain" "https://$server:$port/api/index.php"
     assert_success
-    assert_output --partial "admin"
+    assert_output --partial "data received is null or invalid"
 }
 
-@test "[Success][ Hash ] List users" {
-    run curl -k -s -X POST -H "Content-Type: application/x-www-form-urlencoded" -d "hash=$apikey&returncode=no&cmd=v-list-users&arg1=plain" "https://$server:$port/api/index.php"
+@test "[Fail][ Hash ] Legacy API key is removed" {
+    run curl -k -s -X POST -H "Content-Type: application/x-www-form-urlencoded" -d "hash=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&returncode=no&cmd=v-list-users&arg1=plain" "https://$server:$port/api/index.php"
     assert_success
-    assert_output --partial "admin"
+    assert_output --partial "data received is null or invalid"
+}
+
+@test "[Fail][ Hash ] Array hash" {
+    run curl -k -s -X POST -H "Content-Type: application/x-www-form-urlencoded" -d "hash[]=aaaaaaaaaaaaaaaa&returncode=no&cmd=v-list-users&arg1=plain" "https://$server:$port/api/index.php"
+    assert_success
+    assert_output --partial "hash must be a string"
 }
 
 @test "[Fail][ APIV2 ] Create new user" {
@@ -37,25 +43,6 @@ function setup() {
     assert_success
     assert_output --partial "don't have permission to run the command v-add-user"
 }
-
-@test "[Success][ Hash ] Create tmp file" {
-    run curl -k -s -X POST -H "Content-Type: application/x-www-form-urlencoded" -d "hash=$apikey&cmd=v-make-tmp-file&arg1=strongpassword&arg2=clusterpassword" "https://$server:$port/api/index.php"
-    assert_success
-    assert_output --partial "OK"
-}
-
-@test "[Success][ Hash ] Create new user" {
-    run curl -k -s -X POST -H "Content-Type: application/x-www-form-urlencoded" -d "hash=$apikey&cmd=v-add-user&arg1=hestiatest&arg2=/tmp/clusterpassword&arg3=info@hestiacp.com&arg4=default" "https://$server:$port/api/index.php"
-    assert_success
-    assert_output --partial "OK"
-}
-
-@test "[Success][ Hash ] Check password" {
-    run curl -k -s -X POST -H "Content-Type: application/x-www-form-urlencoded" -d "hash=$apikey&cmd=v-check-user-password&arg1=hestiatest&arg2=strongpassword" "https://$server:$port/api/index.php"
-    assert_success
-    assert_output --partial "OK"
-}
-
 
 @test "[Success][ Local ] Add user" {
     run v-add-user hestiatest 1234BCD info@hestiacp.com
@@ -144,8 +131,4 @@ function setup() {
 @test "[Success][ Local ] Delete user" {
     run v-delete-user hestiatest
     assert_success
-}
-
-@test "[Success][ Hash ] Delete user" {
-    run curl -k -s -X POST -H "Content-Type: application/x-www-form-urlencoded" -d "hash=$apikey&cmd=v-delete-user&arg1=hestiatest" "https://$server:$port/api/index.php"
 }

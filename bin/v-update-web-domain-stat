@@ -65,6 +65,20 @@ if [ ! -e "$dir" ]; then
 fi
 
 # Defining functions
+# Usage: build_awstats_pages YYYY-MM OPTIONS
+build_awstats_pages() {
+	# Creating main awstats page
+	user_exec $awstats $2 | sed "s%awstats.$domain.%%g" \
+		| user_exec tee -- "$dir/$1/index.html" > /dev/null
+
+	# Creating suplemental awstats pages
+	for format in $output; do
+		user_exec $awstats $2=$format \
+			| sed "s%awstats.$domain.%%g" \
+			| user_exec tee -- "$dir/$1/$format.html" > /dev/null
+	done
+}
+
 build_awstats() {
 	if [ -d "/etc/sysconfig" ]; then
 		awstats="/usr/share/awstats/wwwroot/cgi-bin/awstats.pl"
@@ -84,8 +98,10 @@ build_awstats() {
         unknownos refererse refererpages keyphrases keywords errors404'
 
 	# Checking statistics directory
+	last_month=''
 	if [ ! -e "$dir/$month" ]; then
 		user_exec mkdir -p -- "$dir/$month"
+		last_month=$(date -d "$month-15 1 month ago" "+%Y-%m")
 	fi
 
 	# Logo check
@@ -98,16 +114,13 @@ build_awstats() {
 		user_exec cp -r -- $wwwroot/icon "$dir/"
 	fi
 
-	# Creating main awstats page
-	user_exec $awstats $opts | sed "s%awstats.$domain.%%g" \
-		| user_exec tee -- "$dir/$month/index.html" > /dev/null
+	build_awstats_pages "$month" "$opts"
 
-	# Creating suplemental awstats pages
-	for format in $output; do
-		user_exec $awstats $opts=$format \
-			| sed "s%awstats.$domain.%%g" \
-			| user_exec tee -- "$dir/$month/$format.html" > /dev/null
-	done
+	# The last update of a month runs before its last day is over, so create the
+	# pages of that month once more in the first update of the next month
+	if [ -n "$last_month" ] && [ -e "$dir/$last_month" ]; then
+		build_awstats_pages "$last_month" "-config=$domain_idn -month=${last_month#*-} -year=${last_month%-*} -staticlinks -output"
+	fi
 
 	# Creating index page
 	cat $WEBTPL/awstats/index.tpl | sed "s/%month%/$month/g" \

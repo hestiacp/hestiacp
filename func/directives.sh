@@ -218,6 +218,7 @@ verify_web_directives() (
 	# A name that can not be resolved may work again in a moment. Until then the
 	# web server goes on with the configuration that it has loaded.
 	if [ "$1" != 'new' ] && [[ "$errors" == *'host not found'* ]]; then
+		echo "Warning: nginx does not accept changes until this is solved: $errors"
 		exit 0
 	fi
 	echo "$errors" > "$dir/error"

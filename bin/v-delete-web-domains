@@ -21,6 +21,8 @@ source /etc/hestiacp/hestia.conf
 source $HESTIA/func/main.sh
 # shellcheck source=/usr/local/hestia/func/domain.sh
 source $HESTIA/func/domain.sh
+# shellcheck source=/usr/local/hestia/func/directives.sh
+source $HESTIA/func/directives.sh
 # load config file
 source_conf "$HESTIA/conf/hestia.conf"
 
@@ -32,6 +34,8 @@ check_args '1' "$#" 'USER [RESTART]'
 is_format_valid 'user' 'restart'
 is_system_enabled "$WEB_SYSTEM" 'WEB_SYSTEM'
 is_object_valid 'user' 'USER' "$user"
+domains=$(search_objects 'web' 'SUSPENDED' "no" 'DOMAIN')
+check_nginx_http_in_use $domains
 
 # Perform verification if read-only mode is enabled
 check_hestia_demo_mode
@@ -40,8 +44,16 @@ check_hestia_demo_mode
 #                       Action                             #
 #----------------------------------------------------------#
 
+# Deleting additional directives of all domains first, they may use each other
+(
+	directives_lock
+	for domain in $domains; do
+		delete_web_directives
+	done
+) || exit $?
+
 # Starting delete loop
-for domain in $(search_objects 'web' 'SUSPENDED' "no" 'DOMAIN'); do
+for domain in $domains; do
 	$BIN/v-delete-web-domain "$user" "$domain" 'no'
 done
 

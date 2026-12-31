@@ -109,6 +109,36 @@ remove_empty_directives() {
 	fi
 }
 
+# Other domains may use what the nginx_http field of a domain defines (a zone, a
+# variable) and nginx does not start without it. Test the configuration without
+# the domains $@, in a copy: the one in use is not changed.
+is_nginx_http_in_use() (
+	domains=/etc/nginx/conf.d/domains
+	found=''
+	for name in "$@"; do
+		[ ! -L "$domains/$name.http_directives.conf" ] || found='yes'
+	done
+	# Without a valid configuration there is nothing to compare with
+	[ -n "$found" ] && nginx -t > /dev/null 2>&1 || exit 1
+	# Next to nginx.conf, relative includes depend on its folder
+	copy=$(mktemp -d /etc/nginx/directives.XXXXXX) || exit 1
+	trap 'rm -rf "$copy" "$copy.conf"' EXIT
+	cp -P "$domains"/*.conf "$copy/"
+	for name in "$@"; do
+		rm -f "$copy/$name.conf" "$copy/$name.ssl.conf" "$copy/$name.http_directives.conf"
+	done
+	sed "s|conf\.d/domains/|${copy##*/}/|" /etc/nginx/nginx.conf > "$copy.conf"
+	! nginx -t -c "$copy.conf" > /dev/null 2>&1
+)
+
+# Stop before the additional directives of the domains $@ are deleted if other
+# domains need them
+check_nginx_http_in_use() {
+	if is_nginx_http_in_use "$@"; then
+		check_result "$E_INUSE" "other web domains use a zone or variable that the additional nginx directives of $* define"
+	fi
+}
+
 # Delete all fields except the ones in $1
 delete_web_directives() {
 	local dir field
@@ -171,17 +201,23 @@ deactivate_web_directives() {
 	link_web_directives
 	echo "Warning: the additional directives of $domain are inactive: $1"
 	"$BIN/v-add-user-notification" "$ROOT_USER" "Additional directives of $domain are inactive" \
-		"<p>They are kept, but the web server does not use them. Edit the web domain of the user $user to see the reason, review them and save them again.</p>" 9>&-
+		"<p>They are kept, but the web server does not use them. The advanced options of the web domain (user $user) show the reason. Review them there, select that you have reviewed them and save.</p>" 9>&-
 }
 
 # Test the directives after another setting of the domain has changed. If they
-# keep the web servers from working the domain goes on without them.
+# keep the web servers from working the domain goes on without them. $1 is "new"
+# if they were not in use before.
 verify_web_directives() (
 	dir=$(directives_path)
 	[ -d "$dir" ] || exit 0
 	directives_lock
 	[ ! -e "$dir/error" ] || exit 0
 	errors=$(test_web_directives) && exit 0
+	# A name that can not be resolved may work again in a moment. Until then the
+	# web server goes on with the configuration that it has loaded.
+	if [ "$1" != 'new' ] && [[ "$errors" == *'host not found'* ]]; then
+		exit 0
+	fi
 	echo "$errors" > "$dir/error"
 	link_web_directives
 	if test_web_directives > /dev/null; then
@@ -223,6 +259,11 @@ restore_web_directives() (
 		&& { [ -e "$dir/error" ] || ! cmp -s "$new/nginx_http" "$dir/nginx_http"; }; then
 		reason='the nginx http level of the backup is not the one in use on this server'
 	fi
+	if { [ -n "$reason" ] || ! cmp -s "$new/nginx_http" "$dir/nginx_http"; } \
+		&& is_nginx_http_in_use "$domain"; then
+		echo "Warning: additional directives of $domain not restored, other web domains use the current ones"
+		exit 0
+	fi
 
 	mkdir -p -m 700 "$dir"
 	for field in $DIRECTIVES_FIELDS; do
@@ -236,5 +277,5 @@ restore_web_directives() (
 	fi
 	remove_empty_directives
 	exec 9>&-
-	verify_web_directives
+	verify_web_directives new
 )

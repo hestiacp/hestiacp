@@ -91,7 +91,8 @@ check_hestia_demo_mode
 #                       Action                             #
 #----------------------------------------------------------#
 
-# Only root can read the directives, they may contain secrets
+# Hidden from other users of the server. The user of the site can still read them
+# in a backup.
 dir=$(directives_path)
 mkdir -p -m 700 "$dir"
 tmpdir=$(mktemp -d "$dir.XXXXXX")

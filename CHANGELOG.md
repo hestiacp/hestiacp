@@ -26,6 +26,7 @@ All notable changes to this project will be documented in this file.
 - Restore mail domains with a Let's Encrypt certificate from restic backups. A link in their configuration made the restore of the domain, or of the whole user, fail. The CA certificate is now restored too, so mail clients and webmail can verify the certificate again, and Dovecot is reloaded to use it #6242
 - Use the whole password for the web statistics login. A password with a space was cut at the first space, so `P$ssword 2026` was saved as `P$ssword`. New passwords are also hashed with SHA-512 instead of MD5. Existing passwords don't change until they are set again
 - Take mail domains with a non-ASCII name offline when they or their user are suspended, and make their SMTP relay work. The upgrade fixes domains that are already suspended
+- Keep all records of a DNS zone that was rebuilt while it was suspended. They were missing after unsuspending until the next rebuild, so the domain didn't resolve. A rebuild also no longer takes a zone offline when only its last record is suspended, and works for non-ASCII names without a UTF-8 locale
 
 ## [1.10.11] - Service Release
 

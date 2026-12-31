@@ -13,13 +13,16 @@ load 'test_helper/bats-file/load'
 
 function setup() {
 	user=dirbats-5285
+	user2=dirbats2-5285
 	domain=directives-5285.hestiacp.com
 	domain2=directives2-5285.hestiacp.com
+	domain3=directives3-5285.hestiacp.com
 	source $HESTIA/func/main.sh
 	source $HESTIA/conf/hestia.conf
 	source $HESTIA/func/ip.sh
 	ip=$(v-list-sys-ips plain | head -n1 | cut -f1)
 	conf=$HOMEDIR/$user/conf/web/$domain
+	conf3=$HOMEDIR/$user/conf/web/$domain3
 	link=/etc/nginx/conf.d/domains/$domain.http_directives.conf
 	http=/tmp/directives-5285.http
 	server=/tmp/directives-5285.server
@@ -308,6 +311,249 @@ function state() {
 	assert_request $domain /apache-gone '410 '
 }
 
+# Lifecycle: every test starts with working directives in $domain3
+function write_lifecycle() {
+	echo 'map $uri $lifecycle_5285 { default 0; /mapped 1; }' > $http
+	printf 'location = /probe { return 418; }\nif ($lifecycle_5285) { return 410; }\n' > $server
+}
+
+function save_lifecycle() {
+	write_lifecycle
+	run v-change-web-domain-directives "$1" "$2" $http $server ''
+	assert_success
+	assert_active "$2"
+}
+
+function assert_active() {
+	assert_request "$1" /probe '418 '
+	assert_request "$1" /mapped '410 '
+	assert_nginx_ok
+}
+
+# Kept with a reason, not used and the domain and nginx work
+function assert_inactive() {
+	assert_link_not_exist /etc/nginx/conf.d/domains/$2.http_directives.conf
+	assert_link_not_exist $HOMEDIR/$1/conf/web/$2/nginx.conf_directives
+	assert_file_not_empty $HOMEDIR/$1/conf/web/$2/directives/error
+	assert_request "$2" /probe '404 '
+	assert_nginx_ok
+}
+
+function assert_nginx_ok() {
+	run nginx -t
+	assert_success
+	run find /etc/nginx/conf.d/domains -xtype l
+	refute_output
+}
+
+@test "DIRECTIVES: Lifecycle setup" {
+	run v-add-user $user2 "$(generate_password)" $user2@hestiacp.com default
+	assert_success
+	run v-add-web-domain $user $domain3
+	assert_success
+	save_lifecycle $user $domain3
+}
+
+@test "DIRECTIVES: Rebuild" {
+	rm -f $conf3/nginx.conf_directives
+	run v-rebuild-web-domain $user $domain3
+	assert_success
+	assert_active $domain3
+	run v-rebuild-web-domains $user
+	assert_success
+	assert_active $domain3
+}
+
+@test "DIRECTIVES: Suspend and unsuspend" {
+	run v-suspend-web-domain $user $domain3
+	assert_success
+	assert_link_not_exist $conf3/nginx.conf_directives
+	assert_link_exist /etc/nginx/conf.d/domains/$domain3.http_directives.conf
+	assert_nginx_ok
+	for _ in $(seq 1 50); do [ "$(request $domain3 /probe)" != '418 ' ] && break || sleep 0.1; done
+	refute [ "$(request $domain3 /probe)" = '418 ' ]
+	run v-unsuspend-web-domain $user $domain3
+	assert_success
+	assert_active $domain3
+
+	run v-suspend-user $user
+	assert_success
+	assert_link_not_exist $conf3/nginx.conf_directives
+	assert_nginx_ok
+	run v-unsuspend-user $user
+	assert_success
+	assert_active $domain3
+}
+
+@test "DIRECTIVES: Enable SSL" {
+	local ssl
+	ssl=$(v-generate-ssl-cert $domain3 "info@$domain3" US CA "Orange County" HestiaCP IT | tail -n1 | awk '{print $2}')
+	run v-add-web-domain-ssl $user $domain3 $ssl
+	assert_success
+	assert_active $domain3
+	run curl -sk -m 10 -o /dev/null -w '%{http_code}' --resolve "$domain3:443:$ip" https://$domain3/probe
+	assert_output 418
+	run v-delete-web-domain-ssl $user $domain3
+	assert_success
+	assert_active $domain3
+
+	# Another file, that only the SSL vhost loads, has the same location
+	echo 'location = /probe { return 404; }' > $conf3/nginx.ssl.conf_custom
+	run v-add-web-domain-ssl $user $domain3 $ssl
+	assert_success
+	assert_output --partial "additional directives of $domain3 are inactive"
+	assert_inactive $user $domain3
+	run v-list-web-domain-directives $user $domain3 json
+	assert_output --partial 'duplicate location'
+	run grep -c "$domain3 are inactive" $HESTIA/data/users/$ROOT_USER/notifications.conf
+	assert_output 1
+	# A rebuild does not activate them, a new save does
+	run v-rebuild-web-domain $user $domain3
+	assert_success
+	assert_inactive $user $domain3
+	rm -f $conf3/nginx.ssl.conf_custom
+	save_lifecycle $user $domain3
+	run v-delete-web-domain-ssl $user $domain3
+	assert_success
+	rm -rf $ssl
+}
+
+@test "DIRECTIVES: Custom template" {
+	local dir=$HESTIA/data/templates/web/nginx command=v-change-web-domain-proxy-tpl
+	if [ "$WEB_SYSTEM" = 'nginx' ]; then
+		dir=$dir/php-fpm command=v-change-web-domain-tpl
+	fi
+	cp $dir/default.tpl $dir/directives-5285.tpl
+	cp $dir/default.stpl $dir/directives-5285.stpl
+	run $command $user $domain3 directives-5285
+	assert_success
+	assert_active $domain3
+	run $command $user $domain3 default
+	assert_success
+	# A template with the same location
+	sed -i '0,/^\s*location/s//location = \/probe { return 404; }\n&/' $dir/directives-5285.tpl
+	run $command $user $domain3 directives-5285
+	assert_success
+	assert_output --partial 'duplicate location'
+	assert_inactive $user $domain3
+	run $command $user $domain3 default
+	assert_success
+	rm -f $dir/directives-5285.*
+	save_lifecycle $user $domain3
+}
+
+@test "DIRECTIVES: An error that is not in the directives" {
+	echo 'wrong;' > $conf3/nginx.conf_custom
+	run v-rebuild-web-domain $user $domain3 no
+	assert_success
+	assert_file_not_exist $conf3/directives/error
+	rm -f $conf3/nginx.conf_custom
+	run v-rebuild-web-domain $user $domain3
+	assert_success
+	assert_active $domain3
+}
+
+@test "DIRECTIVES: Rename domain" {
+	run v-change-web-domain-name $user $domain3 new-$domain3
+	assert_success
+	assert_active new-$domain3
+	assert_link_not_exist /etc/nginx/conf.d/domains/$domain3.http_directives.conf
+	assert_not_exist $conf3/directives
+	run v-change-web-domain-name $user new-$domain3 $domain3
+	assert_success
+	assert_active $domain3
+}
+
+@test "DIRECTIVES: Change owner" {
+	run v-change-domain-owner $domain3 $user2
+	assert_success
+	assert_active $domain3
+	assert_not_exist $conf3
+	assert_equal "$(readlink /etc/nginx/conf.d/domains/$domain3.http_directives.conf)" "$HOMEDIR/$user2/conf/web/$domain3/directives/nginx_http"
+
+	# The folder with the file made by hand is deleted with the old config
+	write_lifecycle
+	echo '/mapped 1;' > $HOMEDIR/$user2/conf/web/$domain3/hand.map
+	echo "map \$uri \$lifecycle_5285 { default 0; include $HOMEDIR/$user2/conf/web/$domain3/hand.map; }" > $http
+	run v-change-web-domain-directives $user2 $domain3 $http $server ''
+	assert_success
+	run v-change-domain-owner $domain3 $user
+	assert_success
+	assert_output --partial 'hand.map" failed'
+	assert_inactive $user $domain3
+	save_lifecycle $user $domain3
+}
+
+@test "DIRECTIVES: Backup and restore" {
+	local backup backup2
+	run v-backup-user $user
+	assert_success
+	backup=$(ls -t /backup/$user.*.tar | head -n1)
+
+	# The same http level: the backup replaces the rest
+	write_lifecycle
+	echo 'location = /probe { return 409; }' > $server
+	run v-change-web-domain-directives $user $domain3 $http $server ''
+	assert_success
+	run v-restore-user $user "$(basename $backup)" $domain3 no no no no no
+	assert_success
+	assert_active $domain3
+	assert_equal "$(stat -c '%U:%G:%a' $conf3/directives)" 'root:root:700'
+	assert_link_exist $conf3/nginx.conf_directives
+
+	# Another http level needs a review
+	echo 'map $uri $lifecycle_5285 { default 0; /other 1; }' > $http
+	run v-change-web-domain-directives $user $domain3 $http $server ''
+	assert_success
+	run v-restore-user $user "$(basename $backup)" $domain3 no no no no no
+	assert_success
+	assert_output --partial 'not the one in use'
+	assert_inactive $user $domain3
+	assert_file_contains $conf3/directives/nginx_http '/mapped'
+
+	# Also if the domain does not exist anymore
+	run v-delete-web-domain $user $domain3
+	assert_success
+	assert_nginx_ok
+	run v-restore-user $user "$(basename $backup)" $domain3 no no no no no
+	assert_success
+	assert_inactive $user $domain3
+
+	# Server level only: activated, but not with fastcgi_pass
+	echo 'location = /probe { return 418; }' > $server
+	run v-change-web-domain-directives $user $domain3 '' $server ''
+	assert_success
+	sleep 1
+	run v-backup-user $user
+	assert_success
+	backup=$(ls -t /backup/$user.*.tar | head -n1)
+	run v-delete-web-domain $user $domain3
+	assert_success
+	run v-restore-user $user "$(basename $backup)" $domain3 no no no no no
+	assert_success
+	assert_request $domain3 /probe '418 '
+	echo 'location = /probe { fastcgi_pass 127.0.0.1:9; }' > $server
+	run v-change-web-domain-directives $user $domain3 '' $server ''
+	assert_success
+	sleep 1
+	run v-backup-user $user
+	assert_success
+	backup2=$(ls -t /backup/$user.*.tar | head -n1)
+	run v-restore-user $user "$(basename $backup2)" $domain3 no no no no no
+	assert_success
+	assert_output --partial 'fastcgi_pass and were not restored'
+	assert_request $domain3 /probe '404 '
+	assert_nginx_ok
+	save_lifecycle $user $domain3
+}
+
+@test "DIRECTIVES: Delete domain" {
+	run v-delete-web-domain $user $domain3
+	assert_success
+	assert_link_not_exist /etc/nginx/conf.d/domains/$domain3.http_directives.conf
+	assert_nginx_ok
+}
+
 @test "DIRECTIVES: Remove the directives" {
 	run v-change-web-domain-directives $user $domain '' '' ''
 	assert_success
@@ -320,9 +566,12 @@ function state() {
 }
 
 @test "DIRECTIVES: Delete user" {
-	v-change-web-domain-directives $user $domain2 '' '' ''
-	run v-delete-user $user
+	save_lifecycle $user $domain2
+	run v-delete-user $user '' yes
 	assert_success
-	run nginx -t
+	run v-delete-user $user2 '' yes
 	assert_success
+	assert_link_not_exist /etc/nginx/conf.d/domains/$domain2.http_directives.conf
+	assert_nginx_ok
+	sed -i "/directives[23]*-5285/d" $HESTIA/data/users/$ROOT_USER/notifications.conf
 }

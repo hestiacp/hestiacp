@@ -61,7 +61,7 @@ fi
 
 # Deleting exim configuration files
 if [[ "$MAIL_SYSTEM" =~ exim ]]; then
-	rm -f /etc/$MAIL_SYSTEM/domains/$domain_idn
+	rm -f /etc/$MAIL_SYSTEM/domains/$domain_idn /etc/$MAIL_SYSTEM/domains/$domain
 	rm -rf $HOMEDIR/$user/conf/mail/$domain
 	# Lists of the senders that got an autoreply ("once" in the exim config)
 	rm -f /var/spool/exim4/autoreply.*"@$domain_idn"

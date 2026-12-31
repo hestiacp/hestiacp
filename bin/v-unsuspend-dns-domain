@@ -20,6 +20,10 @@ domain_idn=$2
 source /etc/hestiacp/hestia.conf
 # shellcheck source=/usr/local/hestia/func/main.sh
 source $HESTIA/func/main.sh
+# shellcheck source=/usr/local/hestia/func/domain.sh
+source $HESTIA/func/domain.sh
+# shellcheck source=/usr/local/hestia/func/rebuild.sh
+source $HESTIA/func/rebuild.sh
 # load config file
 source_conf "$HESTIA/conf/hestia.conf"
 
@@ -43,26 +47,6 @@ is_object_valid 'dns' 'DOMAIN' "$domain"
 is_object_suspended 'dns' 'DOMAIN' "$domain"
 
 #----------------------------------------------------------#
-#                       Action                             #
-#----------------------------------------------------------#
-
-# Creating system configs
-if [[ "$DNS_SYSTEM" =~ named|bind ]]; then
-	if [ -e '/etc/named.conf' ]; then
-		dns_conf='/etc/named.conf'
-		dns_group='named'
-	else
-		dns_conf='/etc/bind/named.conf'
-		dns_group='bind'
-	fi
-
-	# Adding zone in named.conf
-	named="zone \"$domain_idn\" {type master; file"
-	named="$named \"$HOMEDIR/$user/conf/dns/$domain.db\";};"
-	echo "$named" >> $dns_conf
-fi
-
-#----------------------------------------------------------#
 #                       Hestia                             #
 #----------------------------------------------------------#
 
@@ -70,6 +54,16 @@ fi
 update_object_value 'dns' 'DOMAIN' "$domain" '$SUSPENDED' 'no'
 decrease_user_value "$user" '$SUSPENDED_DNS'
 sed -i "s/SUSPENDED='yes'/SUSPENDED='no'/g" $USER_DATA/dns/$domain.conf
+
+# Rebuild the zone, its file has no records if it was written while suspended
+if [[ "$DNS_SYSTEM" =~ named|bind ]]; then
+	# A slave zone gets its serial from the master. Without a zone file, as after moving
+	# the domain to another user, the serial would start over.
+	if [ "$(get_object_value 'dns' 'DOMAIN' "$domain" '$SLAVE')" != 'yes' ] && [ -e "$HOMEDIR/$user/conf/dns/$domain.db" ]; then
+		update_domain_serial
+	fi
+	rebuild_dns_domain_conf
+fi
 
 # The webmail record can't be added while the zone is suspended. Add it now if the mail
 # domain is online and has a webmail client. The user can still be suspended.

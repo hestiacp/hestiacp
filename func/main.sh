@@ -2374,7 +2374,8 @@ format_domain_idn() {
 		domain_idn=$domain
 	fi
 	if [[ "$domain_idn" = *[![:ascii:]]* ]]; then
-		domain_idn=$(idn2 --quiet $domain_idn)
+		# idn2 fails when the locale is not UTF-8
+		domain_idn=$(LC_ALL=C.UTF-8 idn2 --quiet $domain_idn)
 	fi
 }
 

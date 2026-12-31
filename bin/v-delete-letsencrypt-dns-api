@@ -1,0 +1,59 @@
+#!/bin/bash
+# info: delete DNS API credentials for Let's Encrypt DNS validation
+# options: USER
+#
+# example: v-delete-letsencrypt-dns-api admin
+#
+# This function deletes the DNS provider API token stored for a user. Domains
+# that still use DNS validation fall back to the server's token when the user
+# may use it (see v-add-sys-letsencrypt-dns-api), otherwise their renewal fails
+# until a token is added again or they are switched back to HTTP validation.
+
+#----------------------------------------------------------#
+#                Variables & Functions                     #
+#----------------------------------------------------------#
+
+# Argument definition
+user=$1
+
+# Includes
+# shellcheck source=/etc/hestiacp/hestia.conf
+source /etc/hestiacp/hestia.conf
+# shellcheck source=/usr/local/hestia/func/main.sh
+source $HESTIA/func/main.sh
+# shellcheck source=/usr/local/hestia/func/dns-api.sh
+source $HESTIA/func/dns-api.sh
+# load config file
+source_conf "$HESTIA/conf/hestia.conf"
+
+#----------------------------------------------------------#
+#                    Verifications                         #
+#----------------------------------------------------------#
+
+check_args '1' "$#" 'USER'
+is_format_valid 'user'
+is_object_valid 'user' 'USER' "$user"
+
+conf=$(dns_api_conf_path "$user")
+if [ ! -f "$conf" ]; then
+	check_result "$E_NOTEXIST" "DNS API token for $user doesn't exist"
+fi
+
+# Perform verification if read-only mode is enabled
+check_hestia_demo_mode
+
+#----------------------------------------------------------#
+#                       Action                             #
+#----------------------------------------------------------#
+
+rm -f "$conf"
+
+#----------------------------------------------------------#
+#                       Hestia                             #
+#----------------------------------------------------------#
+
+# Logging
+$BIN/v-log-action "$user" "Info" "Web" "DNS API token for Let's Encrypt deleted."
+log_event "$OK" "$ARGUMENTS"
+
+exit

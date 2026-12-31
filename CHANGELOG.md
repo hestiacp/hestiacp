@@ -22,6 +22,7 @@ All notable changes to this project will be documented in this file.
 - Add an HTTP/3 (QUIC) option for web domains with SSL (`v-add-web-domain-ssl-http3`, `v-delete-web-domain-ssl-http3`, and a checkbox in the web domain settings). It works with every nginx web and proxy template, including custom ones, and on the IPv4 and IPv6 address of the domain
 - Add an HTTP/3 (QUIC) option for webmail of mail domains with SSL (`v-add-mail-domain-ssl-http3`, `v-delete-mail-domain-ssl-http3`, and a checkbox in the mail domain settings). It works with every webmail client
 - Show whether HTTP/3 is enabled (`SSL_HTTP3`) in `v-list-web-domain`, `v-list-web-domains`, `v-list-mail-domain` and `v-list-mail-domains`
+- Add Let's Encrypt DNS validation through the Cloudflare API for web and mail domains, so certificates can be issued and renewed on servers that Let's Encrypt can't reach over HTTP (private networks, VPNs, closed firewalls), and wildcard aliases work without hosting the zone in Hestia. Tokens can be saved per user (Edit User, `v-add-letsencrypt-dns-api`) or for the server (Server Settings, `v-add-sys-letsencrypt-dns-api`; administrators only unless `LE_DNS_API_SHARED` is `yes`). They are readable by root only, never shown again and not included in backups. Choose the validation per domain in the web and mail domain settings or with the new `CHALLENGE` argument of `v-add-letsencrypt-domain`; renewals keep it (`LETSENCRYPT_CHALLENGE`)
 
 ### Changes
 
@@ -51,6 +52,7 @@ All notable changes to this project will be documented in this file.
 - Set mode 440 on `/etc/sudoers.d/hestiaweb` when upgrading. The 1.9.0 upgrade could leave it at 0644, so `visudo -c` reported bad permissions
 - Log the missing names in the activity log. The HTTP auth user, the removed backup host and the domains restored with restic were left blank, changing DNSSEC was logged as a new SOA expiration date, and a full restic restore was logged as a restored mail domain
 - Restore mail domains with a Let's Encrypt certificate from restic backups. A link in their configuration made the restore of the domain, or of the whole user, fail. The CA certificate is now restored too, so mail clients and webmail can verify the certificate again, and Dovecot is reloaded to use it #6242
+- Don't replace a wildcard alias (`*.example.com`) with folder names when requesting or renewing a Let's Encrypt certificate. When the command ran in a folder that contained, for example, `shop.example.com`, the request failed or the renewed certificate no longer covered the wildcard
 
 ## [1.10.11] - Service Release
 

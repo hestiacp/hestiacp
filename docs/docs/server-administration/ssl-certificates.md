@@ -11,6 +11,30 @@ v-change-sys-hostname host.domain.tld
 v-add-letsencrypt-host
 ```
 
+## Let’s Encrypt DNS validation with Cloudflare
+
+By default Let’s Encrypt checks that you control a domain by fetching a file from your web server (HTTP validation). That fails when the server can’t be reached from the internet, for example on a private network or behind a VPN, and it can’t be used for wildcard certificates. If the DNS of the domain is hosted at Cloudflare, Hestia can publish the check as a temporary DNS record through the Cloudflare API instead (DNS validation). The server then only needs outgoing access to Let’s Encrypt and Cloudflare. Renewals use the same method automatically.
+
+1. In the Cloudflare dashboard, go to **My Profile** → **API Tokens** → **Create Token** and create a custom token with the permissions **Zone** → **Zone** → **Read** and **Zone** → **DNS** → **Edit**. Limit **Zone Resources** to the zones you use with Hestia.
+2. Save the token in Hestia:
+   - for your own account: **Edit User** → **Cloudflare API token for Let’s Encrypt DNS validation**, or `v-add-letsencrypt-dns-api USER cloudflare`;
+   - for the whole server (administrators): **Server Settings** → **SSL** → **Let’s Encrypt DNS validation**, or `v-add-sys-letsencrypt-dns-api cloudflare`.
+3. In **Edit Web Domain** or **Edit Mail Domain**, enable **Use Let’s Encrypt to obtain SSL certificate** and choose **Validation: DNS through the Cloudflare API**. From the CLI:
+
+```bash
+v-add-letsencrypt-domain user example.com www.example.com '' '' cloudflare
+# Wildcard certificate: add the *.example.com alias to the web domain first
+v-add-letsencrypt-domain user example.com '*.example.com' '' '' cloudflare
+```
+
+Good to know:
+
+- The commands read the token from standard input when it isn’t given as an argument (`echo "$TOKEN" | v-add-letsencrypt-dns-api user cloudflare`), so it doesn’t end up in the shell history.
+- A user’s own token is used before the server token. Only administrators can use the server token, unless you allow all users in **Server Settings** (`v-change-sys-config-value LE_DNS_API_SHARED yes`). Only do that if you trust every user with all zones the token can edit.
+- Tokens are stored readable by root only (`/usr/local/hestia/data/users/USER/dns-api.conf` and `/usr/local/hestia/conf/dns-api.conf`) and are checked against the Cloudflare API before they are saved. They are never shown again and are not included in backups: after restoring a user on another server, save the token again.
+- Hestia only adds and removes its own `_acme-challenge` TXT records (marked with the comment “Hestia ACME challenge”). It doesn’t change other records. If the zone has a CAA record, it must allow `letsencrypt.org`.
+- Cloudflare’s proxy (orange cloud) can stay on with DNS validation.
+
 ## Common errors using Let’s Encrypt
 
 ::: info
@@ -82,7 +106,7 @@ Once the test is completed, it will show an error or a success message, containi
 
 ## Can I enable Cloudflare’s proxy with Let’s Encrypt?
 
-Yes, you are able to use Let’s Encrypt certificates with Cloudflare’s proxy, however you need to follow some special steps:
+Yes. With DNS validation (see Let’s Encrypt DNS validation with Cloudflare above) the proxy can stay enabled. With HTTP validation you need to follow some special steps:
 
 1. Disable Cloudflare’s proxy for the desired domain.
 2. Wait at least 5 minutes, for DNS caches to expire.

@@ -28,6 +28,8 @@ source $HESTIA/func/domain.sh
 source $HESTIA/func/app.sh
 # shellcheck source=/usr/local/hestia/func/ip.sh
 source $HESTIA/func/ip.sh
+# shellcheck source=/usr/local/hestia/func/directives.sh
+source $HESTIA/func/directives.sh
 # load config file
 source_conf "$HESTIA/conf/hestia.conf"
 
@@ -149,6 +151,9 @@ if [ -n "$PROXY_SYSTEM" ]; then
 		sed -i "/=${domain//./[.]}:/d" /etc/$PROXY_SYSTEM/conf.d/01_caching_pool.conf
 	fi
 fi
+
+# Moving additional directives
+move_web_directives "$user" "$new_domain" || exit $?
 
 # Delete backend
 if [ -n "$BACKEND" ]; then

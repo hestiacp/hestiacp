@@ -410,6 +410,13 @@ rebuild_web_domain_conf() {
 		fi
 	fi
 
+	# Adding additional directives
+	(
+		source "$HESTIA/func/directives.sh"
+		link_web_directives
+		verify_web_directives
+	)
+
 	# Adding web stats parser
 	if [ -n "$STATS" ]; then
 		domain_idn=$domain

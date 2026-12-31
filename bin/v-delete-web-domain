@@ -30,6 +30,8 @@ source $HESTIA/func/domain.sh
 source $HESTIA/func/app.sh
 # shellcheck source=/usr/local/hestia/func/ip.sh
 source $HESTIA/func/ip.sh
+# shellcheck source=/usr/local/hestia/func/directives.sh
+source $HESTIA/func/directives.sh
 # load config file
 source_conf "$HESTIA/conf/hestia.conf"
 
@@ -95,6 +97,9 @@ fi
 
 # Deleting domain from web.conf
 sed -i "/DOMAIN='${domain//./[.]}'/ d" "$USER_DATA/web.conf"
+
+# Deleting additional directives, nginx does not start with a broken symlink
+(directives_lock && delete_web_directives) || exit $?
 
 # Deleting proxy
 if [ -n "$PROXY_SYSTEM" ]; then

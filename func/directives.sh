@@ -70,11 +70,14 @@ read_directives_file() {
 	fi
 }
 
-# Create the symlink $2 of field $1, or remove it if the field is not active
+# Create the symlink $2 of field $1, or remove it if the field is not active. A
+# suspended domain only shows its suspended page, but nginx_http stays: another
+# domain must not take over the names it defines.
 link_directives_field() {
 	local dir
 	dir=$(directives_path)
-	if [ -s "$dir/$1" ] && [ ! -e "$dir/error" ]; then
+	if [ -s "$dir/$1" ] && [ ! -e "$dir/error" ] \
+		&& { [ "$1" = 'nginx_http' ] || [ "$SUSPENDED" != 'yes' ]; }; then
 		ln -sf "$dir/$1" "$2"
 	else
 		rm -f "$2"
@@ -106,20 +109,32 @@ remove_empty_directives() {
 	fi
 }
 
-# Delete the fields of web servers that do not serve the domain anymore. The
-# panel does not show them, so nothing may be left there.
-delete_unused_directives() {
-	local dir field used
+# Delete all fields except the ones in $1
+delete_web_directives() {
+	local dir field
 	dir=$(directives_path)
-	[ -d "$dir" ] || return 0
-	used=" $(directives_fields | xargs) "
-	for field in $DIRECTIVES_FIELDS; do
-		# Empty instead of removed, a symlink still points to it
-		[[ "$used" == *" $field "* ]] || : > "$dir/$field"
-	done
+	if [ -d "$dir" ]; then
+		for field in $DIRECTIVES_FIELDS; do
+			# Empty instead of removed, a symlink still points to it
+			[[ " ${1//$'\n'/ } " == *" $field "* ]] || : > "$dir/$field"
+		done
+	fi
 	link_web_directives
-	remove_empty_directives
+	[ ! -d "$dir" ] || remove_empty_directives
 }
+
+# Move the directives to domain $2 of user $1, the rebuild of that domain
+# activates them
+move_web_directives() (
+	dir=$(directives_path)
+	[ -d "$dir" ] || exit 0
+	directives_lock
+	mkdir -p "$HOMEDIR/$1/conf/web/$2"
+	rm -rf "$HOMEDIR/$1/conf/web/$2/directives"
+	mv -T "$dir" "$HOMEDIR/$1/conf/web/$2/directives"
+	check_result $? "unable to move the additional directives of $domain" "$E_DISK"
+	link_web_directives
+)
 
 # Test the nginx configuration on disk and print the errors. $1 is the previous
 # content of the nginx_http field.
@@ -149,3 +164,77 @@ test_web_directives() {
 		errors=$(apache2ctl configtest 2>&1) || { echo "$errors" && return 1; }
 	fi
 }
+
+# Keep the directives but do not use them, $1 is the reason
+deactivate_web_directives() {
+	echo "$1" > "$(directives_path)/error"
+	link_web_directives
+	echo "Warning: the additional directives of $domain are inactive: $1"
+	"$BIN/v-add-user-notification" "$ROOT_USER" "Additional directives of $domain are inactive" \
+		"<p>They are kept, but the web server does not use them. Edit the web domain of the user $user to see the reason, review them and save them again.</p>" 9>&-
+}
+
+# Test the directives after another setting of the domain has changed. If they
+# keep the web servers from working the domain goes on without them.
+verify_web_directives() (
+	dir=$(directives_path)
+	[ -d "$dir" ] || exit 0
+	directives_lock
+	[ ! -e "$dir/error" ] || exit 0
+	errors=$(test_web_directives) && exit 0
+	echo "$errors" > "$dir/error"
+	link_web_directives
+	if test_web_directives > /dev/null; then
+		deactivate_web_directives "$errors"
+	else
+		# It fails without them too, so they are not the reason
+		rm -f "$dir/error"
+		link_web_directives
+	fi
+)
+
+# Restore the directives from folder $1 of a backup, which may come from another
+# server or have been changed. nginx_http affects all domains of the server: if
+# it is not the one that is in use the admin has to review and save it.
+restore_web_directives() (
+	[ -d "$1" ] && [ ! -L "$1" ] || exit 0
+	directives_lock
+	dir=$(directives_path)
+	used=" $(directives_fields | xargs) "
+	reason=''
+	new=$(mktemp -d)
+	trap 'rm -rf "$new"' EXIT
+	[ ! -e "$1/error" ] || reason='they were inactive when the backup was made'
+	for field in $DIRECTIVES_FIELDS; do
+		: > "$new/$field"
+		if [ ! -s "$1/$field" ] || [ ! -f "$1/$field" ] || [ -L "$1/$field" ]; then
+			continue
+		fi
+		if [[ "$used" != *" $field "* ]]; then
+			echo "Warning: $field directives not restored, $domain is not served by ${field%%_*}"
+		elif grep -q 'fastcgi_pass' "$1/$field"; then
+			# Do not allow to run php under a different user
+			reason="the $field directives of the backup use fastcgi_pass and were not restored"
+		else
+			cat "$1/$field" > "$new/$field"
+		fi
+	done
+	if [ -s "$new/nginx_http" ] && [ -z "$reason" ] \
+		&& { [ -e "$dir/error" ] || ! cmp -s "$new/nginx_http" "$dir/nginx_http"; }; then
+		reason='the nginx http level of the backup is not the one in use on this server'
+	fi
+
+	mkdir -p -m 700 "$dir"
+	for field in $DIRECTIVES_FIELDS; do
+		cat "$new/$field" > "$dir/$field"
+	done
+	if [ -n "$reason" ]; then
+		deactivate_web_directives "$reason"
+	else
+		rm -f "$dir/error"
+		link_web_directives
+	fi
+	remove_empty_directives
+	exec 9>&-
+	verify_web_directives
+)

@@ -64,7 +64,7 @@ directives_lock
 get_domain_values 'web'
 
 # Deleting the directives that are not used without the proxy
-PROXY='' delete_unused_directives
+delete_web_directives "$(PROXY='' directives_fields)"
 
 del_web_config "$PROXY_SYSTEM" "$PROXY.tpl"
 

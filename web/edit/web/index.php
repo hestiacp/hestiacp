@@ -1882,11 +1882,7 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 	}
 	if ($v_directives_changed && empty($_SESSION["error_msg"])) {
 		$command =
-			HESTIA_CMD .
-			"v-change-web-domain-directives " .
-			$user .
-			" " .
-			quoteshellarg($v_domain);
+			HESTIA_CMD . "v-change-web-domain-directives " . $user . " " . quoteshellarg($v_domain);
 		$tmpfiles = [];
 		foreach (["NGINX_HTTP", "NGINX_SERVER", "APACHE"] as $field) {
 			$tmpfile = "";

@@ -246,12 +246,11 @@ mysql_dump() {
 		$mysqldmp --defaults-extra-file=$mycnf --single-transaction --routines --events -r $1 $2 2> $err
 		if [ '0' -ne "$?" ]; then
 			rm -rf $tmpdir
-			if [ "$notify" != 'no' ]; then
-				email=$(grep CONTACT "$HESTIA/data/users/$ROOT_USER/user.conf" | cut -f 2 -d \')
-				subj="MySQL error on $(hostname)"
-				echo -e "Can't dump database $database\n$(cat $err)" \
-					| $SENDMAIL -s "$subj" $email
-			fi
+			# Always notify on failure
+			email=$(grep CONTACT "$HESTIA/data/users/$ROOT_USER/user.conf" | cut -f 2 -d \')
+			subj="MySQL error on $(hostname)"
+			echo -e "Can't dump database $database\n$(cat $err)" \
+				| $SENDMAIL -s "$subj" $email
 			echo "Error: dump $database failed"
 			log_event "$E_DB" "$ARGUMENTS"
 			exit "$E_DB"
@@ -297,12 +296,11 @@ psql_dump() {
 	pg_dump -h $HOST -U $USER -p $PORT -c --inserts -O -x -f $1 $2 2> /tmp/e.psql
 	if [ '0' -ne "$?" ]; then
 		rm -rf $tmpdir
-		if [ "$notify" != 'no' ]; then
-			email=$(grep CONTACT "$HESTIA/data/users/$ROOT_USER/user.conf" | cut -f 2 -d \')
-			subj="PostgreSQL error on $(hostname)"
-			echo -e "Can't dump database $database\n$(cat /tmp/e.psql)" \
-				| $SENDMAIL -s "$subj" $email
-		fi
+		# Always notify on failure
+		email=$(grep CONTACT "$HESTIA/data/users/$ROOT_USER/user.conf" | cut -f 2 -d \')
+		subj="PostgreSQL error on $(hostname)"
+		echo -e "Can't dump database $database\n$(cat /tmp/e.psql)" \
+			| $SENDMAIL -s "$subj" $email
 		echo "Error: dump $database failed"
 		log_event "$E_DB" "$ARGUMENTS"
 		exit "$E_DB"

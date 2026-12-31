@@ -668,7 +668,8 @@ rebuild_mail_domain_conf() {
 		DKIM_SELECTOR='mail'
 	fi
 	if [[ "$domain" = *[![:ascii:]]* ]]; then
-		domain_idn=$(idn2 --quiet $domain)
+		# idn2 fails when the locale is not UTF-8
+		domain_idn=$(LC_ALL=C.UTF-8 idn2 --quiet $domain)
 	else
 		domain_idn=$domain
 	fi

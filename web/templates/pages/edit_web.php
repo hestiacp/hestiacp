@@ -31,7 +31,7 @@
 			"sslEnabled" => $v_ssl == "yes",
 			"letsEncryptEnabled" => $v_letsencrypt == "yes" || $v_letsencrypt == "on",
 			"showCertificates" => !($v_letsencrypt == "yes" || $v_letsencrypt == "on"),
-			"showAdvanced" => false,
+			"showAdvanced" => $v_directives_changed || !empty($v_directives_error),
 			"nginxCacheEnabled" => $v_nginx_cache == "yes",
 			"proxySupportEnabled" => !empty($v_proxy),
 			"customDocumentRootEnabled" => !empty($v_custom_doc_root),
@@ -406,6 +406,54 @@
 							</div>
 						</div>
 					<?php } ?>
+				<?php } ?>
+				<?php if (!empty($v_directives)) { ?>
+					<div class="u-mt20 u-mb20">
+						<h2 class="u-mb10"><?= tohtml( _("Additional directives")) ?></h2>
+						<p class="hint u-mb10">
+							<?= tohtml( _("They are added to the configuration of this domain with every template. They are only applied if the web server accepts all of them.")) ?>
+						</p>
+						<?php if (!empty($v_directives_error)) { ?>
+							<div class="alert alert-danger u-mb10" role="alert">
+								<i class="fas fa-exclamation"></i>
+								<div>
+									<p><?= tohtml( _("The web server does not use these directives:")) ?></p>
+									<p><?= tohtml($v_directives_error) ?></p>
+								</div>
+							</div>
+							<div class="form-check u-mb10">
+								<input class="form-check-input" type="checkbox" name="v_directives_activate" id="v_directives_activate" <?php if (!empty($_POST["v_directives_activate"])) echo 'checked'; ?>>
+								<label for="v_directives_activate">
+									<?= tohtml( _("I have reviewed them, activate them when I save")) ?>
+								</label>
+							</div>
+						<?php } ?>
+						<?php if (isset($v_directives["NGINX_HTTP"])) { ?>
+							<div class="u-mb10">
+								<label for="v_directives_nginx_http" class="form-label">
+									<?= tohtml( _("Outside of the server block")) ?> <span class="optional">NGINX http</span>
+								</label>
+								<textarea class="form-control u-min-height100 u-console" name="v_directives[NGINX_HTTP]" id="v_directives_nginx_http" spellcheck="false" placeholder="map $uri $example_com_redirect { }"><?= tohtml("\n" . $v_directives["NGINX_HTTP"]) ?></textarea>
+								<small class="hint">
+									<?= tohtml( _("Warning: these directives (map, limit_req_zone, upstream) are shared by all domains of the server. Names of variables and zones must be unique, include the name of the domain.")) ?>
+								</small>
+							</div>
+							<div class="u-mb10">
+								<label for="v_directives_nginx_server" class="form-label">
+									<?= tohtml( _("Inside of the server block, for HTTP and HTTPS")) ?> <span class="optional">NGINX server</span>
+								</label>
+								<textarea class="form-control u-min-height100 u-console" name="v_directives[NGINX_SERVER]" id="v_directives_nginx_server" spellcheck="false" placeholder="location /private { deny all; }"><?= tohtml("\n" . $v_directives["NGINX_SERVER"]) ?></textarea>
+							</div>
+						<?php } ?>
+						<?php if (isset($v_directives["APACHE"])) { ?>
+							<div class="u-mb10">
+								<label for="v_directives_apache" class="form-label">
+									<?= tohtml( _("Inside of the VirtualHost, for HTTP and HTTPS")) ?> <span class="optional">APACHE</span>
+								</label>
+								<textarea class="form-control u-min-height100 u-console" name="v_directives[APACHE]" id="v_directives_apache" spellcheck="false" placeholder="Header set X-Example 1"><?= tohtml("\n" . $v_directives["APACHE"]) ?></textarea>
+							</div>
+						<?php } ?>
+					</div>
 				<?php } ?>
 				<div class="form-check u-mb10">
 					<input x-model="customDocumentRootEnabled" class="form-check-input" type="checkbox" name="v_custom_doc_root_check" id="v_custom_doc_root_check">

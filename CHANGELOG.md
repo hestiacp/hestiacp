@@ -7,6 +7,7 @@ All notable changes to this project will be documented in this file.
 ### Security
 
 - Disable APCu by default for PHP-FPM, in `99-hestia-opcache-isolation.ini`. This is the same problem that was fixed for OPcache in 1.10.11: all pools of one PHP version share the APCu cache, and APCu does not check permissions, so every user could read and change what other users' sites and phpMyAdmin, phpPgAdmin and webmail stored there. To use APCu for a site anyway, add `php_admin_flag[apc.enabled] = on` to its pool configuration. Sites of the same PHP version that enable it share their cache with each other
+- Use the whole password for HTTP auth users. Only the first 8 characters were checked, and a password with a space was cut at the first space. New passwords are hashed with SHA-512. Existing passwords don't change until they are set again #6222
 
 ### Features
 
@@ -15,6 +16,7 @@ All notable changes to this project will be documented in this file.
 ### Changes
 
 - Use ECDSA P-384 (`ecdsa-384`) as the recommended and default key type for new Let's Encrypt and self-signed certificates, instead of ECDSA P-256. Existing certificates keep their key type when they are renewed or reissued
+- Prefer public over private IP addresses as default for new domains, and for mail domains without a web domain when they are rebuilt, as this upgrade does. Private addresses without a NAT address are now listed last, and only used when there is no other address. Dedicated addresses of the user still come before shared ones #6218
 
 ### Bug fixes
 
@@ -34,6 +36,14 @@ All notable changes to this project will be documented in this file.
 - Set mode 440 on `/etc/sudoers.d/hestiaweb` when upgrading. The 1.9.0 upgrade could leave it at 0644, so `visudo -c` reported bad permissions
 - Send mail forwarded by mail accounts and catchalls through the SMTP relay. It was always delivered directly, even with a global or per-domain relay. The relay of the domain that forwards the mail is used, and on Exim 4.95 or newer the envelope sender is rewritten (SRS) as for direct delivery. The upgrade updates existing Exim configurations, unless these parts were customized #6107
 - Log the missing names in the activity log. The HTTP auth user, the removed backup host and the domains restored with restic were left blank, changing DNSSEC was logged as a new SOA expiration date, and a full restic restore was logged as a restored mail domain
+- Queue scheduled service restarts, also when automatic scheduling (`SCHEDULED_RESTART`) is disabled, and accept the `now` mode that the queue uses. A queued restart that fails sends one email and is no longer retried on every run of the queue #6060
+- Test a new service configuration before the service is restarted in `v-change-sys-service-config`. When the test or the restart fails, the previous configuration is put back and the service keeps running or is started again #6228
+- Restart ClamAV when its configuration is saved. The restart used the wrong service name #6229
+- Restart the web server and keep the autoreply messages when a domain is moved to another user. `v-rebuild-web-domains` now restarts the web server unless told not to, and `v-rebuild-mail-domains` accepts a restart argument #6224
+- Remove the queued backup and restore jobs of a deleted user. A queued restore created the user again #6226
+- Delete the autoreply message and the list of senders that got one together with the mail account or domain #6219
+- Report a failed WordPress or ClassicPress quick install instead of a success, and check the required fields in the quick installers before installing #6230
+- Write the logs of suspended web domains to the same folder as their other logs when nginx runs in front of Apache2. They were kept after the domain was deleted. The upgrade removes the old logs #6209
 
 ## [1.10.11] - Service Release
 

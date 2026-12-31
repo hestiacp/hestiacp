@@ -231,6 +231,11 @@ function mail_domain_account_files() {
     done
 }
 
+# Print the names of the links in the Exim configuration to a mail domain
+function mail_domain_links() {
+    find /etc/exim4/domains -maxdepth 1 -lname "$HOMEDIR/$1/conf/mail/$2" -printf '%f\n'
+}
+
 function validate_mail_domain_offline() {
     local domain=$1
     local system
@@ -240,6 +245,11 @@ function validate_mail_domain_offline() {
         assert_link_not_exist "/etc/$system/conf.d/domains/$WEBMAIL_ALIAS.$domain.conf"
         assert_link_not_exist "/etc/$system/conf.d/domains/$WEBMAIL_ALIAS.$domain.ssl.conf"
     done
+}
+
+# Print the zone file of a DNS domain without its serial number
+function dns_zone_file() {
+    sed -E '/^ +[0-9]{10}$/d' "$HOMEDIR/$1/conf/dns/$2.db"
 }
 
 function validate_webmail_domain() {
@@ -3284,6 +3294,89 @@ function delete_http3_firewall_rules() {
     refute_output
 }
 
+@test "DNS: Rebuild suspended domain keeps its records" {
+    [ -z "$DNS_SYSTEM" ] && skip
+
+    run v-add-dns-domain $user "rebuild-$domain" 198.18.0.125
+    assert_success
+    refute_output
+    local zone="$HOMEDIR/$user/conf/dns/rebuild-$domain.db"
+    local before="$(dns_zone_file $user "rebuild-$domain")"
+    local serial=$(grep -E '^ +[0-9]{10}$' "$zone")
+
+    run v-suspend-dns-domain $user "rebuild-$domain"
+    assert_success
+    run v-rebuild-dns-domains $user
+    assert_success
+    run grep -F "/dns/rebuild-$domain.db" /etc/bind/named.conf
+    assert_failure
+
+    run v-unsuspend-dns-domain $user "rebuild-$domain"
+    assert_success
+    refute_output
+    assert_file_contains /etc/bind/named.conf "/dns/rebuild-$domain.db"
+
+    assert_equal "$(dns_zone_file $user "rebuild-$domain")" "$before"
+    assert [ $(grep -E '^ +[0-9]{10}$' "$zone") -gt $serial ]
+    if command -v named-checkzone > /dev/null; then
+        run named-checkzone -i local "rebuild-$domain" "$zone"
+        assert_success
+    fi
+}
+
+@test "DNS: Rebuild domain only leaves out a suspended record" {
+    [ -z "$DNS_SYSTEM" ] && skip
+
+    local before="$(dns_zone_file $user "rebuild-$domain")"
+    # The last record, its flag must not be taken for the one of the domain
+    local id=$(tail -n1 "$HESTIA/data/users/$user/dns/rebuild-$domain.conf" | cut -d "'" -f 2)
+
+    run v-suspend-dns-record $user "rebuild-$domain" "$id"
+    assert_success
+    run v-rebuild-dns-domain $user "rebuild-$domain"
+    assert_success
+
+    assert_file_contains /etc/bind/named.conf "/dns/rebuild-$domain.db"
+    assert_equal "$(dns_zone_file $user "rebuild-$domain")" "$(echo "$before" | head -n -1)"
+}
+
+@test "DNS: Rebuild and unsuspend IDN domain without a UTF-8 locale" {
+    [ -z "$DNS_SYSTEM" ] && skip
+
+    run v-add-dns-domain $user bløst.рф 198.18.0.125
+    assert_success
+    local before="$(dns_zone_file $user bløst.рф)"
+
+    run env LC_ALL=C v-rebuild-dns-domains $user
+    assert_success
+    assert_file_contains /etc/bind/named.conf 'zone "xn--blst-hra.xn--p1ai" '
+    assert_equal "$(dns_zone_file $user bløst.рф)" "$before"
+
+    run env LC_ALL=C v-suspend-dns-domain $user bløst.рф
+    assert_success
+    run grep -F "/dns/bløst.рф.db" /etc/bind/named.conf
+    assert_failure
+
+    run env LC_ALL=C v-unsuspend-dns-domain $user bløst.рф
+    assert_success
+    assert_file_contains /etc/bind/named.conf 'zone "xn--blst-hra.xn--p1ai" '
+    assert_equal "$(dns_zone_file $user bløst.рф)" "$before"
+    run grep -F 'zone ""' /etc/bind/named.conf
+    assert_failure
+}
+
+@test "DNS: Delete rebuilt domains" {
+    [ -z "$DNS_SYSTEM" ] && skip
+
+    run v-delete-dns-domain $user "rebuild-$domain"
+    assert_success
+    refute_output
+
+    run v-delete-dns-domain $user bløst.рф
+    assert_success
+    refute_output
+}
+
 @test "DNS: Rebuild" {
     run v-rebuild-dns-domains $user
     assert_success
@@ -3869,6 +3962,18 @@ function delete_http3_firewall_rules() {
     validate_mail_account_path $user bløst.рф xn--blst-hra.xn--p1ai test
 }
 
+@test "MAIL: SMTP relay of IDN domain" {
+    run v-add-mail-domain-smtp-relay $user bløst.рф relay.example.com relayuser "$userpass2" 587
+    assert_success
+    refute_output
+    assert_file_contains /etc/exim4/domains/xn--blst-hra.xn--p1ai/smtp_relay.conf "^host:relay.example.com$"
+
+    run v-delete-mail-domain-smtp-relay $user bløst.рф
+    assert_success
+    refute_output
+    assert_file_not_exist /etc/exim4/domains/xn--blst-hra.xn--p1ai/smtp_relay.conf
+}
+
 @test "MAIL: Rebuild IDN domain keeps punycode mailbox path" {
     run v-rebuild-mail-domain $user bløst.рф
     assert_success
@@ -3877,10 +3982,67 @@ function delete_http3_firewall_rules() {
     validate_mail_account_path $user bløst.рф xn--blst-hra.xn--p1ai test
 }
 
+@test "MAIL: Suspend and unsuspend IDN domain" {
+    assert_equal "$(mail_domain_links $user bløst.рф)" "xn--blst-hra.xn--p1ai"
+
+    run v-suspend-mail-domain $user bløst.рф
+    assert_success
+    assert_equal "$(mail_domain_links $user bløst.рф)" ""
+
+    run v-unsuspend-mail-domain $user bløst.рф
+    assert_success
+    assert_equal "$(mail_domain_links $user bløst.рф)" "xn--blst-hra.xn--p1ai"
+    # A link to a folder that already exists would be followed
+    run find "$HOMEDIR/$user/conf/mail/bløst.рф" -type l
+    refute_output
+}
+
+@test "MAIL: Rebuild suspended IDN domain" {
+    run v-suspend-mail-domain $user bløst.рф
+    assert_success
+    run v-rebuild-mail-domain $user bløst.рф
+    assert_success
+    assert_equal "$(mail_domain_links $user bløst.рф)" ""
+
+    run v-unsuspend-mail-domain $user bløst.рф
+    assert_success
+    assert_equal "$(mail_domain_links $user bløst.рф)" "xn--blst-hra.xn--p1ai"
+}
+
+@test "MAIL: Suspend, unsuspend and rebuild IDN domain without a UTF-8 locale" {
+    run env LC_ALL=C v-suspend-mail-domain $user bløst.рф
+    assert_success
+    assert_equal "$(mail_domain_links $user bløst.рф)" ""
+
+    run env LC_ALL=C v-unsuspend-mail-domain $user bløst.рф
+    assert_success
+    assert_equal "$(mail_domain_links $user bløst.рф)" "xn--blst-hra.xn--p1ai"
+
+    run env LC_ALL=C v-rebuild-mail-domain $user bløst.рф
+    assert_success
+    assert_equal "$(mail_domain_links $user bløst.рф)" "xn--blst-hra.xn--p1ai"
+}
+
+@test "MAIL: Suspend and unsuspend IDN domain removes a link with the UTF-8 name" {
+    ln -sfn "$HOMEDIR/$user/conf/mail/bløst.рф" /etc/exim4/domains/bløst.рф
+    run v-suspend-mail-domain $user bløst.рф
+    assert_success
+    assert_equal "$(mail_domain_links $user bløst.рф)" ""
+
+    ln -sfn "$HOMEDIR/$user/conf/mail/bløst.рф" /etc/exim4/domains/bløst.рф
+    run v-unsuspend-mail-domain $user bløst.рф
+    assert_success
+    assert_equal "$(mail_domain_links $user bløst.рф)" "xn--blst-hra.xn--p1ai"
+}
+
 @test "MAIL: Delete IDN domain bløst.рф" {
+    # Left behind by older versions
+    ln -sfn "$HOMEDIR/$user/conf/mail/bløst.рф" /etc/exim4/domains/bløst.рф
+
     run v-delete-mail-domain $user bløst.рф
     assert_success
     refute_output
+    assert_equal "$(mail_domain_links $user bløst.рф)" ""
 }
 
 @test "MAIL: Delete domain removes its webmail logs" {

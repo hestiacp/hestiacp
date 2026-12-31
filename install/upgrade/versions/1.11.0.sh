@@ -147,6 +147,38 @@ if [ -n "$MAIL_SYSTEM" ]; then
 	done
 fi
 
+# Suspending a mail domain with a non-ASCII name kept it online: Exim and Dovecot use the
+# link with the punycode name, but only one with the UTF-8 name was removed, and added
+# when unsuspending. Fix the links here, as suspended users are not rebuilt below.
+if [ -d "/etc/$MAIL_SYSTEM/domains" ]; then
+	for idn_link in "/etc/$MAIL_SYSTEM/domains"/*; do
+		idn_domain="${idn_link##*/}"
+		if [[ "$idn_domain" = *[![:ascii:]]* ]] && [[ "$(readlink "$idn_link")" = "$HOMEDIR"/*/conf/mail/"$idn_domain" ]]; then
+			rm -f "$idn_link"
+		fi
+	done
+	for idn_conf in "$HESTIA"/data/users/*/mail.conf; do
+		[ -f "$idn_conf" ] || continue
+		idn_user="$(basename "${idn_conf%/*}")"
+		while IFS= read -r idn_line; do
+			idn_domain="$(cut -f 2 -d \' <<< "$idn_line")"
+			[[ "$idn_domain" = *[![:ascii:]]* ]] || continue
+			idn_name="$(LC_ALL=C.UTF-8 idn2 --quiet "$idn_domain")"
+			[ -n "$idn_name" ] || continue
+			idn_link="/etc/$MAIL_SYSTEM/domains/$idn_name"
+			idn_target="$HOMEDIR/$idn_user/conf/mail/$idn_domain"
+			if [[ "$idn_line" = *" SUSPENDED='yes'"* ]]; then
+				if [ "$(readlink "$idn_link")" = "$idn_target" ]; then
+					rm -f "$idn_link"
+				fi
+			elif [ -d "$idn_target" ] && [ ! -e "$idn_link" ] && [ ! -L "$idn_link" ]; then
+				ln -s "$idn_target" "$idn_link"
+			fi
+		done < "$idn_conf"
+	done
+	unset idn_link idn_domain idn_conf idn_user idn_line idn_name idn_target
+fi
+
 # The 1.9.0 upgrade copied the sudoers file of hestiaweb without setting its mode,
 # so upgraded servers could keep 0644 and "visudo -c" reports bad permissions.
 if [ -f /etc/sudoers.d/hestiaweb ]; then
@@ -163,6 +195,15 @@ if [ "$WEB_BACKEND" = "php-fpm" ]; then
 		cp -f "$HESTIA_INSTALL_DIR/php-fpm/www.conf" "$www_conf"
 	done
 	unset www_conf
+
+	# Update the OPcache isolation settings, which now also disable APCu: its memory
+	# is shared by all pools of one PHP version
+	for php_fpm_dir in /etc/php/*/fpm; do
+		[ -d "$php_fpm_dir/conf.d" ] || continue
+		cp -f "$HESTIA_INSTALL_DIR/php-fpm/99-hestia-opcache-isolation.ini" \
+			"$php_fpm_dir/conf.d/99-hestia-opcache-isolation.ini"
+	done
+	unset php_fpm_dir
 fi
 
 # The legacy API (admin user/password and keys from v-generate-api-key) has been

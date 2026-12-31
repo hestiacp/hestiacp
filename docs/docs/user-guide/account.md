@@ -24,6 +24,10 @@ If you want to generate a secure password, you can use [1Password’s generator]
 
 Each backup code can be used once instead of the 6-digit code on the login page, in case you lose access to your authenticator. To disable 2FA without your authenticator, click **Lost your device?** on the login page and enter your password and one of your backup codes.
 
+To replace your backup codes, check the box labeled **Generate new backup codes when saving** and save. The old codes stop working. If you enabled 2FA before Hestia 1.11, you have no backup codes yet: generate them this way. The old **Account Recovery Code** no longer works.
+
+If you have neither your authenticator nor a backup code, an administrator can disable 2FA for your account in the panel or with `v-delete-user-2fa`.
+
 ::: details Need a 2FA app?
 If you do not have an authenticator app, here are a couple of recommendations.
 

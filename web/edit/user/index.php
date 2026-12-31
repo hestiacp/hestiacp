@@ -26,12 +26,11 @@ $v_username = $user;
 $is_own_account = $v_username === $_SESSION["user"];
 
 // AJAX: generate a pending 2FA secret without a full page reload, so the
-// QR code can appear as soon as the checkbox is ticked. Follows the same
-// pattern as /list/notifications/ (manual token check, no verify_csrf()
-// redirect, since a fetch() call needs a clean JSON response either way).
+// QR code can appear as soon as the checkbox is ticked. verify_csrf() must not
+// redirect here, since a fetch() call needs a JSON response either way.
 if (($_REQUEST["ajax"] ?? null) == 1 && ($_REQUEST["twofa_action"] ?? null) === "generate") {
 	header("Content-Type: application/json");
-	if (!$is_own_account || ($_REQUEST["token"] ?? null) !== ($_SESSION["token"] ?? null)) {
+	if (!$is_own_account || $read_only === true || !verify_csrf($_REQUEST, true)) {
 		http_response_code(403);
 		echo json_encode(["success" => false, "error" => _("Invalid request.")]);
 		exit();
@@ -296,6 +295,11 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 				$v_twofa = $data[$v_username]["TWOFA"];
 				$v_twofa_backup_count = $data[$v_username]["TWOFA_BACKUP_COUNT"] ?? 0;
 				$v_twofa_device_name = $data[$v_username]["TWOFA_DEVICE_NAME"] ?? "";
+			} elseif ($return_var != 9 && preg_match('/^[0-9]{6}$/', $_POST["v_twofa_confirm"])) {
+				// Not a wrong code (9 = E_PASSWORD), for example an invalid device
+				// name: show the reason and don't count it as a failed attempt
+				check_return_code($return_var, $output);
+				unset($output);
 			} else {
 				unset($output);
 				sleep(2);
@@ -333,6 +337,24 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 		} elseif (empty($_POST["v_twofa"]) && empty($v_twofa) && !empty($_SESSION["twofa_setup"])) {
 			// Step 3: setup was cancelled before confirmation
 			unset($_SESSION["twofa_setup"]);
+		} elseif (
+			!empty($_POST["v_twofa"]) &&
+			!empty($v_twofa) &&
+			!empty($_POST["v_twofa_new_codes"])
+		) {
+			// Replace the backup codes. Accounts that enabled 2FA before backup
+			// codes existed get their first set this way.
+			exec(
+				HESTIA_CMD . "v-add-user-2fa-backup-codes " . quoteshellarg($v_username),
+				$output,
+				$return_var,
+			);
+			check_return_code($return_var, $output);
+			if ($return_var == 0) {
+				$_SESSION["twofa_backup_codes"] = $output;
+				$v_twofa_backup_count = count($output);
+			}
+			unset($output);
 		}
 	}
 

@@ -232,6 +232,25 @@ if [ -n "$weak_hash_users" ]; then
 fi
 unset weak_hash_user weak_hash_users
 
+# Two-factor authentication now has single-use backup codes, and /reset2fa/ no longer
+# accepts the "Account Recovery Code" (the 2FA secret). Users who already use 2FA have no
+# backup codes yet, so tell them to generate some.
+twofa_topic='Generate your two-factor authentication backup codes'
+twofa_users=''
+for twofa_user in $("$BIN/v-list-users" list); do
+	twofa_conf="$HESTIA/data/users/$twofa_user/user.conf"
+	grep -qs "^TWOFA='[^']" "$twofa_conf" || continue
+	grep -q "^TWOFA_BACKUP='[^']" "$twofa_conf" && continue
+	twofa_users="$twofa_users $twofa_user"
+	grep -qsF "TOPIC='$twofa_topic'" "$HESTIA/data/users/$twofa_user/notifications.conf" && continue
+	"$BIN/v-add-user-notification" "$twofa_user" "$twofa_topic" '<p>Two-factor authentication stays active, but your old Account Recovery Code no longer works.</p><p>Open your account settings and generate backup codes, so you can still log in if you lose your authenticator.</p>'
+done
+if [ -n "$twofa_users" ]; then
+	echo "[ ! ] Users with two-factor authentication but without backup codes:$twofa_users"
+	add_upgrade_message "Two-factor authentication: the old Account Recovery Code no longer works. These users should generate backup codes in their account settings:$twofa_users\n\nIf a user loses the authenticator before that, run 'v-delete-user-2fa USER'."
+fi
+unset twofa_topic twofa_users twofa_user twofa_conf
+
 # Web domain applications (Node.js, Python): packages have a new limit, WEB_APPS.
 # Existing packages and users start with 0, so no user gets the feature before the
 # administrator allows it.

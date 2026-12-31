@@ -70,17 +70,7 @@ if [ "${twofa_data[0]}" != "$twofa_secret" ] || [[ "$qrcode" != data:image/* ]];
 fi
 
 # Generate single-use backup codes
-backup_codes=()
-while [ "${#backup_codes[@]}" -lt 10 ]; do
-	code=$(generate_password 'A-Z0-9' 10)
-	if [ "${#code}" -eq 10 ]; then
-		backup_codes+=("$code")
-	fi
-done
-backup_list=$(
-	IFS=,
-	echo "${backup_codes[*]}"
-)
+backup_list=$(generate_twofa_backup_codes)
 
 # Save the secret and backup codes in user config
 update_user_value "$user" '$TWOFA' "$twofa_secret"
@@ -98,6 +88,6 @@ fi
 $BIN/v-log-action "system" "Warning" "System" "Two-factor authentication enabled (User: $user)."
 $BIN/v-log-action "$user" "Warning" "System" "Two-factor authentication enabled."
 
-printf '%s\n' "${backup_codes[@]}"
+tr ',' '\n' <<< "$backup_list"
 
 exit

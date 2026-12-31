@@ -1,0 +1,71 @@
+#!/bin/bash
+# info: generate new 2fa backup codes for a user
+# options: USER
+#
+# example: v-add-user-2fa-backup-codes admin
+#
+# This function generates and prints a new set of single-use 2FA backup codes.
+# Codes that were generated before stop working. 2FA must already be enabled.
+
+#----------------------------------------------------------#
+#                Variables & Functions                     #
+#----------------------------------------------------------#
+
+# Argument definition
+user=$1
+
+# Includes
+# shellcheck source=/etc/hestiacp/hestia.conf
+source /etc/hestiacp/hestia.conf
+# shellcheck source=/usr/local/hestia/func/main.sh
+source $HESTIA/func/main.sh
+# load config file
+source_conf "$HESTIA/conf/hestia.conf"
+
+#----------------------------------------------------------#
+#                    Verifications                         #
+#----------------------------------------------------------#
+
+check_args '1' "$#" 'USER'
+is_format_valid 'user' 'system'
+is_object_valid 'user' 'USER' "$user"
+
+# Perform verification if read-only mode is enabled
+check_hestia_demo_mode
+
+#----------------------------------------------------------#
+#                       Action                             #
+#----------------------------------------------------------#
+
+# Same lock as v-check-user-2fa-backup-code, so a login that uses an old code
+# at the same time can't write the old list back
+exec 200> "$USER_DATA/twofa.lock"
+if ! flock -x -w 5 200; then
+	echo "Error: could not acquire lock on 2FA data, try again"
+	exit "$E_LA"
+fi
+
+# Reading user values
+source $USER_DATA/user.conf
+
+# Check if 2FA is enabled
+if [ -z "$TWOFA" ]; then
+	echo "Error: two-factor authentication is not enabled"
+	exit "$E_NOTEXIST"
+fi
+
+backup_list=$(generate_twofa_backup_codes)
+update_user_value "$user" '$TWOFA_BACKUP' "$backup_list"
+
+#----------------------------------------------------------#
+#                       Hestia                             #
+#----------------------------------------------------------#
+
+# Logging
+$BIN/v-log-action "system" "Warning" "System" "New two-factor backup codes generated (User: $user)."
+$BIN/v-log-action "$user" "Warning" "System" "New two-factor backup codes generated."
+log_event "$OK" "$ARGUMENTS"
+
+tr ',' '\n' <<< "$backup_list"
+
+exit

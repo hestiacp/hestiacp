@@ -2100,6 +2100,19 @@ is_dir_path_format_valid() {
 	fi
 }
 
+# Generate ten single-use 2FA backup codes, comma separated as stored in user.conf
+generate_twofa_backup_codes() {
+	local code codes=()
+	while [ "${#codes[@]}" -lt 10 ]; do
+		code=$(generate_password 'A-Z0-9' 10)
+		if [ "${#code}" -eq 10 ]; then
+			codes+=("$code")
+		fi
+	done
+	local IFS=,
+	echo "${codes[*]}"
+}
+
 # Base32 TOTP secret (RFC 4648 alphabet, no padding)
 is_twofa_secret_format_valid() {
 	if ! [[ "$1" =~ ^[A-Z2-7]{16,64}$ ]]; then

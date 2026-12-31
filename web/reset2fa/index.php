@@ -14,6 +14,7 @@ if (isset($_SESSION["user"])) {
 
 // Check CSRF token. Don't use the default redirect to /login/: it hides the
 // reason from the user (e.g. page opened in a new browser / expired session)
+$success = false;
 $csrf_valid = true;
 if (!empty($_POST) && !verify_csrf($_POST, true)) {
 	$csrf_valid = false;

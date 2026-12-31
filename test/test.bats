@@ -1040,6 +1040,77 @@ EOF
   refute_output
 }
 
+# Current TOTP token for a 2FA secret
+function twofa_token() {
+  $HESTIA_PHP -r 'require $argv[1]; $qr = new RobThree\Auth\Providers\Qr\BaconQrCodeProvider(format: "svg"); echo (new RobThree\Auth\TwoFactorAuth($qr))->getCode($argv[2]);' "$HESTIA/web/inc/vendor/autoload.php" "$1"
+}
+
+@test "User: Enable 2FA" {
+  run v-generate-user-2fa-secret $user
+  assert_success
+  secret=$(jq -r '.SECRET' <<< "$output")
+  [[ "$secret" =~ ^[A-Z2-7]{16,}$ ]]
+  [[ "$(jq -r '.QRCODE' <<< "$output")" == data:image/* ]]
+  # Generating a secret does not enable 2FA
+  run get_user_value '$TWOFA'
+  refute_output
+
+  token=$(twofa_token "$secret")
+  wrong=$(printf '%06d' $(((10#$token + 500000) % 1000000)))
+  run v-add-user-2fa $user "$secret" "$wrong"
+  assert_failure $E_PASSWORD
+  run v-add-user-2fa $user "$secret" "$token" "it's"
+  assert_failure $E_INVALID
+  run grep "^TWOFA='$secret'" $HESTIA/data/users/$user/user.conf
+  assert_failure
+
+  run v-add-user-2fa $user "$secret" "$(twofa_token "$secret")" "My Phone"
+  assert_success
+  assert_equal "${#lines[@]}" 10
+  run v-check-user-2fa $user "$(twofa_token "$secret")"
+  assert_success
+  run v-add-user-2fa $user "$secret" "$(twofa_token "$secret")"
+  assert_failure $E_EXISTS
+}
+
+@test "User: 2FA backup codes" {
+  # Accounts that enabled 2FA before 1.11.0 don't have the key
+  sed -i "/^TWOFA_BACKUP=/d" $HESTIA/data/users/$user/user.conf
+  run v-check-user-2fa-backup-code $user ABCDEFGH12
+  assert_failure $E_NOTEXIST
+
+  old_code=$(v-add-user-2fa-backup-codes $user | head -n1)
+  run v-add-user-2fa-backup-codes $user
+  assert_success
+  assert_equal "${#lines[@]}" 10
+  code="${lines[9]}"
+
+  run v-check-user-2fa-backup-code $user "$old_code"
+  assert_failure $E_PASSWORD
+  run v-check-user-2fa-backup-code $user "$code"
+  assert_success
+  assert_output "9"
+  # Every code works only once
+  run v-check-user-2fa-backup-code $user "$code"
+  assert_failure $E_PASSWORD
+
+  # The codes are not listed, only how many are left
+  run v-list-user $user json
+  assert_success
+  assert_output --partial '"TWOFA_BACKUP_COUNT": "9"'
+  assert_output --partial '"TWOFA_DEVICE_NAME": "My Phone"'
+  refute_output --partial "$(cut -d "'" -f 2 <<< "$(grep '^TWOFA_BACKUP=' $HESTIA/data/users/$user/user.conf)")"
+}
+
+@test "User: Disable 2FA" {
+  run v-delete-user-2fa $user
+  assert_success
+  run grep -E "^(TWOFA|QRCODE|TWOFA_BACKUP|TWOFA_DEVICE_NAME)='.+'" $HESTIA/data/users/$user/user.conf
+  assert_failure
+  run v-add-user-2fa-backup-codes $user
+  assert_failure $E_NOTEXIST
+}
+
 @test "User: Get User salt ipv4" {
   run v-get-user-salt $user 192.168.2.10
   assert_success

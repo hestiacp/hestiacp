@@ -170,9 +170,15 @@
 							<?php if ((int) $v_twofa_backup_count === 0) { ?>
 								<div class="inline-alert inline-alert-warning u-mb10" role="alert">
 									<i class="fas fa-triangle-exclamation"></i>
-									<p><?= tohtml( _("You have no backup codes left. If you lose access to your authenticator app, an administrator will need to disable two-factor authentication for you.")) ?></p>
+									<p><?= tohtml( _("You have no backup codes. If you lose access to your authenticator app, only an administrator can restore your access. Generate new backup codes below.")) ?></p>
 								</div>
 							<?php } ?>
+							<div class="form-check">
+								<input class="form-check-input" type="checkbox" name="v_twofa_new_codes" id="v_twofa_new_codes">
+								<label for="v_twofa_new_codes">
+									<?= tohtml( _("Generate new backup codes when saving (old codes stop working)")) ?>
+								</label>
+							</div>
 						<?php } ?>
 					<?php } ?>
 				</div>

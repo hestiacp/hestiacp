@@ -982,6 +982,23 @@ user's authenticator app is correctly configured before 2FA is enabled.
 DEVICE_NAME is an optional free-text label shown back to the user later.
 On success, a new set of single-use backup codes is generated and printed.
 
+## v-add-user-2fa-backup-codes
+
+[Source](https://github.com/hestiacp/hestiacp/blob/release/bin/v-add-user-2fa-backup-codes)
+
+generate new 2fa backup codes for a user
+
+**Options**: `USER`
+
+**Examples**:
+
+```bash
+v-add-user-2fa-backup-codes admin
+```
+
+This function generates and prints a new set of single-use 2FA backup codes.
+Codes that were generated before stop working. 2FA must already be enabled.
+
 ## v-add-user-composer
 
 [Source](https://github.com/hestiacp/hestiacp/blob/release/bin/v-add-user-composer)

@@ -435,7 +435,7 @@
 								</label>
 								<textarea class="form-control u-min-height100 u-console" name="v_directives[NGINX_HTTP]" id="v_directives_nginx_http" spellcheck="false" placeholder="map $uri $example_com_redirect { }"><?= tohtml("\n" . $v_directives["NGINX_HTTP"]) ?></textarea>
 								<small class="hint">
-									<?= tohtml( _("Warning: these directives (map, limit_req_zone, upstream) are shared by all domains of the server. Names of variables and zones must be unique, include the name of the domain.")) ?>
+									<?= tohtml( _("Warning: these directives are loaded for the whole server. Only define maps, zones and upstreams here, and include the name of the domain in their names. Other directives, like add_header, would affect all domains.")) ?>
 								</small>
 							</div>
 							<div class="u-mb10">

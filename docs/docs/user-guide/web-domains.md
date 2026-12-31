@@ -171,7 +171,7 @@ The web servers test all fields together. If one of them has an error, none is c
 From the command line, use `v-change-web-domain-directives` and `v-list-web-domain-directives`.
 
 ::: warning
-Directives outside of the server block are shared by all domains of the server. Include the name of the domain in the names of variables, zones and upstreams.
+Directives outside of the server block are loaded for the whole server. Only define maps, zones and upstreams there, and include the name of the domain in their names. Other directives, like `add_header`, would affect all domains.
 :::
 
 #### Example: redirects from a list

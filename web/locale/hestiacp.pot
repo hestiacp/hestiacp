@@ -5413,7 +5413,7 @@ msgid "Outside of the server block"
 msgstr ""
 
 #: ../../web/templates/pages/edit_web.php:438
-msgid "Warning: these directives (map, limit_req_zone, upstream) are shared by all domains of the server. Names of variables and zones must be unique, include the name of the domain."
+msgid "Warning: these directives are loaded for the whole server. Only define maps, zones and upstreams here, and include the name of the domain in their names. Other directives, like add_header, would affect all domains."
 msgstr ""
 
 #: ../../web/templates/pages/edit_web.php:443

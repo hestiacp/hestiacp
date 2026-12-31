@@ -1888,15 +1888,25 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 			$tmpfile = "";
 			if (!empty($v_directives[$field])) {
 				$tmpfile = tempnam("/tmp", "hst_");
-				file_put_contents($tmpfile, $v_directives[$field]);
 				$tmpfiles[] = $tmpfile;
+				// An empty file would delete the directives
+				if (
+					file_put_contents($tmpfile, $v_directives[$field]) !==
+					strlen($v_directives[$field])
+				) {
+					$_SESSION["error_msg"] = _(
+						"Unable to write a temporary file. The additional directives have not been changed.",
+					);
+				}
 			}
 			$command .= " " . quoteshellarg($tmpfile);
 		}
-		exec($command, $output, $return_var);
+		if (empty($_SESSION["error_msg"])) {
+			exec($command, $output, $return_var);
+			check_return_code($return_var, [implode(" ", $output)]);
+			unset($output);
+		}
 		array_map("unlink", $tmpfiles);
-		check_return_code($return_var, [implode(" ", $output)]);
-		unset($output);
 	}
 
 	// Set success message

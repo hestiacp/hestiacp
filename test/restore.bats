@@ -642,7 +642,7 @@ function validate_web_domain() {
     local domain="httpauth.hestia.com"
     local open_domain="open.httpauth.hestia.com"
     local conf_dir="$HOMEDIR/$userbk/conf/web/$domain"
-    local archive_name auth_hash
+    local archive_name auth_hash htaccess
 
     run v-add-web-domain $userbk $domain
     assert_success
@@ -674,6 +674,14 @@ function validate_web_domain() {
     # The protection of the HTTPS site is a link to the one of the HTTP site
     run bash -c "ls $conf_dir/*.ssl.conf_htaccess"
     assert_success
+
+    # A config changed by hand stays on a rebuild
+    htaccess=$(ls $conf_dir/*.conf_htaccess | grep -v ssl)
+    echo '# changed by hand' > $htaccess
+    run v-rebuild-web-domain $userbk $domain
+    assert_success
+    run cat $htaccess
+    assert_output '# changed by hand'
 
     # Only the domain that had a password asks for it
     assert_equal "$(get_object_value 'web' 'DOMAIN' "$open_domain" '$AUTH_USER')" ''

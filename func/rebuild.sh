@@ -227,6 +227,13 @@ rebuild_user_conf() {
 	chattr +i $HOMEDIR/$user/conf > /dev/null 2>&1
 }
 
+# Check if the password protection config of a web domain has to be written: it is
+# missing, or it is Hestia's own with the path of another user name (after a restore)
+is_htaccess_outdated() {
+	[ ! -f "$1" ] && return 0
+	grep -qF "/conf/web/$domain/htpasswd" "$1" && ! grep -qF "$htpasswd" "$1"
+}
+
 # WEB domain rebuild
 rebuild_web_domain_conf() {
 
@@ -504,7 +511,7 @@ rebuild_web_domain_conf() {
 		if [ "$WEB_SYSTEM" = "nginx" ] || [ "$PROXY_SYSTEM" = "nginx" ]; then
 			htaccess="$HOMEDIR/$user/conf/web/$domain/nginx.conf_htaccess"
 			shtaccess="$HOMEDIR/$user/conf/web/$domain/nginx.ssl.conf_htaccess"
-			if ! grep -qsF "$htpasswd" "$htaccess"; then
+			if is_htaccess_outdated "$htaccess"; then
 				echo "auth_basic  \"$domain password access\";" > $htaccess
 				echo "auth_basic_user_file    $htpasswd;" >> $htaccess
 				restart_required='yes'
@@ -512,7 +519,7 @@ rebuild_web_domain_conf() {
 		else
 			htaccess="$HOMEDIR/$user/conf/web/$domain/apache2.conf_htaccess"
 			shtaccess="$HOMEDIR/$user/conf/web/$domain/apache2.ssl.conf_htaccess"
-			if ! grep -qsF "$htpasswd" "$htaccess"; then
+			if is_htaccess_outdated "$htaccess"; then
 				echo "<Directory $docroot>" > $htaccess
 				echo "    AuthUserFile $htpasswd" >> $htaccess
 				echo "    AuthName \"$domain access\"" >> $htaccess
@@ -522,8 +529,8 @@ rebuild_web_domain_conf() {
 				restart_required='yes'
 			fi
 		fi
-		# After a restore this link can be missing, or a copy with another user name
-		if ! grep -qsF "$htpasswd" "$shtaccess"; then
+		# After a restore this link can be missing, or lead to another user name
+		if [ -L "$shtaccess" ] && [ "$(readlink "$shtaccess")" != "$htaccess" ] || is_htaccess_outdated "$shtaccess"; then
 			ln -sf "$htaccess" "$shtaccess"
 			restart_required='yes'
 		fi

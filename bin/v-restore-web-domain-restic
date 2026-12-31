@@ -32,6 +32,8 @@ source $HESTIA/func/app.sh
 source $HESTIA/func/ip.sh
 # shellcheck source=/usr/local/hestia/func/rebuild.sh
 source $HESTIA/func/rebuild.sh
+# shellcheck source=/usr/local/hestia/func/directives.sh
+source $HESTIA/func/directives.sh
 # shellcheck source=/usr/local/hestia/func/syshealth.sh
 source $HESTIA/func/syshealth.sh
 # load config file
@@ -242,6 +244,10 @@ for domain in "${domains[@]}"; do
 			if [[ "$file" == *.ca ]] || [[ "$file" == *.crt ]] || [[ "$file" == *.key ]] || [[ "$file" == *.pem ]] || [[ "$file" == *.conf ]]; then
 				continue
 			fi
+			if [[ "$file" == *.conf_directives ]]; then
+				# Symlinks to the additional directives, see below
+				continue
+			fi
 			if grep "fastcgi_pass" "$file"; then
 				# Do not allow to run php under a different user
 				continue
@@ -301,6 +307,9 @@ for domain in "${domains[@]}"; do
 
 		# Rebuilding web config for the second time to make sure ftp users keep working
 		rebuild_web_domain_conf
+
+		# Restoring additional directives
+		restore_web_directives "$tmpdir/home/$user/backup/web/$domain/hestia/directives"
 
 	fi
 done

@@ -10,6 +10,11 @@ All notable changes to this project will be documented in this file.
 
 ### Bug fixes
 
+- Give `smtp_relay.conf` back to the Exim user. The 1.10.11 upgrade assigned it to `root`, so Exim couldn't read it and mail sent through an external SMTP relay stayed in the queue. The upgrade fixes the files of existing mail domains #6191
+- Always use the `files` session handler in the `www` PHP-FPM pool (phpMyAdmin, phpPgAdmin and webmail). A global Redis or Memcached session handler was used with the session folder of the pool before. The upgrade replaces `www.conf` for every installed PHP version #6195
+- Recreate missing nginx redirect files when a web domain is rebuilt, for example after a migration, and don't fail in `v-delete-web-domain-redirect` when they are already gone. This caused cron mails during Let's Encrypt renewals #6198
+- Accept the restart argument in `v-suspend-mail-domain` and `v-suspend-mail-domains`. `v-suspend-user` already passed it, but it was ignored #6194
+- Don't follow symlinks when the 1.10.11 upgrade step changes the Roundcube configuration. A symlinked `/etc/roundcube/config.inc.php` is now skipped #6184
 - Adapt the listen ports of `hestia-nginx` before restarting Hestia in the `hestia-php` package. On servers without IPv6, updates stopped with an error when `hestia-php` was configured before `hestia-nginx`
 - Restore the phpMyAdmin access restriction (`PMA_RESTRICT_ACCESS`) in `v-add-sys-pma-sso`. Disabling and enabling Single Sign-On again, as upgrades do, removed the restriction while it was still shown as enabled
 

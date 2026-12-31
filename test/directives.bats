@@ -603,6 +603,44 @@ function assert_nginx_ok() {
 	save_lifecycle $user $domain3
 }
 
+@test "DIRECTIVES: Zone of a domain that is renamed or moved" {
+	local used=$HOMEDIR/$user/conf/web/$domain2/directives
+	local used2=$HOMEDIR/$user2/conf/web/$domain4/directives
+	echo 'limit_req_zone $binary_remote_addr zone=directives_shared:1m rate=9r/s;' > $http
+	echo 'limit_req zone=directives_shared burst=9;' > $server
+	run v-change-web-domain-directives $user $domain3 $http '' ''
+	assert_success
+
+	# The only domain that uses the zone is rebuilt before the one that defines it
+	run v-change-web-domain-directives $user $domain2 '' $server ''
+	assert_success
+	run v-change-web-domain-name $user $domain3 new-$domain3
+	assert_success
+	assert_file_not_exist $used/error
+	run v-change-web-domain-name $user new-$domain3 $domain3
+	assert_success
+	assert_file_not_exist $used/error
+	run v-change-web-domain-directives $user $domain2 '' '' ''
+	assert_success
+
+	run v-add-web-domain $user2 $domain4
+	assert_success
+	run v-change-web-domain-directives $user2 $domain4 '' $server ''
+	assert_success
+	run v-change-domain-owner $domain3 $user2
+	assert_success
+	assert_file_not_exist $used2/error
+	run v-change-domain-owner $domain3 $user
+	assert_success
+	assert_file_not_exist $used2/error
+	assert_file_not_exist $conf3/directives/error
+	assert_nginx_ok
+
+	run v-delete-web-domain $user2 $domain4
+	assert_success
+	save_lifecycle $user $domain3
+}
+
 @test "DIRECTIVES: Name that can not be resolved for a moment" {
 	cp /etc/hosts $BATS_TEST_TMPDIR/hosts
 	echo '127.0.0.1 directives-5285.invalid' >> /etc/hosts
@@ -612,6 +650,7 @@ function assert_nginx_ok() {
 	cat $BATS_TEST_TMPDIR/hosts > /etc/hosts
 	assert_success
 	run v-rebuild-web-domain $user $domain3
+	assert_output --partial 'host not found'
 	assert_file_not_exist $conf3/directives/error
 	assert_link_exist $conf3/nginx.conf_directives
 	assert_request $domain3 /probe '418 '
@@ -619,8 +658,18 @@ function assert_nginx_ok() {
 }
 
 @test "DIRECTIVES: Delete domain" {
-	run v-delete-web-domain $user $domain3
+	local pid status=0
+	# Nothing is deleted while it waits for the lock
+	exec 8> $HESTIA/data/queue/directives.lock
+	flock 8
+	v-delete-web-domain $user $domain3 3>&- 8>&- > /dev/null &
+	pid=$!
+	sleep 2
+	run v-list-web-domain $user $domain3
+	exec 8>&-
+	wait $pid || status=$?
 	assert_success
+	assert_equal $status 0
 	assert_link_not_exist /etc/nginx/conf.d/domains/$domain3.http_directives.conf
 	assert_nginx_ok
 }

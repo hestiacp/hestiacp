@@ -669,6 +669,8 @@ delete_pgsql_database() {
 
 # Dump MySQL database
 dump_mysql_database() {
+	# Always notify on failure
+	local notify='yes'
 	mysql_connect $HOST
 
 	mysql_dump $dump $database
@@ -682,6 +684,8 @@ dump_mysql_database() {
 
 # Dump PostgreSQL database
 dump_pgsql_database() {
+	# Always notify on failure
+	local notify='yes'
 	psql_connect $HOST
 
 	psql_dump $dump $database

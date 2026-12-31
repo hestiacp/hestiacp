@@ -205,6 +205,10 @@ if [ "$?" -ne 0 ]; then
 	check_result "$E_NOTEXIST" "can't create tmp dir"
 fi
 
+# A failed database dump stops the script. Don't leave the temporary files
+# behind then, or the task in the queue, where it would run again every time
+trap 'rm -rf "$tmpdir"; sed -i "/v-backup-user $user /d" "$HESTIA/data/queue/backup.pipe"' EXIT
+
 # Backup sys configs
 echo "-- SYSTEM --" | tee $BACKUP/$user.log
 mkdir $tmpdir/hestia
@@ -758,7 +762,7 @@ if [[ "$errorcode" != "0" ]]; then
 		echo -e "$(date "+%F %T") *** Remote backup failed ***" \
 			| tee -a $BACKUP/$user.log
 
-		exit $error_code
+		exit "$errorcode"
 	fi
 fi
 # Calculation run time

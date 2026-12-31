@@ -35,11 +35,12 @@ directives_fields() {
 }
 
 # Only one change at a time: the test covers the configuration of all domains.
-# Start long running commands with 9>&-, they would keep the lock.
+# Fails after a minute, commands that did not depend on directives before go on
+# without the lock. Start long running commands with 9>&-, they would keep it.
 directives_lock() {
 	mkdir -p "$HESTIA/data/queue"
 	exec 9> "$HESTIA/data/queue/directives.lock"
-	flock -w 60 9 || check_result "$E_INUSE" "another change of web domain directives is in progress"
+	flock -w 60 9
 }
 
 # Copy the content of file $1 to $2, an empty $1 stands for no content.
@@ -111,46 +112,83 @@ remove_empty_directives() {
 
 # Other domains may use what the nginx_http field of a domain defines (a zone, a
 # variable) and nginx does not start without it. Test the configuration without
-# the domains $@, in a copy: the one in use is not changed.
+# $domain, in a copy: the one in use is not changed.
 is_nginx_http_in_use() (
 	domains=/etc/nginx/conf.d/domains
-	found=''
-	for name in "$@"; do
-		[ ! -L "$domains/$name.http_directives.conf" ] || found='yes'
-	done
 	# Without a valid configuration there is nothing to compare with
-	[ -n "$found" ] && nginx -t > /dev/null 2>&1 || exit 1
+	[ -L "$domains/$domain.http_directives.conf" ] && nginx -t > /dev/null 2>&1 || exit 1
 	# Next to nginx.conf, relative includes depend on its folder
 	copy=$(mktemp -d /etc/nginx/directives.XXXXXX) || exit 1
 	trap 'rm -rf "$copy" "$copy.conf"' EXIT
 	cp -P "$domains"/*.conf "$copy/"
-	for name in "$@"; do
-		rm -f "$copy/$name.conf" "$copy/$name.ssl.conf" "$copy/$name.http_directives.conf"
-	done
+	rm -f "$copy/$domain.conf" "$copy/$domain.ssl.conf" "$copy/$domain.http_directives.conf"
 	sed "s|conf\.d/domains/|${copy##*/}/|" /etc/nginx/nginx.conf > "$copy.conf"
 	! nginx -t -c "$copy.conf" > /dev/null 2>&1
 )
 
-# Stop before the additional directives of the domains $@ are deleted if other
-# domains need them
-check_nginx_http_in_use() {
-	if is_nginx_http_in_use "$@"; then
-		check_result "$E_INUSE" "other web domains use a zone or variable that the additional nginx directives of $* define"
-	fi
-}
-
-# Delete all fields except the ones in $1
-delete_web_directives() {
-	local dir field
+# Delete all fields except the ones in $1. The configuration of the domain that
+# used them has to be gone.
+delete_web_directives() (
 	dir=$(directives_path)
-	if [ -d "$dir" ]; then
-		for field in $DIRECTIVES_FIELDS; do
-			# Empty instead of removed, a symlink still points to it
-			[[ " ${1//$'\n'/ } " == *" $field "* ]] || : > "$dir/$field"
-		done
-	fi
+	[ -d "$dir" ] || exit 0
+	directives_lock
+	for field in $DIRECTIVES_FIELDS; do
+		# Empty instead of removed, a symlink still points to it
+		[[ " ${1//$'\n'/ } " == *" $field "* ]] || : > "$dir/$field"
+	done
 	link_web_directives
-	[ ! -d "$dir" ] || remove_empty_directives
+	remove_empty_directives
+	deactivate_dependent_directives
+)
+
+# Other domains may use what the nginx_http field of $domain defined (a zone, a
+# variable). Deactivate their directives if nginx does not start without it.
+deactivate_dependent_directives() (
+	errors=$(nginx -t 2>&1) && exit 0
+	# See verify_web_directives
+	[[ "$errors" != *'host not found'* ]] || exit 0
+	reason="they need directives of $domain, which have been deleted: $errors"
+	off=() works=''
+	for dir in "$HOMEDIR"/*/conf/web/*/directives; do
+		[ -d "$dir" ] && [ ! -e "$dir/error" ] || continue
+		name=${dir#"$HOMEDIR"/}
+		select_web_domain "${name%%/*}" "$(basename "${dir%/directives}")"
+		echo "$reason" > "$dir/error"
+		link_web_directives
+		off+=("$user $domain")
+		nginx -t > /dev/null 2>&1 && works='yes' && break
+	done
+	# Activate all that work, again if one did: they may need each other. Without
+	# a configuration that works the directives are not the reason.
+	retry='yes'
+	while [ -n "$retry" ]; do
+		retry=''
+		for i in "${!off[@]}"; do
+			# shellcheck disable=SC2086 # user and domain
+			select_web_domain ${off[$i]}
+			rm -f "$(directives_path)/error"
+			link_web_directives
+			if [ -z "$works" ] || nginx -t > /dev/null 2>&1; then
+				unset "off[$i]"
+				retry='yes'
+			else
+				echo "$reason" > "$(directives_path)/error"
+				link_web_directives
+			fi
+		done
+	done
+	for name in "${off[@]}"; do
+		# shellcheck disable=SC2086 # user and domain
+		select_web_domain $name
+		deactivate_web_directives "$reason"
+	done
+)
+
+# Let the functions work with domain $2 of user $1
+select_web_domain() {
+	user=$1 domain=$2
+	USER_DATA="$HESTIA/data/users/$user"
+	SUSPENDED=$(get_object_value 'web' 'DOMAIN' "$domain" '$SUSPENDED')
 }
 
 # Move the directives to domain $2 of user $1. The nginx_http field stays active,
@@ -161,8 +199,10 @@ move_web_directives() (
 	directives_lock
 	mkdir -p "$HOMEDIR/$1/conf/web/$2"
 	rm -rf "$HOMEDIR/$1/conf/web/$2/directives"
-	mv -T "$dir" "$HOMEDIR/$1/conf/web/$2/directives"
-	check_result $? "unable to move the additional directives of $domain" "$E_DISK"
+	if ! mv -T "$dir" "$HOMEDIR/$1/conf/web/$2/directives"; then
+		deactivate_web_directives "unable to move them to $2 of user $1, they are still in $dir"
+		exit 1
+	fi
 	link_web_directives
 	user=$1 domain=$2
 	link_web_directives
@@ -212,7 +252,7 @@ deactivate_web_directives() {
 verify_web_directives() (
 	dir=$(directives_path)
 	[ -d "$dir" ] || exit 0
-	directives_lock
+	directives_lock || exit 0
 	[ ! -e "$dir/error" ] || exit 0
 	errors=$(test_web_directives) && exit 0
 	# A name that can not be resolved may work again in a moment. Until then the
@@ -237,7 +277,10 @@ verify_web_directives() (
 # it is not the one that is in use the admin has to review and save it.
 restore_web_directives() (
 	[ -d "$1" ] && [ ! -L "$1" ] || exit 0
-	directives_lock
+	if ! directives_lock; then
+		echo "Warning: additional directives of $domain not restored, another change is in progress"
+		exit 0
+	fi
 	dir=$(directives_path)
 	used=" $(directives_fields | xargs) "
 	reason=''
@@ -263,7 +306,7 @@ restore_web_directives() (
 		reason='the nginx http level of the backup is not the one in use on this server'
 	fi
 	if { [ -n "$reason" ] || ! cmp -s "$new/nginx_http" "$dir/nginx_http"; } \
-		&& is_nginx_http_in_use "$domain"; then
+		&& is_nginx_http_in_use; then
 		echo "Warning: additional directives of $domain not restored, other web domains use the current ones"
 		exit 0
 	fi

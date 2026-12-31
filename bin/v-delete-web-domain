@@ -57,9 +57,6 @@ check_hestia_demo_mode
 #                       Action                             #
 #----------------------------------------------------------#
 
-# Deleting additional directives, nothing else has been changed if that fails
-(directives_lock && check_nginx_http_in_use "$domain" && delete_web_directives) || exit $?
-
 # Parsing domain values
 get_domain_values 'web'
 local_ip=$(get_real_ip "$IP")
@@ -123,6 +120,9 @@ fi
 rm -f /var/log/$WEB_SYSTEM/domains/$domain.log*
 rm -f /var/log/$WEB_SYSTEM/domains/$domain.bytes
 rm -f /var/log/$WEB_SYSTEM/domains/$domain.error*
+
+# Deleting additional directives, nginx does not start with a broken symlink
+delete_web_directives
 
 # Deleting directory
 # Delete relative to the verified root-owned web directory, so a swapped "web"

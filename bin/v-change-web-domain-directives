@@ -72,6 +72,7 @@ is_format_valid 'user' 'domain' 'restart'
 is_system_enabled "$WEB_SYSTEM" 'WEB_SYSTEM'
 # Before the domain is read, it may change while this waits
 directives_lock
+check_result $? "another change of web domain directives is in progress" "$E_INUSE"
 is_object_valid 'user' 'USER' "$user"
 is_object_unsuspended 'user' 'USER' "$user"
 is_object_valid 'web' 'DOMAIN' "$domain"

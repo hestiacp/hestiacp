@@ -4088,7 +4088,7 @@ function mysql_add_legacy_grant() {
 
     run v-change-sys-service-config $saved/new.ini php no
     assert_success
-    for ini in /etc/php/*/cli/php.ini; do
+    for ini in $(ls /etc/php/*/{cli,phpdbg}/php.ini 2> /dev/null); do
         cmp -s $ini $saved$ini || cli="$cli $ini"
     done
     run grep -L '^; test-5285' /etc/php/*/fpm/php.ini

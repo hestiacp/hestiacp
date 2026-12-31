@@ -10,12 +10,14 @@
 		<?php if (!empty($error)) { ?>
 			<p class="error"><?= tohtml($error) ?></p>
 		<?php } ?>
+		<p class="error u-hidden js-passkey-error" role="alert"></p>
 		<div class="u-mb20">
 			<label for="username" class="form-label"><?= tohtml( _("Username")) ?></label>
-			<input type="text" class="form-control" name="user" id="username" autocomplete="username" required autofocus>
+			<input type="text" class="form-control" name="user" id="username" autocomplete="username webauthn" required autofocus>
 		</div>
 		<button type="submit" class="button">
 			<i class="fas fa-right-to-bracket"></i><?= tohtml( _("Next")) ?>
 		</button>
+		<?php require $_SERVER["HESTIA"] . "/web/templates/includes/login-passkey.php"; ?>
 	</form>
 </div>

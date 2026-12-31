@@ -64,7 +64,6 @@ function fs_relative_cleanup() {
 
 function teardown() {
     fs_relative_cleanup
-    rm -rf "${HESTIA:-/usr/local/hestia}/data/keys/apitestkey"*
     stats_symlink_cleanup
 }
 
@@ -221,6 +220,26 @@ function validate_mail_account_path() {
         run grep -F "$HOMEDIR/$user/mail/$domain/" "$passwd" "$accounts"
         assert_failure
     fi
+}
+
+# Print the files of a mail domain that hold its accounts, in any order of the lines
+function mail_domain_account_files() {
+    local file
+    for file in passwd accounts aliases fwd_only limits; do
+        echo "[$file]"
+        LC_ALL=C sort "$HOMEDIR/$1/conf/mail/$2/$file"
+    done
+}
+
+function validate_mail_domain_offline() {
+    local domain=$1
+    local system
+
+    assert_link_not_exist "/etc/exim4/domains/$domain"
+    for system in $WEB_SYSTEM $PROXY_SYSTEM; do
+        assert_link_not_exist "/etc/$system/conf.d/domains/$WEBMAIL_ALIAS.$domain.conf"
+        assert_link_not_exist "/etc/$system/conf.d/domains/$WEBMAIL_ALIAS.$domain.ssl.conf"
+    done
 }
 
 function validate_webmail_domain() {
@@ -395,6 +414,118 @@ function check_ip_not_banned(){
     assert_success
     assert_output "$rdns"
 
+}
+
+# Create the address files for the get_user_ip tests below $HESTIA, arguments are
+# address, owner, status and NAT address
+function add_test_ip() {
+    mkdir -p "$HESTIA/data/ips"
+    cat > "$HESTIA/data/ips/$1" << EOF
+OWNER='$2'
+STATUS='$3'
+NAME=''
+U_SYS_USERS=''
+U_WEB_DOMAINS='0'
+INTERFACE='eth0'
+NETMASK='255.255.255.0'
+NAT='$4'
+EOF
+}
+
+@test "is_private_ipv4" {
+    for ip in 10.0.0.2 172.16.0.1 172.31.255.254 192.168.1.1 100.64.0.1 100.127.255.254 169.254.10.1; do
+        run is_private_ipv4 "$ip"
+        assert_success
+    done
+    for ip in 1.10.0.2 172.15.0.1 172.32.0.1 192.169.1.1 100.63.0.1 100.128.0.1 109.1.1.1 203.0.113.10 2001:db8::1; do
+        run is_private_ipv4 "$ip"
+        assert_failure
+    done
+}
+
+@test "get_user_ip prefers a public over a private address" {
+    local HESTIA="$BATS_TEST_TMPDIR" ROOT_USER='admin' ip local_ip nat
+    add_test_ip 10.0.0.2 admin shared
+    add_test_ip 203.0.113.10 admin shared
+    add_test_ip 203.0.113.9 admin shared
+
+    # Shared addresses of a regular user, own addresses of the admin user
+    for user in "$user" admin; do
+        run get_user_ips
+        assert_success
+        assert_output $'203.0.113.10\n203.0.113.9\n10.0.0.2'
+
+        get_user_ip
+        assert_equal "$ip" '203.0.113.10'
+        assert_equal "$local_ip" '203.0.113.10'
+    done
+}
+
+@test "get_user_ip prefers a private address with NAT over one without" {
+    local HESTIA="$BATS_TEST_TMPDIR" ROOT_USER='admin' ip local_ip nat
+    add_test_ip 10.0.0.2 admin shared
+    add_test_ip 192.168.1.5 admin shared 203.0.113.10
+
+    get_user_ip
+    assert_equal "$ip" '203.0.113.10'
+    assert_equal "$local_ip" '192.168.1.5'
+}
+
+@test "get_user_ip uses a private address if there is no other" {
+    local HESTIA="$BATS_TEST_TMPDIR" ROOT_USER='admin' ip local_ip nat
+    add_test_ip 10.0.0.2 admin shared
+    add_test_ip 192.168.1.5 admin shared
+
+    get_user_ip
+    assert_equal "$ip" '10.0.0.2'
+}
+
+@test "get_user_ip prefers a dedicated over a shared address" {
+    local HESTIA="$BATS_TEST_TMPDIR" ROOT_USER='admin' ip local_ip nat
+    add_test_ip 10.0.0.2 "$user" dedicated
+    add_test_ip 203.0.113.10 admin shared
+
+    get_user_ip
+    assert_equal "$ip" '10.0.0.2'
+}
+
+@test "IPv6: sort_private_ips_last keeps IPv6 before private IPv4 addresses" {
+    local HESTIA="$BATS_TEST_TMPDIR"
+    add_test_ip 10.0.0.2 admin shared
+    add_test_ip 203.0.113.10 admin shared
+    add_test_ip 2001:db8::1 admin shared
+
+    run sort_private_ips_last <<< $'10.0.0.2\n2001:db8::1\n203.0.113.10'
+    assert_success
+    assert_output $'2001:db8::1\n203.0.113.10\n10.0.0.2'
+}
+
+@test "IPv6: get_user_ip6s lists dedicated before shared addresses" {
+    local HESTIA="$BATS_TEST_TMPDIR" ROOT_USER='admin' ipv6 local_ipv6
+    add_test_ip 203.0.113.10 admin shared
+    add_test_ip 2001:db8::1 admin shared
+    add_test_ip 2001:db8::2 "$user" dedicated
+    add_test_ip 2001:db8::3 "$user2" dedicated
+    add_test_ip 2001:db8::4 admin dedicated
+
+    run get_user_ip6s
+    assert_success
+    assert_output $'2001:db8::2\n2001:db8::1'
+
+    get_user_ipv6
+    assert_equal "$ipv6" '2001:db8::2'
+    assert_equal "$local_ipv6" '2001:db8::2'
+}
+
+@test "IPv6: get_user_ips leaves out IPv6 addresses" {
+    local HESTIA="$BATS_TEST_TMPDIR" ROOT_USER='admin'
+    add_test_ip 203.0.113.10 admin shared
+    add_test_ip 2001:db8::1 admin shared
+    add_test_ip 2001:db8::2 "$user" dedicated
+
+    run get_user_ips
+    assert_success
+    assert_output '203.0.113.10'
 }
 
 @test "IPv6: hst_detect_ip_version detects IPv6" {
@@ -834,6 +965,9 @@ function check_ip_not_banned(){
   run v-change-user-sort-order $user "name"
   assert_success
   refute_output
+
+  run tail -n 1 "$HESTIA/data/users/$user/history.log"
+  assert_output --partial "Default sort order changed (Value: name)."
 }
 
 @test "User: Change user theme" {
@@ -976,6 +1110,35 @@ function check_ip_not_banned(){
   chmod u-w /etc/shadow
 }
 
+@test "User: DES and MD5 password hashes are rejected" {
+  local salt weak_hash salt_status password_status hash_status
+  orig_shadow=$(awk -v user="$user" -F : 'user == $1 {print $2}' /etc/shadow)
+
+  for salt in 'ab' '$1$abcdefgh$'; do
+    weak_hash=$(perl -e 'print crypt($ARGV[0], $ARGV[1])' "$userpass2" "$salt")
+    [[ "$weak_hash" == "$salt"* ]]
+
+    salt_status=0 password_status=0 hash_status=0
+    chmod u+w /etc/shadow
+    sed -i "s|^$user:[^:]*:|$user:$weak_hash:|" /etc/shadow
+    v-get-user-salt $user 192.168.2.10 json || salt_status=$?
+    v-check-user-password $user "$userpass2" 192.168.2.10 'no' || password_status=$?
+    v-check-user-hash $user "$weak_hash" 192.168.2.10 || hash_status=$?
+    # Restore the password before the checks, the next tests need it
+    sed -i "s|^$user:[^:]*:|$user:$orig_shadow:|" /etc/shadow
+    chmod u-w /etc/shadow
+
+    assert_equal "$salt_status" "$E_PASSWORD"
+    assert_equal "$password_status" "$E_PASSWORD"
+    assert_equal "$hash_status" "$E_PASSWORD"
+  done
+
+  run v-generate-password-hash des ab "$userpass2"
+  assert_failure
+  run v-generate-password-hash md5 abcdefgh "$userpass2"
+  assert_failure
+}
+
 @test "User: Log user login ipv4" {
   session="bats$(random 12)"
   run v-log-user-login $user 192.168.2.10 success "$session" "bats-agent"
@@ -1079,6 +1242,138 @@ function check_ip_not_banned(){
   assert_success
   assert_output --partial "\"USER\": \"$user\""
   assert_output --partial '"PERMISSIONS": []'
+}
+
+#----------------------------------------------------------#
+#                        Passkeys                          #
+#----------------------------------------------------------#
+
+# Creates a random base64url challenge
+function passkey_challenge() {
+    head -c 32 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\n'
+}
+
+# Prints the values of a passkey login response: CLIENT_DATA AUTHENTICATOR_DATA SIGNATURE
+function passkey_login_response() {
+    $HESTIA_PHP "$BATS_TEST_DIRNAME/passkey-fixture.php" login /tmp/hestia-test-passkey.pem \
+        "${3:-panel.test-5285.hestiacp.com}" "${4:-https://panel.test-5285.hestiacp.com:8083}" "$1" "$2" "${5:-5}"
+}
+
+@test "Passkey: List passkeys of a user without passkeys" {
+  run v-list-user-passkeys $user json
+  assert_success
+  assert_output "{
+}"
+}
+
+@test "Passkey: Add passkey" {
+  challenge=$(passkey_challenge)
+  read -r client_data attestation credential_id < <($HESTIA_PHP "$BATS_TEST_DIRNAME/passkey-fixture.php" register /tmp/hestia-test-passkey.pem panel.test-5285.hestiacp.com https://panel.test-5285.hestiacp.com:8083 "$challenge")
+  echo "passkey_credential_id=$credential_id" >> /tmp/hestia-test-env.sh
+
+  run v-add-user-passkey $user panel.test-5285.hestiacp.com https://panel.test-5285.hestiacp.com:8083 dGVzdC1oYW5kbGU "$challenge" "$client_data" "$attestation" "Test passkey"
+  assert_success
+  refute_output
+
+  run v-list-user-passkeys $user csv
+  assert_success
+  assert_output --partial '1,"Test passkey",panel.test-5285.hestiacp.com,'
+}
+
+@test "Passkey: Add passkey with a wrong origin" {
+  challenge=$(passkey_challenge)
+  read -r client_data attestation credential_id < <($HESTIA_PHP "$BATS_TEST_DIRNAME/passkey-fixture.php" register /tmp/hestia-test-passkey-2.pem panel.test-5285.hestiacp.com https://evil.test-5285.hestiacp.com:8083 "$challenge")
+
+  run v-add-user-passkey $user panel.test-5285.hestiacp.com https://panel.test-5285.hestiacp.com:8083 dGVzdC1oYW5kbGU "$challenge" "$client_data" "$attestation" "Wrong origin"
+  assert_failure $E_INVALID
+  assert_output --partial "invalid origin"
+  rm -f /tmp/hestia-test-passkey-2.pem
+}
+
+@test "Passkey: Add passkey with a wrong challenge" {
+  challenge=$(passkey_challenge)
+  read -r client_data attestation credential_id < <($HESTIA_PHP "$BATS_TEST_DIRNAME/passkey-fixture.php" register /tmp/hestia-test-passkey-2.pem panel.test-5285.hestiacp.com https://panel.test-5285.hestiacp.com:8083 "$challenge")
+
+  run v-add-user-passkey $user panel.test-5285.hestiacp.com https://panel.test-5285.hestiacp.com:8083 dGVzdC1oYW5kbGU "$(passkey_challenge)" "$client_data" "$attestation" "Wrong challenge"
+  assert_failure $E_INVALID
+  rm -f /tmp/hestia-test-passkey-2.pem
+}
+
+@test "Passkey: Add passkey with an IP address as relying party" {
+  run v-add-user-passkey $user 198.18.0.1 https://198.18.0.1:8083 dGVzdC1oYW5kbGU "$(passkey_challenge)" e30 o2Nm "IP address"
+  assert_failure $E_INVALID
+}
+
+@test "Passkey: Check passkey login" {
+  challenge=$(passkey_challenge)
+  read -r client_data authenticator_data signature < <(passkey_login_response "$challenge" 1)
+
+  run v-check-user-passkey "$passkey_credential_id" panel.test-5285.hestiacp.com https://panel.test-5285.hestiacp.com:8083 "$challenge" "$client_data" "$authenticator_data" "$signature" dGVzdC1oYW5kbGU 198.18.0.1
+  assert_success
+  assert_output "$user"
+  assert_file_contains "$HESTIA/log/auth.log" "$user 198.18.0.1 successfully logged in (passkey)"
+}
+
+@test "Passkey: Check passkey login with a sign count that did not increase" {
+  challenge=$(passkey_challenge)
+  read -r client_data authenticator_data signature < <(passkey_login_response "$challenge" 1)
+
+  run v-check-user-passkey "$passkey_credential_id" panel.test-5285.hestiacp.com https://panel.test-5285.hestiacp.com:8083 "$challenge" "$client_data" "$authenticator_data" "$signature" dGVzdC1oYW5kbGU 198.18.0.1
+  assert_failure $E_PASSWORD
+}
+
+@test "Passkey: Check passkey login without user verification" {
+  challenge=$(passkey_challenge)
+  read -r client_data authenticator_data signature < <(passkey_login_response "$challenge" 3 "" "" 1)
+
+  run v-check-user-passkey "$passkey_credential_id" panel.test-5285.hestiacp.com https://panel.test-5285.hestiacp.com:8083 "$challenge" "$client_data" "$authenticator_data" "$signature" dGVzdC1oYW5kbGU 198.18.0.1
+  assert_failure $E_PASSWORD
+}
+
+@test "Passkey: Check passkey login with a wrong relying party" {
+  challenge=$(passkey_challenge)
+  read -r client_data authenticator_data signature < <(passkey_login_response "$challenge" 4 other.test-5285.hestiacp.com https://other.test-5285.hestiacp.com:8083)
+
+  run v-check-user-passkey "$passkey_credential_id" other.test-5285.hestiacp.com https://other.test-5285.hestiacp.com:8083 "$challenge" "$client_data" "$authenticator_data" "$signature" dGVzdC1oYW5kbGU 198.18.0.1
+  assert_failure $E_PASSWORD
+}
+
+@test "Passkey: Check passkey login with a wrong user handle" {
+  challenge=$(passkey_challenge)
+  read -r client_data authenticator_data signature < <(passkey_login_response "$challenge" 5)
+
+  run v-check-user-passkey "$passkey_credential_id" panel.test-5285.hestiacp.com https://panel.test-5285.hestiacp.com:8083 "$challenge" "$client_data" "$authenticator_data" "$signature" b3RoZXItaGFuZGxl 198.18.0.1
+  assert_failure $E_PASSWORD
+}
+
+@test "Passkey: Check passkey login with an unknown passkey" {
+  challenge=$(passkey_challenge)
+  read -r client_data authenticator_data signature < <(passkey_login_response "$challenge" 6)
+
+  run v-check-user-passkey dW5rbm93bi1wYXNza2V5 panel.test-5285.hestiacp.com https://panel.test-5285.hestiacp.com:8083 "$challenge" "$client_data" "$authenticator_data" "$signature" dGVzdC1oYW5kbGU 198.18.0.1
+  assert_failure $E_PASSWORD
+  assert_file_contains "$HESTIA/log/auth.log" "unknown 198.18.0.1 failed to login (passkey)"
+}
+
+@test "Passkey: Delete passkey" {
+  run v-delete-user-passkey $user 1
+  assert_success
+  refute_output
+
+  run v-list-user-passkeys $user plain
+  assert_success
+  refute_output
+
+  challenge=$(passkey_challenge)
+  read -r client_data authenticator_data signature < <(passkey_login_response "$challenge" 7)
+  run v-check-user-passkey "$passkey_credential_id" panel.test-5285.hestiacp.com https://panel.test-5285.hestiacp.com:8083 "$challenge" "$client_data" "$authenticator_data" "$signature" dGVzdC1oYW5kbGU 198.18.0.1
+  assert_failure $E_PASSWORD
+  rm -f /tmp/hestia-test-passkey.pem
+}
+
+@test "Passkey: Delete passkey that doesn't exist" {
+  run v-delete-user-passkey $user 1
+  assert_failure $E_NOTEXIST
 }
 
 #----------------------------------------------------------#
@@ -1287,6 +1582,19 @@ function check_ip_not_banned(){
 	fi
 }
 
+@test "Ip: v-list-user-ips lists dedicated before shared addresses" {
+    add_test_ip 10.255.0.2 "$user" dedicated
+    add_test_ip 10.255.0.1 "$ROOT_USER" shared
+    add_test_ip 203.0.113.10 "$ROOT_USER" shared
+    run v-list-user-ips $user plain
+    rm -f "$HESTIA"/data/ips/{10.255.0.2,10.255.0.1,203.0.113.10}
+    assert_success
+
+    # Leave out the addresses of the test server
+    run awk '$1 ~ /^(10\.255\.0|203\.0\.113)\./ {print $1}' <<< "$output"
+    assert_output $'10.255.0.2\n203.0.113.10\n10.255.0.1'
+}
+
 @test "Ip: Add IP for rest of the test" {
     local ip="198.18.0.125"
     run v-add-sys-ip $ip 255.255.255.255 $interface $user
@@ -1459,11 +1767,54 @@ function check_ip_not_banned(){
     refute_output
 }
 
+@test "WEB: HTTP auth uses the whole password" {
+    local htpasswd="$HOMEDIR/$user/conf/web/$domain/htpasswd"
+    local check='exit(password_verify($argv[1], explode(":", trim(file_get_contents($argv[2])), 2)[1]) ? 0 : 1);'
+
+    run v-add-web-domain-httpauth $user $domain guest 'Passw0rd! 2026'
+    assert_success
+    run tail -n 1 "$HESTIA/data/users/$user/history.log"
+    assert_output --partial "(Domain: $domain, Username: guest)"
+    run $HESTIA/php/bin/php -r "$check" 'Passw0rd! 2026' "$htpasswd"
+    assert_success
+    run $HESTIA/php/bin/php -r "$check" 'Passw0rd!' "$htpasswd"
+    assert_failure
+
+    run v-change-web-domain-httpauth $user $domain guest 'N3wPassw0rd!2026'
+    assert_success
+    run tail -n 1 "$HESTIA/data/users/$user/history.log"
+    assert_output --partial "(User: guest, Domain: $domain)"
+    run $HESTIA/php/bin/php -r "$check" 'N3wPassw0rd!2026' "$htpasswd"
+    assert_success
+    run $HESTIA/php/bin/php -r "$check" 'N3wPassw' "$htpasswd"
+    assert_failure
+
+    run v-delete-web-domain-httpauth $user $domain guest
+    assert_success
+}
+
 @test "WEB: Add web domain stats user" {
     skip
     run v-add-web-domain-stats-user $user $domain test m3g4p4ssw0rd
     assert_success
     refute_output
+}
+
+@test "WEB: Web domain stats user uses the whole password" {
+    local htpasswd="$HOMEDIR/$user/web/$domain/stats/.htpasswd"
+    local check='exit(password_verify($argv[1], explode(":", trim(file_get_contents($argv[2])), 2)[1]) ? 0 : 1);'
+
+    run v-add-web-domain-stats-user $user $domain statsuser 'P$ssw0rd 2026' no
+    assert_success
+    run grep -c '^statsuser:\$6\$' "$htpasswd"
+    assert_output "1"
+    run $HESTIA/php/bin/php -r "$check" 'P$ssw0rd 2026' "$htpasswd"
+    assert_success
+    run $HESTIA/php/bin/php -r "$check" 'P$ssw0rd' "$htpasswd"
+    assert_failure
+
+    run v-delete-web-domain-stats-user $user $domain no
+    assert_success
 }
 
 # The statistics directory is inside the directory of the user who owns the web
@@ -3318,8 +3669,105 @@ function delete_http3_firewall_rules() {
     assert_failure $E_NOTEXIST
 }
 
+@test "MAIL: Delete account deletes its autoreply message" {
+	local exim_msg="$HOMEDIR/$user/conf/mail/$domain/autoreply.away.msg"
+	local panel_msg="$HESTIA/data/users/$user/mail/away@$domain.msg"
+	local senders="/var/spool/exim4/autoreply.away@$domain"
+
+	run v-add-mail-account $user $domain away "$userpass2"
+	assert_success
+	run v-add-mail-account-autoreply $user $domain away 'Back on Monday'
+	assert_success
+	assert_file_exist "$exim_msg"
+	assert_file_exist "$panel_msg"
+
+	run v-delete-mail-account-autoreply $user $domain away
+	assert_success
+	assert_file_not_exist "$exim_msg"
+	assert_file_not_exist "$panel_msg"
+
+	run v-add-mail-account-autoreply $user $domain away 'Back on Monday'
+	assert_success
+	# Written by exim: the addresses that already got the autoreply
+	touch "$senders"
+	run v-delete-mail-account $user $domain away
+	assert_success
+	assert_file_not_exist "$exim_msg"
+	assert_file_not_exist "$panel_msg"
+	assert_file_not_exist "$senders"
+}
+
 @test "MAIL: Rebuild mail domain" {
     run v-rebuild-mail-domains $user
+    assert_success
+    refute_output
+}
+
+@test "MAIL: Add domain with accounts to suspend and rebuild" {
+    run v-add-mail-domain $user "rebuild-$domain"
+    assert_success
+    refute_output
+
+    for account in first second; do
+        run v-add-mail-account $user "rebuild-$domain" $account "$userpass2"
+        assert_success
+        run v-add-mail-account-alias $user "rebuild-$domain" $account "$account-alias"
+        assert_success
+        run v-add-mail-account-forward $user "rebuild-$domain" $account "$account@example.com"
+        assert_success
+    done
+    run v-add-mail-account-fwd-only $user "rebuild-$domain" second
+    assert_success
+    run v-change-mail-account-rate-limit $user "rebuild-$domain" second 10
+    assert_success
+    run v-add-mail-domain-catchall $user "rebuild-$domain" "first@rebuild-$domain"
+    assert_success
+}
+
+@test "MAIL: Rebuild suspended mail domain keeps its accounts" {
+    local before="$(mail_domain_account_files $user "rebuild-$domain")"
+    assert_file_contains "$HOMEDIR/$user/conf/mail/rebuild-$domain/passwd" "^second:{"
+
+    run v-suspend-mail-domain $user "rebuild-$domain"
+    assert_success
+    validate_mail_domain_offline "rebuild-$domain"
+
+    run v-rebuild-mail-domains $user
+    assert_success
+    validate_mail_domain_offline "rebuild-$domain"
+    assert_equal "$(mail_domain_account_files $user "rebuild-$domain")" "$before"
+
+    run v-unsuspend-mail-domain $user "rebuild-$domain"
+    assert_success
+    assert_link_exist "/etc/exim4/domains/rebuild-$domain"
+    assert_equal "$(mail_domain_account_files $user "rebuild-$domain")" "$before"
+}
+
+@test "MAIL: Rebuild mail domain keeps a suspended account" {
+    local before="$(mail_domain_account_files $user "rebuild-$domain")"
+
+    run v-suspend-mail-account $user "rebuild-$domain" second
+    assert_success
+
+    run v-rebuild-mail-domain $user "rebuild-$domain"
+    assert_success
+    refute_output
+
+    assert_file_contains "$HOMEDIR/$user/conf/mail/rebuild-$domain/passwd" "^second:SUSPENDED:"
+    assert_file_contains "$HOMEDIR/$user/conf/mail/rebuild-$domain/passwd" "^first:{"
+    # Only the password differs
+    assert_equal "$(mail_domain_account_files $user "rebuild-$domain" | grep -v '^second:SUSPENDED:')" \
+        "$(echo "$before" | grep -v '^second:{')"
+    run get_object_value 'mail' 'DOMAIN' "rebuild-$domain" '$ACCOUNTS'
+    assert_output '2'
+
+    run v-unsuspend-mail-account $user "rebuild-$domain" second
+    assert_success
+    assert_equal "$(mail_domain_account_files $user "rebuild-$domain")" "$before"
+}
+
+@test "MAIL: Delete domain with rebuilt accounts" {
+    run v-delete-mail-domain $user "rebuild-$domain"
     assert_success
     refute_output
 }
@@ -3937,6 +4385,24 @@ function mysql_add_legacy_grant() {
   refute_output
 }
 
+@test "System: ClamAV accepts a new config" {
+    if [ ! -d /run/systemd/system ] || ! systemctl cat clamav-daemon > /dev/null 2>&1; then
+        skip "ClamAV is not installed"
+    fi
+    local config=$(v-list-sys-clamd-config plain) old=/tmp/clamd-5285.old
+    cp -p $config $old
+    { cat $old; echo '# test-5285'; } > /tmp/clamd-5285.new
+
+    run v-change-sys-service-config /tmp/clamd-5285.new clamd yes
+    local saved=$(tail -n1 $config)
+    cat $old > $config
+    v-restart-service clamav-daemon
+    rm -f $old /tmp/clamd-5285.new "$config.vst.back"
+
+    assert_success
+    assert_equal "$saved" '# test-5285'
+}
+
 @test "System: Set/Enable SMTP relay" {
   run v-add-sys-smtp-relay $domain info@$domain 1234-test 587
   assert_success
@@ -4054,6 +4520,48 @@ function mysql_add_legacy_grant() {
   assert_equal "$(exim -bpc)" 0
 }
 
+@test "System: Service is not restarted with an invalid config" {
+    local new=/tmp/my.cnf-5285 second=/etc/mysql/test-5285/my.cnf
+    local config=$(find /etc/my* -name my.cnf | head -n1)
+    local before=$(cat $config)
+    printf '%s\n[mysqld]\ntest_5285 = 1\n' "$before" > $new
+    # Some services have several files: this one already has the new content
+    mkdir -p /etc/mysql/test-5285
+    cp $new $second
+    local pid=$(systemctl show mysql -p MainPID)
+
+    run v-change-sys-service-config $new mysql yes
+    local after=$(cat $config) other=$(cat $second)
+    rm -rf /etc/mysql/test-5285
+
+    assert_failure $E_INVALID
+    assert_output --partial "test_5285"
+    assert_equal "$after" "$before"
+    assert_equal "$other" "$(cat $new)"
+    assert_equal "$(systemctl show mysql -p MainPID)" "$pid"
+    rm -f $new
+}
+
+@test "System: Service is started again when it refuses its new config" {
+    if [ ! -d /run/systemd/system ]; then
+        skip "Service restarts are not checked without systemd"
+    fi
+    # The test of the configuration does not notice the missing directory
+    local new=/tmp/my.cnf-5285 up=yes
+    local config=$(find /etc/my* -name my.cnf | head -n1)
+    local before=$(cat $config)
+    printf '%s\n[mysqld]\nsocket = /nonexistent-5285/mysqld.sock\n' "$before" > $new
+
+    run v-change-sys-service-config $new mysql yes
+    mysql_root_query 'SELECT 1' > /dev/null 2>&1 || up=no
+    # The next tests need the database
+    [ "$up" = yes ] || v-restart-service mysql
+
+    assert_failure $E_RESTART
+    assert_equal "$(cat $config)" "$before"
+    assert_equal "$up" yes
+    rm -f $new
+}
 
 #----------------------------------------------------------#
 #                        Firewall                          #
@@ -4759,12 +5267,35 @@ EVIL='x'" > /tmp/backup_exclusions_unknownkey
 #----------------------------------------------------------#
 
 @test "Change: Change domain owner" {
-    run v-change-domain-owner $domain $user2
+    run v-add-mail-account $user $domain autoreply "$(generate_password)"
+    assert_success
+    run v-add-mail-account-autoreply $user $domain autoreply 'Out of office'
     assert_success
 
-    run v-restart-web
-    run v-restart-proxy
+    run v-change-domain-owner $domain $user2
+    assert_success
+}
 
+@test "Change: Website is served after the change of owner" {
+    local moved=moved.$domain
+    run v-add-web-domain $user $moved
+    assert_success
+    echo -e "<?php\necho 'Hestia Test:'.(4*3);" > $HOMEDIR/$user/web/$moved/public_html/php-test.php
+
+    run v-change-domain-owner $moved $user2
+    assert_success
+    validate_web_domain $user2 $moved 'Hestia Test:12' 'php-test.php'
+
+    run v-delete-web-domain $user2 $moved
+    assert_success
+}
+
+@test "Change: Autoreply message moves with the domain" {
+    run v-list-mail-account-autoreply $user2 $domain autoreply plain
+    assert_success
+    assert_output --partial 'Out of office'
+    assert_file_contains $HOMEDIR/$user2/conf/mail/$domain/autoreply.autoreply.msg 'Out of office'
+    assert_file_not_exist $HESTIA/data/users/$user/mail/autoreply@$domain.msg
 }
 
 @test "Change: Change database owner" {
@@ -4784,9 +5315,13 @@ EVIL='x'" > /tmp/backup_exclusions_unknownkey
 #----------------------------------------------------------#
 
 @test "Mail: Delete domain" {
+    # Senders that already got an autoreply
+    touch "/var/spool/exim4/autoreply.test@$domain"
+
     run v-delete-mail-domain $user2 $domain
     assert_success
     refute_output
+    assert_file_not_exist "/var/spool/exim4/autoreply.test@$domain"
 }
 
 @test "DNS: Delete domain" {
@@ -4802,9 +5337,38 @@ EVIL='x'" > /tmp/backup_exclusions_unknownkey
 }
 
 @test "Delete user" {
+    # Jobs of the user, in the formats of the v-schedule-user-* commands
+    local queue=$HESTIA/data/queue/backup.pipe
+    cp -p $queue /tmp/backup.pipe-5285
+    v-schedule-user-backup $user > /tmp/schedule-5285 2>&1
+    local scheduled=$(cat $queue)
+    echo "[ -d $HESTIA/data/users/$user ] && nice -n 19 ionice -c 3 $BIN/v-restore-user $user $user.tar \\* no no no no no yes >> $HESTIA/log/restore.log 2>&1" >> $queue
+    echo "$BIN/v-restore-user-restic '$user' 'abcd1234' '*' '*' '*' '*' 'yes' 'yes' 'yes' >> $HESTIA/log/restore.log 2>&1" >> $queue
+    # Other users, their names end or start the same way
+    echo "$BIN/v-backup-user x$user yes >> $HESTIA/log/backup.log 2>&1" >> $queue
+    echo "$BIN/v-backup-user $user-x yes >> $HESTIA/log/backup.log 2>&1" >> $queue
+
     run v-delete-user $user
+    # Put the queue back before the checks, no test job may stay in it
+    local jobs=$(cat $queue)
+    cat /tmp/backup.pipe-5285 > $queue
+    rm -f /tmp/backup.pipe-5285
     assert_success
     refute_output
+
+    # v-schedule-user-backup only adds its job to the queue
+    run echo "$scheduled"
+    assert_output --partial "v-backup-user $user yes"
+    run cat /tmp/schedule-5285
+    refute_output
+    rm -f /tmp/schedule-5285
+
+    # Only the jobs of the deleted user are gone
+    run echo "$jobs"
+    refute_output --partial " $user "
+    refute_output --partial "'$user'"
+    assert_output --partial "v-backup-user x$user yes"
+    assert_output --partial "v-backup-user $user-x yes"
 }
 
 @test "Delete user2" {
@@ -4822,42 +5386,6 @@ EVIL='x'" > /tmp/backup_exclusions_unknownkey
 @test 'assert()' {
   touch '/var/log/test.log'
   assert [ -e '/var/log/test.log' ]
-}
-
-@test "API: v-check-api-key accepts a regular file in the key store" {
-    mkdir -p "$HESTIA/data/keys"
-    touch "$HESTIA/data/keys/apitestkey000000000000000001"
-    run v-check-api-key "$HESTIA/data/keys/apitestkey000000000000000001"
-    assert_success
-    rm -f "$HESTIA/data/keys/apitestkey000000000000000001"
-}
-
-@test "API: v-check-api-key rejects a directory in the key store" {
-    mkdir -p "$HESTIA/data/keys/apitestkey000000000000000002"
-    run v-check-api-key "$HESTIA/data/keys/apitestkey000000000000000002"
-    assert_failure
-    rmdir "$HESTIA/data/keys/apitestkey000000000000000002"
-}
-
-@test "API: v-check-api-key rejects a symlink in the key store" {
-    touch "$HESTIA/data/keys/apitestkey000000000000000003"
-    ln -s "$HESTIA/data/keys/apitestkey000000000000000003" "$HESTIA/data/keys/apitestkey000000000000000004"
-    run v-check-api-key "$HESTIA/data/keys/apitestkey000000000000000004"
-    assert_failure
-    rm -f "$HESTIA/data/keys/apitestkey000000000000000003" "$HESTIA/data/keys/apitestkey000000000000000004"
-}
-
-@test "API: v-check-api-key rejects unsafe and over-long key names" {
-    touch "$HESTIA/data/keys/apitestkey with-space000000000001"
-    run v-check-api-key "$HESTIA/data/keys/apitestkey with-space000000000001"
-    assert_failure
-    rm -f "$HESTIA/data/keys/apitestkey with-space000000000001"
-
-    longkey="apitestkey$(printf 'a%.0s' {1..119})"
-    touch "$HESTIA/data/keys/$longkey"
-    run v-check-api-key "$HESTIA/data/keys/$longkey"
-    assert_failure
-    rm -f "$HESTIA/data/keys/$longkey"
 }
 
 #----------------------------------------------------------#

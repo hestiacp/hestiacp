@@ -17,7 +17,7 @@ class ConcreteCMSSetup extends BaseSetup {
 
     protected array $config = [
         "form" => [
-            "email" => "text",
+            "email" => "email",
             "password" => "password",
             "language" => [
                 "type" => "select",

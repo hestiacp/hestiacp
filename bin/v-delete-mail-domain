@@ -63,6 +63,8 @@ fi
 if [[ "$MAIL_SYSTEM" =~ exim ]]; then
 	rm -f /etc/$MAIL_SYSTEM/domains/$domain_idn
 	rm -rf $HOMEDIR/$user/conf/mail/$domain
+	# Lists of the senders that got an autoreply ("once" in the exim config)
+	rm -f /var/spool/exim4/autoreply.*"@$domain_idn"
 	# Delete relative to the verified root-owned mail directory, so a swapped
 	# "mail" symlink can't redirect the removal outside the user's home. If the
 	# directory can't be verified the data is left alone, the domain is still

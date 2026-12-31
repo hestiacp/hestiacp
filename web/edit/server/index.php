@@ -1608,20 +1608,19 @@ if (!empty($_POST["save"])) {
 
 	if (
 		$_POST["v_api_system"] != $_SESSION["API_SYSTEM"] ||
-		$_POST["v_api"] != $_SESSION["API"] ||
 		$_POST["v_api_allowed_ip"] != $_SESSION["API_ALLOWED_IP"]
 	) {
 		if (empty($_SESSION["error_msg"])) {
-			if ($_POST["v_api"] == "no" && $_POST["v_api_system"] === 0) {
+			// Form values arrive as strings, so compare loosely: "0" === 0 is
+			// false and would run "enable" when the admin chose Disabled.
+			if ((int) $_POST["v_api_system"] === 0 && $_SESSION["API_SYSTEM"] != 0) {
 				exec(HESTIA_CMD . "v-change-sys-api 'disable'", $output, $return_var);
 				check_return_code($return_var, $output);
 				unset($output);
 			}
 			if (
-				$_POST["v_api"] == "yes" ||
-				($_POST["v_api_system"] !== 0 &&
-					$_POST["v_api_system"] != $_SESSION["API_SYSTEM"]) ||
-				$_POST["v_api"] != $_SESSION["API"]
+				(int) $_POST["v_api_system"] !== 0 &&
+				$_POST["v_api_system"] != $_SESSION["API_SYSTEM"]
 			) {
 				exec(HESTIA_CMD . "v-change-sys-api 'enable'", $output, $return_var);
 				check_return_code($return_var, $output);
@@ -1646,27 +1645,6 @@ if (!empty($_POST["save"])) {
 			}
 		}
 
-		// Change API access
-		if (empty($_SESSION["error_msg"])) {
-			if ($_POST["v_api"] != $_SESSION["API"]) {
-				$api_status = "no";
-				if ($_POST["v_api"] == "yes") {
-					$api_status = "yes";
-				}
-				exec(
-					HESTIA_CMD . "v-change-sys-config-value API " . quoteshellarg($api_status),
-					$output,
-					$return_var,
-				);
-				check_return_code($return_var, $output);
-				unset($output);
-				if (empty($_SESSION["error_msg"])) {
-					$v_api = $_POST["v_api"];
-				}
-				$v_security_adv = "yes";
-			}
-		}
-
 		// Change API allowed IPs
 		if (empty($_SESSION["error_msg"])) {
 			if ($_POST["v_api_allowed_ip"] != $_SESSION["API_ALLOWED_IP"]) {
@@ -1680,7 +1658,15 @@ if (!empty($_POST["save"])) {
 						$ips[] = trim($ip);
 					}
 				}
-				if (implode(",", $ips) != $_SESSION["API_ALLOWED_IP"]) {
+				if (in_array("allow-all", $ips) && count($ips) > 1) {
+					$_SESSION["error_msg"] = _(
+						"allow-all can not be combined with other IP addresses. Remove the other IP addresses or remove allow-all.",
+					);
+				}
+				if (
+					empty($_SESSION["error_msg"]) &&
+					implode(",", $ips) != $_SESSION["API_ALLOWED_IP"]
+				) {
 					exec(
 						HESTIA_CMD .
 							"v-change-sys-config-value API_ALLOWED_IP " .

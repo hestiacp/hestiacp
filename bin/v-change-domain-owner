@@ -193,7 +193,6 @@ if [ -n "$web_data" ]; then
 
 	# Rebuild config
 	$BIN/v-unsuspend-web-domain "$user" "$domain" no >> /dev/null 2>&1
-	$BIN/v-rebuild-web-domains "$owner" no
 	$BIN/v-rebuild-web-domains "$user"
 
 	# Cleanup old config
@@ -272,6 +271,14 @@ if [ -n "$mail_data" ]; then
 	echo "$mail_data" >> $HESTIA/data/users/$user/mail.conf
 	mv -f $HESTIA/data/users/$owner/mail/$domain.conf \
 		$HESTIA/data/users/$user/mail/
+
+	# Move autoreply messages
+	for msg in "$HESTIA/data/users/$owner/mail/"*"@$domain.msg"; do
+		[ -f "$msg" ] && mv -f "$msg" "$HESTIA/data/users/$user/mail/"
+	done
+	for msg in "$HOMEDIR/$owner/conf/mail/$domain/"autoreply.*.msg; do
+		[ -f "$msg" ] && mv -f "$msg" "$HOMEDIR/$user/conf/mail/$domain/"
+	done
 
 	# Move DKIM
 	if [ -e "$HESTIA/data/users/$owner/mail/$domain.pem" ]; then
@@ -389,6 +396,7 @@ if [ -n "$old_ipv6" ] && [ -f "$HESTIA/data/ips/$old_ipv6" ]; then
 		increase_ip_value "$new_ipv6"
 	fi
 fi
+
 # Send notification to panel
 if [ -n "$web_data" ] || [ -n "$dns_data" ] || [ -n "$mail_data" ]; then
 	$BIN/v-add-user-notification "$user" "$domain has been added to your account" ''

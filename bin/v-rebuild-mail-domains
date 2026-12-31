@@ -1,6 +1,6 @@
 #!/bin/bash
 # info: rebuild mail domains
-# options: USER
+# options: USER [RESTART]
 #
 # example: v-rebuild-mail-domains admin
 #
@@ -12,6 +12,7 @@
 
 # Argument definition
 user=$1
+restart=$2
 
 # Includes
 # shellcheck source=/etc/hestiacp/hestia.conf
@@ -40,8 +41,8 @@ fi
 #                    Verifications                         #
 #----------------------------------------------------------#
 
-check_args '1' "$#" 'USER'
-is_format_valid 'user'
+check_args '1' "$#" 'USER [RESTART]'
+is_format_valid 'user' 'restart'
 is_system_enabled "$MAIL_SYSTEM" 'MAIL_SYSTEM'
 is_object_valid 'user' 'USER' "$user"
 check_user=$(is_object_unsuspended 'user' 'USER' "$user")
@@ -63,6 +64,16 @@ check_hestia_demo_mode
 for domain in $(search_objects 'mail' 'SUSPENDED' "*" 'DOMAIN'); do
 	$BIN/v-rebuild-mail-domain "$user" "$domain" "no"
 done
+
+# Restarting web server
+$BIN/v-restart-web "$restart"
+check_result $? "Web restart failed" > /dev/null
+
+$BIN/v-restart-proxy "$restart"
+check_result $? "Proxy restart failed" > /dev/null
+
+$BIN/v-restart-mail "$restart"
+check_result $? "Mail restart failed" > /dev/null
 
 #----------------------------------------------------------#
 #                       Hestia                             #

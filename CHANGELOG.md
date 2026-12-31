@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [1.10.12] - Service Release
 
+### Security
+
+- Disable APCu by default for PHP-FPM, in `99-hestia-opcache-isolation.ini`. This is the same problem that was fixed for OPcache in 1.10.11: all pools of one PHP version share the APCu cache, and APCu does not check permissions, so every user could read and change what other users' sites and phpMyAdmin, phpPgAdmin and webmail stored there. To use APCu for a site anyway, add `php_admin_flag[apc.enabled] = on` to its pool configuration. Sites of the same PHP version that enable it share their cache with each other
+
 ### Changes
 
 - Use ECDSA P-384 (`ecdsa-384`) as the recommended and default key type for new Let's Encrypt and self-signed certificates, instead of ECDSA P-256. Existing certificates keep their key type when they are renewed or reissued

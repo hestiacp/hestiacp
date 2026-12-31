@@ -609,7 +609,7 @@ rclone_backup() {
 	cd $BACKUP/
 
 	if [ -z "$BPATH" ]; then
-		rclone copy -v $user.$backup_new_date.tar $HOST:$backup
+		rclone copy -v $user.$backup_new_date.tar $HOST:
 		if [ "$?" -ne 0 ]; then
 			[ "$localbackup" = 'yes' ] || rm -f $user.$backup_new_date.tar
 			remote_backup_failed "$E_CONNECT" "Error: rclone failed to upload $user.$backup_new_date.tar to $HOST"

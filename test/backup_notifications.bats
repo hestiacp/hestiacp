@@ -10,6 +10,7 @@ setup() {
 	export HESTIA="$BATS_TEST_TMPDIR/hestia"
 	export mails="$BATS_TEST_TMPDIR/mails"
 	export storage="$BATS_TEST_TMPDIR/storage"
+	export targets="$BATS_TEST_TMPDIR/targets"
 	export backups="$BATS_TEST_TMPDIR/backup"
 	export homes="$BATS_TEST_TMPDIR/home"
 	queue="$HESTIA/data/queue/backup.pipe"
@@ -60,7 +61,7 @@ mysql() { mariadb; }
 psql() { echo "Can't connect" >&2; return 1; }
 runuser() { cat > /dev/null; [ -z "$broken_ftp" ] || echo 'Login failed.'; }
 b2() { [ "$1 $2" != 'file upload' ] || upload "$4"; }
-rclone() { [ "$1" != copy ] || upload "$3"; }
+rclone() { [ "$1" != copy ] || { echo "$4" >> "$targets"; upload "$3"; }; }
 upload() { [ -z "$broken_upload" ] && cp "$1" "$storage/"; }
 EOS
 }
@@ -170,4 +171,15 @@ assert_no_temporary_files() {
 		assert_output --partial "BACKUP='$(cd "$backups" && ls ./*.tar | cut -c 3-)' TYPE='local'"
 		assert_no_temporary_files
 	done
+}
+
+@test "Rclone uploads to the top folder after a local backup was rotated" {
+	use_backup_system local,rclone
+	sed -i '/^BPATH=/d' "$HESTIA/conf/rclone.backup.conf"
+	touch "$backups/pilot.2026-01-01_00-00-00.tar" "$backups/pilot.2026-01-02_00-00-00.tar"
+	run_backup
+	assert_success
+	[ ! -e "$backups/pilot.2026-01-01_00-00-00.tar" ]
+	run cat "$targets"
+	assert_output 'remote:'
 }

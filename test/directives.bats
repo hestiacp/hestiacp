@@ -17,6 +17,8 @@ function setup() {
 	domain=directives-5285.hestiacp.com
 	domain2=directives2-5285.hestiacp.com
 	domain3=directives3-5285.hestiacp.com
+	domain4=directives4-5285.hestiacp.com
+	domain5=directives5-5285.hestiacp.com
 	source $HESTIA/func/main.sh
 	source $HESTIA/conf/hestia.conf
 	source $HESTIA/func/ip.sh
@@ -547,6 +549,75 @@ function assert_nginx_ok() {
 	save_lifecycle $user $domain3
 }
 
+@test "DIRECTIVES: Zone that another domain uses" {
+	local backup
+	run v-backup-user $user
+	assert_success
+	backup=$(ls -t /backup/$user.*.tar | head -n1)
+	run v-add-web-domain $user2 $domain4
+	assert_success
+	echo 'limit_req_zone $binary_remote_addr zone=directives_shared:1m rate=9r/s;' > $http
+	run v-change-web-domain-directives $user $domain3 $http '' ''
+	assert_success
+	echo 'limit_req zone=directives_shared burst=9;' > $server
+	run v-change-web-domain-directives $user2 $domain4 '' $server ''
+	assert_success
+
+	# Nothing is changed
+	run v-delete-web-domain $user $domain3
+	assert_failure $E_INUSE
+	assert_output --partial 'other web domains use'
+	run v-delete-user $user
+	assert_failure
+	run v-restore-user $user "$(basename $backup)" $domain3 no no no no no
+	assert_success
+	assert_output --partial 'not restored, other web domains use the current ones'
+	run v-list-web-domain $user $domain3
+	assert_success
+	run v-list-web-domain $user $domain
+	assert_success
+	assert_file_contains $conf3/directives/nginx_http 'directives_shared'
+	assert_nginx_ok
+	run find /etc/nginx -maxdepth 1 -name 'directives.*'
+	refute_output
+
+	# Domains that are deleted together may use each other
+	echo 'limit_req zone=directives_shared burst=9;' > $server
+	run v-add-web-domain $user2 $domain5
+	assert_success
+	run v-change-web-domain-directives $user2 $domain4 '' '' ''
+	assert_success
+	run v-change-web-domain-directives $user $domain3 '' '' ''
+	assert_success
+	run v-change-web-domain-directives $user2 $domain4 $http '' ''
+	assert_success
+	run v-change-web-domain-directives $user2 $domain5 '' $server ''
+	assert_success
+	run v-delete-web-domain $user2 $domain4
+	assert_failure $E_INUSE
+	run v-delete-web-domains $user2
+	assert_success
+	assert_nginx_ok
+	run v-list-web-domains $user2 plain
+	refute_output
+	save_lifecycle $user $domain3
+}
+
+@test "DIRECTIVES: Name that can not be resolved for a moment" {
+	cp /etc/hosts $BATS_TEST_TMPDIR/hosts
+	echo '127.0.0.1 directives-5285.invalid' >> /etc/hosts
+	write_lifecycle
+	echo 'location = /proxy { proxy_pass http://directives-5285.invalid:9; }' >> $server
+	run v-change-web-domain-directives $user $domain3 $http $server ''
+	cat $BATS_TEST_TMPDIR/hosts > /etc/hosts
+	assert_success
+	run v-rebuild-web-domain $user $domain3
+	assert_file_not_exist $conf3/directives/error
+	assert_link_exist $conf3/nginx.conf_directives
+	assert_request $domain3 /probe '418 '
+	save_lifecycle $user $domain3
+}
+
 @test "DIRECTIVES: Delete domain" {
 	run v-delete-web-domain $user $domain3
 	assert_success
@@ -573,5 +644,5 @@ function assert_nginx_ok() {
 	assert_success
 	assert_link_not_exist /etc/nginx/conf.d/domains/$domain2.http_directives.conf
 	assert_nginx_ok
-	sed -i "/directives[23]*-5285/d" $HESTIA/data/users/$ROOT_USER/notifications.conf
+	sed -i "/directives[2-5]*-5285/d" $HESTIA/data/users/$ROOT_USER/notifications.conf
 }

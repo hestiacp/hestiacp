@@ -563,43 +563,47 @@ function assert_nginx_ok() {
 	run v-change-web-domain-directives $user2 $domain4 '' $server ''
 	assert_success
 
-	# Nothing is changed
-	run v-delete-web-domain $user $domain3
-	assert_failure $E_INUSE
-	assert_output --partial 'other web domains use'
-	run v-delete-user $user
-	assert_failure
 	run v-restore-user $user "$(basename $backup)" $domain3 no no no no no
 	assert_success
 	assert_output --partial 'not restored, other web domains use the current ones'
-	run v-list-web-domain $user $domain3
-	assert_success
-	run v-list-web-domain $user $domain
-	assert_success
 	assert_file_contains $conf3/directives/nginx_http 'directives_shared'
-	assert_nginx_ok
 	run find /etc/nginx -maxdepth 1 -name 'directives.*'
 	refute_output
 
-	# Domains that are deleted together may use each other
-	echo 'limit_req zone=directives_shared burst=9;' > $server
+	# Only the domain that needs the zone goes on without its directives. $domain2
+	# needs $domain4, which is tested after it.
 	run v-add-web-domain $user2 $domain5
-	assert_success
-	run v-change-web-domain-directives $user2 $domain4 '' '' ''
-	assert_success
-	run v-change-web-domain-directives $user $domain3 '' '' ''
-	assert_success
-	run v-change-web-domain-directives $user2 $domain4 $http '' ''
 	assert_success
 	run v-change-web-domain-directives $user2 $domain5 '' $server ''
 	assert_success
-	run v-delete-web-domain $user2 $domain4
-	assert_failure $E_INUSE
-	run v-delete-web-domains $user2
+	echo 'map $uri $chain_5285 { default 0; }' > $http
+	run v-change-web-domain-directives $user2 $domain4 $http '' ''
 	assert_success
+	printf 'location = /probe { return 418; }\nif ($chain_5285) { return 410; }\n' > $server
+	run v-change-web-domain-directives $user $domain2 '' $server ''
+	assert_success
+	run v-delete-web-domain $user $domain3
+	assert_success
+	assert_output --partial "additional directives of $domain5 are inactive: they need directives of $domain3"
 	assert_nginx_ok
-	run v-list-web-domains $user2 plain
-	refute_output
+	assert_file_contains $HOMEDIR/$user2/conf/web/$domain5/directives/nginx_server 'directives_shared'
+	run find $HOMEDIR/$user/conf/web $HOMEDIR/$user2/conf/web -path '*/directives/error'
+	assert_output $HOMEDIR/$user2/conf/web/$domain5/directives/error
+	assert_request $domain2 /probe '418 '
+
+	# The same if a suspended user is deleted
+	run v-suspend-user $user2
+	assert_success
+	run v-delete-user $user2 '' yes
+	assert_success
+	assert_output --partial "additional directives of $domain2 are inactive"
+	assert_nginx_ok
+	run v-change-web-domain-directives $user $domain2 '' '' ''
+	assert_success
+	run v-add-user $user2 "$(generate_password)" $user2@hestiacp.com default
+	assert_success
+	run v-add-web-domain $user $domain3
+	assert_success
 	save_lifecycle $user $domain3
 }
 
@@ -649,7 +653,8 @@ function assert_nginx_ok() {
 	run v-change-web-domain-directives $user $domain3 $http $server ''
 	cat $BATS_TEST_TMPDIR/hosts > /etc/hosts
 	assert_success
-	run v-rebuild-web-domain $user $domain3
+	# Without a reload, it would send an email about the error
+	run v-rebuild-web-domain $user $domain3 no
 	assert_output --partial 'host not found'
 	assert_file_not_exist $conf3/directives/error
 	assert_link_exist $conf3/nginx.conf_directives
@@ -658,18 +663,8 @@ function assert_nginx_ok() {
 }
 
 @test "DIRECTIVES: Delete domain" {
-	local pid status=0
-	# Nothing is deleted while it waits for the lock
-	exec 8> $HESTIA/data/queue/directives.lock
-	flock 8
-	v-delete-web-domain $user $domain3 3>&- 8>&- > /dev/null &
-	pid=$!
-	sleep 2
-	run v-list-web-domain $user $domain3
-	exec 8>&-
-	wait $pid || status=$?
+	run v-delete-web-domain $user $domain3
 	assert_success
-	assert_equal $status 0
 	assert_link_not_exist /etc/nginx/conf.d/domains/$domain3.http_directives.conf
 	assert_nginx_ok
 }

@@ -25,6 +25,7 @@ All notable changes to this project will be documented in this file.
 - Save the rate limit of a mail account on new installations. It was only written to the Exim configuration, so the next rebuild replaced it with the limit of the domain or the server
 - Restore mail domains with a Let's Encrypt certificate from restic backups. A link in their configuration made the restore of the domain, or of the whole user, fail. The CA certificate is now restored too, so mail clients and webmail can verify the certificate again, and Dovecot is reloaded to use it #6242
 - Use the whole password for the web statistics login. A password with a space was cut at the first space, so `P$ssword 2026` was saved as `P$ssword`. New passwords are also hashed with SHA-512 instead of MD5. Existing passwords don't change until they are set again
+- Take mail domains with a non-ASCII name offline when they or their user are suspended, and make their SMTP relay work. The upgrade fixes domains that are already suspended
 
 ## [1.10.11] - Service Release
 

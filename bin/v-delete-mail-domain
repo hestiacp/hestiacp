@@ -61,7 +61,7 @@ fi
 
 # Deleting exim configuration files
 if [[ "$MAIL_SYSTEM" =~ exim ]]; then
-	rm -f /etc/$MAIL_SYSTEM/domains/$domain_idn
+	rm -f /etc/$MAIL_SYSTEM/domains/$domain_idn /etc/$MAIL_SYSTEM/domains/$domain
 	rm -rf $HOMEDIR/$user/conf/mail/$domain
 	# Delete relative to the verified root-owned mail directory, so a swapped
 	# "mail" symlink can't redirect the removal outside the user's home. If the

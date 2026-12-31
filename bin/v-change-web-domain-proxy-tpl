@@ -31,6 +31,8 @@ source $HESTIA/func/domain.sh
 source $HESTIA/func/app.sh
 # shellcheck source=/usr/local/hestia/func/ip.sh
 source $HESTIA/func/ip.sh
+# shellcheck source=/usr/local/hestia/func/directives.sh
+source $HESTIA/func/directives.sh
 # load config file
 source_conf "$HESTIA/conf/hestia.conf"
 
@@ -88,6 +90,9 @@ fi
 # Updating config
 update_object_value 'web' 'DOMAIN' "$domain" '$PROXY' "$PROXY"
 update_object_value 'web' 'DOMAIN' "$domain" '$PROXY_EXT' "$extensions"
+
+# Testing the additional directives with the new configuration
+verify_web_directives
 
 # Restarting proxy
 $BIN/v-restart-proxy "$restart"

@@ -67,6 +67,8 @@ After modifying an existing template, you need to rebuild the user configuration
 
 ## How can I change settings for a specific domain
 
+To add nginx or Apache2 directives to a domain, see [Additional nginx and Apache directives](../user-guide/web-domains#additional-nginx-and-apache-directives).
+
 With the switch to PHP-FPM there are currently 2 different ways:
 
 1. Using `.user.ini` in the home directory `/home/user/web/domain.tld/public_html`.

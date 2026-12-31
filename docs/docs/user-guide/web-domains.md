@@ -145,3 +145,74 @@ For servers running Nginx only, pick the template matching the app name you are 
 When Nginx caching is enabled (using FastCGI cache or with a caching-enabled template), you can purge the cache via the **<i class="fas fa-fw fa-trash"></i> Purge Nginx Cache** button.
 
 When using Nginx only, you can enable FastCGI caching using the **Enable FastCGI Cache** box. When checked, an option is shown to determine for how long the cache is considered valid.
+
+### Additional nginx and Apache directives
+
+::: info
+Only admins can see and change these fields. Users without admin rights keep the options of their templates.
+:::
+
+Add directives to a single domain without a custom template. They are kept when the domain is rebuilt or its template is changed.
+
+1. Click the **<i class="fas fa-fw fa-cog"></i> Advanced Options** button.
+2. Fill in the fields under **Additional directives**.
+3. Click the **<i class="fas fa-fw fa-save"></i> Save** button in the top right.
+
+Only the fields of the web servers that serve the domain are shown:
+
+| Field                                              | Web server | Used for                                   |
+| -------------------------------------------------- | ---------- | ------------------------------------------ |
+| **Outside of the server block**                    | nginx      | `map`, `geo`, `limit_req_zone`, `upstream` |
+| **Inside of the server block, for HTTP and HTTPS** | nginx      | `location`, `rewrite`, `if`, `add_header`  |
+| **Inside of the VirtualHost, for HTTP and HTTPS**  | Apache2    | `RewriteRule`, `RewriteMap`, `Header`      |
+
+The web servers test all fields together. If one of them has an error, none is changed and the error of the web server is shown.
+
+From the command line, use `v-change-web-domain-directives` and `v-list-web-domain-directives`.
+
+::: warning
+Directives outside of the server block are shared by all domains of the server. Include the name of the domain in the names of variables, zones and upstreams.
+:::
+
+#### Example: redirects from a list
+
+Outside of the server block:
+
+```nginx
+map $uri $example_com_redirect {
+	include /home/user/conf/web/example.com/redirects.map;
+}
+```
+
+Inside of the server block:
+
+```nginx
+if ($example_com_redirect) {
+	return 301 $example_com_redirect;
+}
+```
+
+`redirects.map` has one line per redirect, for example `/old-page /new-page;`. Create it before you save the directives.
+
+Hestia does not manage files that you include. They are not part of the backup, they stay in the old folder when the domain is renamed, and they are deleted with the old configuration when the domain is moved to another user. After you change one, run `nginx -t && systemctl reload nginx`.
+
+#### Moving your own configuration files into the fields
+
+Directives in files that you added by hand, for example `/etc/nginx/conf.d/example.redirects.conf` and `/home/user/conf/web/example.com/nginx.conf_redirects`, can be moved into the fields:
+
+1. Move these files to another folder as a backup. Remove the `nginx.ssl.conf_*` copy or link too. A variable that is defined in the file and in the field is refused. nginx keeps the loaded configuration until it is reloaded.
+2. Paste the content of the file in `/etc/nginx/conf.d` into **Outside of the server block**, and the content of `nginx.conf_*` into **Inside of the server block**.
+3. Save. If there is an error, correct it, or move the files back.
+
+Leave files that the directives include, like `redirects.map`, where they are.
+
+#### Good to know
+
+- **Inactive directives**: if another change of the domain, like a new template or a restored backup, makes the web server refuse them, they are kept but not used. Admins get a notification, and the page shows the reason. Correct them, or check **I have reviewed them, activate them when I save**.
+- **Deleted domains**: if other domains use a zone or variable of a domain that is deleted, their directives become inactive.
+- **Disabled proxy**: on servers with nginx and Apache2, the nginx directives of a domain are deleted when its proxy is disabled.
+- **Host names**: nginx does not start or reload if it can't resolve a host name in `proxy_pass` or `upstream`. Remove names that no longer exist, they affect all domains of the server.
+- **`limit_req_zone`, `limit_conn_zone` and cache zones**: to change the key of a zone, also change its name. nginx can't change the key of a zone that is in use.
+- **`log_format`**: can't be used here, nginx needs it before the first domain is loaded. Put it in a file in `/etc/nginx/conf.d/`.
+- **Let's Encrypt**: a `return` inside of the server block also redirects the validation requests, so certificates are not renewed. Leave them out: `if ($uri !~ ^/\.well-known/) { return 301 https://www.example.net$request_uri; }`
+- **Passwords**: don't add any. The owner of the domain can read the directives in a backup.

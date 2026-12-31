@@ -2339,6 +2339,31 @@ v-change-web-domain-backend-tpl admin acme.com PHP-7_4
 
 This function changes backend template
 
+## v-change-web-domain-directives
+
+[Source](https://github.com/hestiacp/hestiacp/blob/release/bin/v-change-web-domain-directives)
+
+change additional web server directives of a web domain
+
+**Options**: `USER` `DOMAIN` `NGINX_HTTP` `NGINX_SERVER` `APACHE` `[RESTART]`
+
+**Examples**:
+
+```bash
+v-change-web-domain-directives admin example.com /tmp/http.conf /tmp/server.conf /tmp/apache.conf
+v-change-web-domain-directives admin example.com '' /tmp/server.conf ''
+```
+
+This function replaces the additional directives of a web domain with the
+content of the given files, which must be regular files directly under /tmp.
+An empty argument removes the directives of that level. NGINX_HTTP is loaded
+outside of the server block (map, limit_req_zone, upstream), NGINX_SERVER
+inside of it for HTTP and HTTPS (location, rewrite, add_header). APACHE is
+loaded inside of the VirtualHost for HTTP and HTTPS (RewriteMap, Header).
+All levels are tested and applied together. If a test fails nothing is
+changed and the error of the web server is shown. Directives for a web server
+that the domain does not use are refused.
+
 ## v-change-web-domain-dirlist
 
 [Source](https://github.com/hestiacp/hestiacp/blob/release/bin/v-change-web-domain-dirlist)
@@ -5655,6 +5680,24 @@ v-list-web-domain-backendtpl-all json
 ```
 
 This command returns all web domains from all users grouped by the backend template in use and the domain owner.
+
+## v-list-web-domain-directives
+
+[Source](https://github.com/hestiacp/hestiacp/blob/release/bin/v-list-web-domain-directives)
+
+list additional web server directives of a web domain
+
+**Options**: `USER` `DOMAIN` `[FORMAT]`
+
+**Examples**:
+
+```bash
+v-list-web-domain-directives admin example.com json
+```
+
+This function for obtaining the additional directives of a web domain. ERROR
+is the reason why the directives are saved but not active, it is empty if
+they are active.
 
 ## v-list-web-domain-errorlog
 

@@ -247,6 +247,11 @@ function validate_mail_domain_offline() {
     done
 }
 
+# Print the zone file of a DNS domain without its serial number
+function dns_zone_file() {
+    sed -E '/^ +[0-9]{10}$/d' "$HOMEDIR/$1/conf/dns/$2.db"
+}
+
 function validate_webmail_domain() {
     local user=$1
     local domain=$2
@@ -3285,6 +3290,89 @@ function delete_http3_firewall_rules() {
 
 @test "DNS: Unsuspend domain" {
     run v-unsuspend-dns-domain $user $domain
+    assert_success
+    refute_output
+}
+
+@test "DNS: Rebuild suspended domain keeps its records" {
+    [ -z "$DNS_SYSTEM" ] && skip
+
+    run v-add-dns-domain $user "rebuild-$domain" 198.18.0.125
+    assert_success
+    refute_output
+    local zone="$HOMEDIR/$user/conf/dns/rebuild-$domain.db"
+    local before="$(dns_zone_file $user "rebuild-$domain")"
+    local serial=$(grep -E '^ +[0-9]{10}$' "$zone")
+
+    run v-suspend-dns-domain $user "rebuild-$domain"
+    assert_success
+    run v-rebuild-dns-domains $user
+    assert_success
+    run grep -F "/dns/rebuild-$domain.db" /etc/bind/named.conf
+    assert_failure
+
+    run v-unsuspend-dns-domain $user "rebuild-$domain"
+    assert_success
+    refute_output
+    assert_file_contains /etc/bind/named.conf "/dns/rebuild-$domain.db"
+
+    assert_equal "$(dns_zone_file $user "rebuild-$domain")" "$before"
+    assert [ $(grep -E '^ +[0-9]{10}$' "$zone") -gt $serial ]
+    if command -v named-checkzone > /dev/null; then
+        run named-checkzone -i local "rebuild-$domain" "$zone"
+        assert_success
+    fi
+}
+
+@test "DNS: Rebuild domain only leaves out a suspended record" {
+    [ -z "$DNS_SYSTEM" ] && skip
+
+    local before="$(dns_zone_file $user "rebuild-$domain")"
+    # The last record, its flag must not be taken for the one of the domain
+    local id=$(tail -n1 "$HESTIA/data/users/$user/dns/rebuild-$domain.conf" | cut -d "'" -f 2)
+
+    run v-suspend-dns-record $user "rebuild-$domain" "$id"
+    assert_success
+    run v-rebuild-dns-domain $user "rebuild-$domain"
+    assert_success
+
+    assert_file_contains /etc/bind/named.conf "/dns/rebuild-$domain.db"
+    assert_equal "$(dns_zone_file $user "rebuild-$domain")" "$(echo "$before" | head -n -1)"
+}
+
+@test "DNS: Rebuild and unsuspend IDN domain without a UTF-8 locale" {
+    [ -z "$DNS_SYSTEM" ] && skip
+
+    run v-add-dns-domain $user bløst.рф 198.18.0.125
+    assert_success
+    local before="$(dns_zone_file $user bløst.рф)"
+
+    run env LC_ALL=C v-rebuild-dns-domains $user
+    assert_success
+    assert_file_contains /etc/bind/named.conf 'zone "xn--blst-hra.xn--p1ai" '
+    assert_equal "$(dns_zone_file $user bløst.рф)" "$before"
+
+    run env LC_ALL=C v-suspend-dns-domain $user bløst.рф
+    assert_success
+    run grep -F "/dns/bløst.рф.db" /etc/bind/named.conf
+    assert_failure
+
+    run env LC_ALL=C v-unsuspend-dns-domain $user bløst.рф
+    assert_success
+    assert_file_contains /etc/bind/named.conf 'zone "xn--blst-hra.xn--p1ai" '
+    assert_equal "$(dns_zone_file $user bløst.рф)" "$before"
+    run grep -F 'zone ""' /etc/bind/named.conf
+    assert_failure
+}
+
+@test "DNS: Delete rebuilt domains" {
+    [ -z "$DNS_SYSTEM" ] && skip
+
+    run v-delete-dns-domain $user "rebuild-$domain"
+    assert_success
+    refute_output
+
+    run v-delete-dns-domain $user bløst.рф
     assert_success
     refute_output
 }

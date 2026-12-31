@@ -620,12 +620,13 @@ update_domain_zone() {
 	parse_object_kv_list "$domain_param"
 	local zone_ttl="$TTL"
 	local value_for_zone
-	SOA=$(idn2 --quiet "$SOA")
+	# idn2 fails when the locale is not UTF-8
+	SOA=$(LC_ALL=C.UTF-8 idn2 --quiet "$SOA")
 	if [ -z "$SERIAL" ]; then
 		SERIAL=$serial_base
 	fi
 	if [[ "$domain" = *[![:ascii:]]* ]]; then
-		domain_idn=$(idn2 --quiet "$domain")
+		domain_idn=$(LC_ALL=C.UTF-8 idn2 --quiet "$domain")
 	else
 		domain_idn=$domain
 	fi
@@ -658,6 +659,8 @@ update_domain_zone() {
 		check_result "$E_INVALID" "invalid dns record format in $USER_DATA/dns/$domain.conf"
 	fi
 
+	# Don't overwrite the flag of the zone with the one of its last record
+	local SUSPENDED
 	while IFS= read -r -d '' RECORD && IFS= read -r -d '' TYPE \
 		&& IFS= read -r -d '' PRIORITY && IFS= read -r -d '' VALUE \
 		&& IFS= read -r -d '' SUSPENDED && IFS= read -r -d '' TIME \
@@ -666,9 +669,9 @@ update_domain_zone() {
 		# inherit zone TTL if record lacks explicit TTL value
 		[ -z "$TTL" ] && TTL="$zone_ttl"
 
-		RECORD=$(idn2 --quiet "$RECORD")
+		RECORD=$(LC_ALL=C.UTF-8 idn2 --quiet "$RECORD")
 		if [ "$TYPE" = 'CNAME' ] || [ "$TYPE" = 'MX' ]; then
-			VALUE=$(idn2 --quiet "$VALUE")
+			VALUE=$(LC_ALL=C.UTF-8 idn2 --quiet "$VALUE")
 		elif [ "$TYPE" = 'SRV' ]; then
 			# SRV value is "weight port target" (the priority is stored separately
 			# in the PRIORITY field). Only the trailing target is a host name, so
@@ -676,7 +679,7 @@ update_domain_zone() {
 			# weight/port and a "." target (service unavailable) untouched.
 			read -r srv_weight srv_port srv_target <<< "$VALUE"
 			if [ "$srv_target" != "." ]; then
-				srv_target=$(idn2 --quiet "$srv_target")
+				srv_target=$(LC_ALL=C.UTF-8 idn2 --quiet "$srv_target")
 			fi
 			VALUE="$srv_weight $srv_port $srv_target"
 		fi

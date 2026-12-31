@@ -153,8 +153,8 @@ delete_web_directives() {
 	[ ! -d "$dir" ] || remove_empty_directives
 }
 
-# Move the directives to domain $2 of user $1, the rebuild of that domain
-# activates them
+# Move the directives to domain $2 of user $1. The nginx_http field stays active,
+# other domains may need it. The rebuild of that domain activates the rest.
 move_web_directives() (
 	dir=$(directives_path)
 	[ -d "$dir" ] || exit 0
@@ -163,6 +163,8 @@ move_web_directives() (
 	rm -rf "$HOMEDIR/$1/conf/web/$2/directives"
 	mv -T "$dir" "$HOMEDIR/$1/conf/web/$2/directives"
 	check_result $? "unable to move the additional directives of $domain" "$E_DISK"
+	link_web_directives
+	user=$1 domain=$2
 	link_web_directives
 )
 

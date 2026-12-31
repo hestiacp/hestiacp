@@ -50,14 +50,15 @@ is_system_enabled "$WEB_SYSTEM" 'WEB_SYSTEM'
 is_object_valid 'user' 'USER' "$user"
 is_object_valid 'web' 'DOMAIN' "$domain"
 
-check_nginx_http_in_use "$domain"
-
 # Perform verification if read-only mode is enabled
 check_hestia_demo_mode
 
 #----------------------------------------------------------#
 #                       Action                             #
 #----------------------------------------------------------#
+
+# Deleting additional directives, nothing else has been changed if that fails
+(directives_lock && check_nginx_http_in_use "$domain" && delete_web_directives) || exit $?
 
 # Parsing domain values
 get_domain_values 'web'
@@ -99,9 +100,6 @@ fi
 
 # Deleting domain from web.conf
 sed -i "/DOMAIN='${domain//./[.]}'/ d" "$USER_DATA/web.conf"
-
-# Deleting additional directives, nginx does not start with a broken symlink
-(directives_lock && delete_web_directives) || exit $?
 
 # Deleting proxy
 if [ -n "$PROXY_SYSTEM" ]; then

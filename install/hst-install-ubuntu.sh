@@ -1749,6 +1749,19 @@ if [ -n "$cf_ips" ] && [ "$(echo "$cf_ips" | jq -r '.success//""')" = "true" ]; 
 	echo "real_ip_header CF-Connecting-IP;" >> $cf_inc
 fi
 
+# Retry startup on transient boot-time bind failures (e.g. allow-hotplug / DHCP / IPv6 DAD)
+mkdir -p /etc/systemd/system/nginx.service.d
+cat << 'EOF' > /etc/systemd/system/nginx.service.d/hestia.conf
+[Unit]
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Restart=on-failure
+RestartSec=5s
+EOF
+systemctl daemon-reload > /dev/null 2>&1
+
 update-rc.d nginx defaults > /dev/null 2>&1
 systemctl start nginx >> $LOG
 check_result $? "nginx start failed"
@@ -1803,9 +1816,19 @@ if [ "$apache" = 'yes' ]; then
 	# Prevent remote access to server-status page
 	sed -i '/Allow from all/d' /etc/apache2/mods-available/hestia-status.conf
 
-	# Override sury ProtectHome=read-only so Apache can write to /home
+	# Override sury ProtectHome=read-only so Apache can write to /home,
+	# wait for network-online, and retry on transient boot-time bind failures
 	mkdir -p /etc/systemd/system/apache2.service.d
-	echo -e "[Service]\nProtectHome=no" > /etc/systemd/system/apache2.service.d/hestia.conf
+	cat << 'EOF' > /etc/systemd/system/apache2.service.d/hestia.conf
+[Unit]
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ProtectHome=no
+Restart=on-failure
+RestartSec=5s
+EOF
 	systemctl daemon-reload > /dev/null 2>&1
 
 	update-rc.d apache2 defaults > /dev/null 2>&1

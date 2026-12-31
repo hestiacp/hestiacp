@@ -410,3 +410,41 @@ if [ "$MAIL_SYSTEM" = "exim4" ] && ! fix_exim_forward_smtp_relay; then
 	add_upgrade_message "Exim could not be updated to send forwarded mail through the SMTP relay. Forwarded mail is still delivered directly, as before. Check the upgrade log for details."
 fi
 unset -f fix_exim_forward_smtp_relay 2> /dev/null || true
+
+# Ensure Apache2 and Nginx wait for network-online.target and retry on transient
+# boot-time bind failures (e.g. Debian allow-hotplug, DHCP, or IPv6 DAD races)
+# since Hestia configures explicit IP listeners rather than 0.0.0.0.
+_systemd_reload_needed='no'
+if [ "$WEB_SYSTEM" = "apache2" ] && ! grep -qs "^Restart=on-failure" /etc/systemd/system/apache2.service.d/hestia.conf; then
+	echo "[ * ] Updating Apache2 systemd override for network-online ordering and Restart=on-failure"
+	mkdir -p /etc/systemd/system/apache2.service.d
+	cat << 'EOF' > /etc/systemd/system/apache2.service.d/hestia.conf
+[Unit]
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ProtectHome=no
+Restart=on-failure
+RestartSec=5s
+EOF
+	_systemd_reload_needed='yes'
+fi
+if { [ "$WEB_SYSTEM" = "nginx" ] || [ "$PROXY_SYSTEM" = "nginx" ]; } && ! grep -qs "^Restart=on-failure" /etc/systemd/system/nginx.service.d/hestia.conf; then
+	echo "[ * ] Adding Nginx systemd override for network-online ordering and Restart=on-failure"
+	mkdir -p /etc/systemd/system/nginx.service.d
+	cat << 'EOF' > /etc/systemd/system/nginx.service.d/hestia.conf
+[Unit]
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Restart=on-failure
+RestartSec=5s
+EOF
+	_systemd_reload_needed='yes'
+fi
+if [ "$_systemd_reload_needed" = "yes" ]; then
+	systemctl daemon-reload > /dev/null 2>&1
+fi
+unset _systemd_reload_needed

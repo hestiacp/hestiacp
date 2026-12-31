@@ -11,6 +11,19 @@ v-change-sys-hostname host.domain.tld
 v-add-letsencrypt-host
 ```
 
+## How to use a certificate for an IP address
+
+With nginx as web server or proxy, a website can be reached at `https://<IP>/`. The IPv4 address must be dedicated to the user (not shared) and used by the website. If the server is behind NAT, use the public address.
+
+1. Add a website with the IP address as its name, or add the IP address as an alias of a website that uses it.
+2. Enable SSL for the website and select **Use Let’s Encrypt to obtain SSL certificate**.
+
+Let’s Encrypt certificates for IP addresses are valid for about 6 days. Hestia renews them when less than 4 days are left, so port 80 has to stay reachable from the internet. If the website has the IP address as an alias, its names share this certificate.
+
+You can also install your own certificate if it contains the IP address. The default certificate is used for the address if the certificate of the website doesn’t contain it, for example a wildcard certificate.
+
+If the IP address of the server or an existing NAT address changes, websites and aliases named by it are renamed, except suspended websites, and the next daily renewal gets a certificate for the new address. To get it at once, enable Let’s Encrypt for the website again. If you set a NAT address for the first time, add a website or alias with the public address yourself.
+
 ## Common errors using Let’s Encrypt
 
 ::: info

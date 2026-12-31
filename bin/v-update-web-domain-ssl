@@ -83,6 +83,12 @@ fi
 #                       Hestia                             #
 #----------------------------------------------------------#
 
+# The config of a website with an IP address as alias can be older than the dedicated
+# status of the address
+if [[ ",$(get_object_value 'web' 'DOMAIN' "$domain" '$ALIAS')," =~ ,[0-9.]+, ]]; then
+	$BIN/v-rebuild-web-domain "$user" "$domain" no
+fi
+
 # Restarting web server
 $BIN/v-restart-web "$restart"
 check_result $? "Web restart failed" > /dev/null

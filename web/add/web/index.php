@@ -114,6 +114,11 @@ if (!empty($_POST["ok"]) && $read_only !== true) {
 	if (empty($_POST["v_mail"])) {
 		$_POST["v_mail"] = "no";
 	}
+	// A website named by an IP address has no DNS zone and no mail domain
+	if (filter_var($v_domain, FILTER_VALIDATE_IP)) {
+		$_POST["v_dns"] = "no";
+		$_POST["v_mail"] = "no";
+	}
 	// Add DNS domain
 	if ($_POST["v_dns"] == "on" && empty($_SESSION["error_msg"])) {
 		// Publish AAAA records only for the IPv6 address the web domain listens on

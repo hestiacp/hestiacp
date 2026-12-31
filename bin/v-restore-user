@@ -262,6 +262,12 @@ if [ "$web" != 'no' ] && [ -n "$WEB_SYSTEM" ]; then
 		# Cleanup previous domain keys
 		unset -v DOMAIN IP IP6 ALIAS TPL SSL SSL_HOME SSL_KEY_ALGO SSL_HTTP3 LETSENCRYPT FTP_USER FTP_MD5 BACKEND PROXY PROXY_EXT STATS STATS_USER STATS_CRYPT U_DISK CUSTOM_DOCROOT CUSTOM_PHPROOT
 
+		# A website named by an IP address needs this address
+		if is_ipv4_name "$domain" && [ "$(get_dedicated_public_ip "$domain" "$user")" != "$domain" ]; then
+			echo "Skipping $domain, it is not a dedicated IP address of $user" | tee -a "$tmpdir/restore.log"
+			continue
+		fi
+
 		# Checking domain existence
 		check_config=$(grep -F "DOMAIN='$domain'" $USER_DATA/web.conf)
 		if [ -z "$check_config" ]; then
@@ -329,6 +335,7 @@ if [ "$web" != 'no' ] && [ -n "$WEB_SYSTEM" ]; then
 			done
 
 			# Checking IP address
+			is_ipv4_name "$domain" && IP="$domain"
 			check_ip=$(is_ip_valid $IP $user)
 			if [ -n "$check_ip" ]; then
 				local_ip=''
@@ -338,6 +345,7 @@ if [ "$web" != 'no' ] && [ -n "$WEB_SYSTEM" ]; then
 				old_ip=$IP
 				IP=$ip
 			fi
+			drop_ip_aliases "$user" > >(tee -a "$tmpdir/restore.log")
 
 			# Checking IPv6 address
 			if [ -n "$IP6" ] && [ -n "$(is_ipv6_valid "$IP6" "$user")" ]; then

@@ -47,6 +47,15 @@ source_conf "$HESTIA/conf/hestia.conf"
 # Force UTF-8 so idn2 can handle non-ASCII domains
 export LC_ALL=C.UTF-8
 
+# Subject alternative name of a domain or an IPv4 address
+san_entry() {
+	if is_ipv4_name "$1"; then
+		echo "IP:$1"
+	else
+		echo "DNS:$1"
+	fi
+}
+
 # Json function
 json_list_ssl() {
 	jq -n \
@@ -142,7 +151,8 @@ subj="$subj/OU=$org_unit"
 # The CN (CommonName) has an ASN.1 limit of 64 characters in OpenSSL.
 # If the domain exceeds this limit, the CN is omitted and only the SAN
 # (subjectAltName) is trusted, which is what modern browsers validate.
-if [ ${#domain_idn} -le 64 ]; then
+# An IP address is not valid as CN either.
+if [ ${#domain_idn} -le 64 ] && ! is_ipv4_name "$domain_idn"; then
 	subj="$subj/CN=$domain_idn"
 fi
 
@@ -159,14 +169,14 @@ if [ -z "$aliases" ]; then
 		-key $domain.key \
 		-reqexts SAN \
 		-config <(cat $ssl_conf \
-			<(printf "\n[SAN]\nsubjectAltName=DNS:$domain_idn")) \
+			<(printf "\n[SAN]\nsubjectAltName=$(san_entry "$domain_idn")")) \
 		-out $domain.csr > /dev/null 2>&1
 else
 	for alias in $(echo $domain,$aliases | tr ',' '\n' | sort -u); do
 		if [[ "$alias" = *[![:ascii:]]* ]]; then
 			alias=$(idn2 --quiet $alias)
 		fi
-		dns_aliases="${dns_aliases}DNS:$alias,"
+		dns_aliases="${dns_aliases}$(san_entry "$alias"),"
 	done
 	dns_aliases=$(echo $dns_aliases | sed "s/,$//")
 	openssl req -sha256 -new \
@@ -185,7 +195,7 @@ if [ -z "$aliases" ]; then
 		-days $DAYS \
 		-in $domain.csr \
 		-signkey $domain.key \
-		-extfile <(printf "[SAN]\nsubjectAltName=DNS:$domain_idn") \
+		-extfile <(printf "[SAN]\nsubjectAltName=$(san_entry "$domain_idn")") \
 		-extensions SAN \
 		-out $domain.crt > /dev/null 2>&1
 else

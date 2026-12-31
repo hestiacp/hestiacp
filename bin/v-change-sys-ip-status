@@ -61,6 +61,15 @@ check_hestia_demo_mode
 # Changing IP status
 update_ip_value '$STATUS' "$ip_status"
 
+# Restart only if a website is served on this address, or was until now
+configs=$(cat "/etc/$WEB_SYSTEM/conf.d/$ip.conf" "/etc/$PROXY_SYSTEM/conf.d/$ip.conf" 2> /dev/null)
+update_ip_https
+if [ "$configs" != "$(cat "/etc/$WEB_SYSTEM/conf.d/$ip.conf" "/etc/$PROXY_SYSTEM/conf.d/$ip.conf" 2> /dev/null)" ]; then
+	$BIN/v-rebuild-web-domains "$ip_owner" no
+	$BIN/v-restart-web
+	$BIN/v-restart-proxy
+fi
+
 #----------------------------------------------------------#
 #                       Hestia                             #
 #----------------------------------------------------------#

@@ -104,7 +104,7 @@ if [ -n "$old_ip" ]; then
 		fi
 
 		for user in $("$BIN/v-list-users" list); do
-			sed -i "s/$old_ip/$new_ip/g" $HESTIA/data/users/$user/web.conf
+			replace_website_ip "$old_ip" "$new_ip"
 			$BIN/v-rebuild-web-domains "$user" no
 		done
 

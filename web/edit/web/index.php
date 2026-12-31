@@ -1865,6 +1865,10 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 
 	// Change additional directives. This is the last change, the web server may
 	// refuse them and that must not keep the other changes from being applied
+	if ($_SESSION["WEB_SYSTEM"] != "nginx" && empty($v_proxy)) {
+		// Deleted with the proxy
+		unset($v_directives["NGINX_HTTP"], $v_directives["NGINX_SERVER"]);
+	}
 	$v_directives_changed = !empty($v_directives) && !empty($_POST["v_directives_activate"]);
 	foreach ($v_directives as $field => $directives) {
 		$v_directives[$field] = str_replace(

@@ -59,8 +59,10 @@
 		$blacklist_iplists = [
 			["name" => "[IPv4] " . _("Block Malicious IPs"), "source" => "script:/usr/local/hestia/install/common/firewall/ipset/blacklist.sh"],
 			["name" => "[IPv4] " . _("Block Tor Exit Nodes"), "source" => "https://github.com/internetdata/tor-ip-database/releases/latest/download/tor-exit-ipv4.txt"],
+		];
+		$blacklist_ipv6lists = [
+			["name" => "[IPv6] " . _("Block Malicious IPs"), "source" => "script:/usr/local/hestia/install/common/firewall/ipset/blacklist.ipv6.sh"],
 			["name" => "[IPv6] " . _("Block Tor Exit Nodes"), "source" => "https://github.com/internetdata/tor-ip-database/releases/latest/download/tor-exit-ipv6.txt"],
-			["name" => "[IPv6] " . _("Block Malicious IPs"), 'source' => "script:/usr/local/hestia/install/common/firewall/ipset/blacklist.ipv6.sh"],
 		];
 		?>
 
@@ -81,7 +83,9 @@
 						tabindex="-1"
 						onchange="this.nextElementSibling.value=this.value"
 						data-country-iplists="<?= tohtml(json_encode($country_iplists)) ?>"
+						data-country-ipv6lists="<?= tohtml(json_encode($country_ipv6lists)) ?>"
 						data-blacklist-iplists="<?= tohtml(json_encode($blacklist_iplists)) ?>"
+						data-blacklist-ipv6lists="<?= tohtml(json_encode($blacklist_ipv6lists)) ?>"
 					>
 						<option value=""><?= tohtml( _("Clear")) ?></option>
 					</select>

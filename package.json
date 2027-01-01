@@ -20,10 +20,10 @@
 		"prepare": "husky"
 	},
 	"dependencies": {
-		"@alpinejs/collapse": "^3.17.5",
+		"@alpinejs/collapse": "^3.17.6",
 		"@fortawesome/fontawesome-free": "^7.3.1",
-		"alpinejs": "^3.17.5",
-		"chart.js": "^4.6.2",
+		"alpinejs": "^3.17.6",
+		"chart.js": "^4.6.5",
 		"check-password-strength": "^3.0.0",
 		"floating-vue": "^5.4.0",
 		"nanoid": "^6.0.2",
@@ -35,21 +35,21 @@
 		"@biomejs/biome": "2.6.12",
 		"@prettier/plugin-php": "^0.26.0",
 		"@testing-library/vue": "^8.1.0",
-		"@vitejs/plugin-vue": "^6.0.11",
-		"browserslist": "^4.29.6",
+		"@vitejs/plugin-vue": "^6.1.2",
+		"browserslist": "^4.30.1",
 		"esbuild": "^0.28.2",
 		"husky": "^9.1.7",
-		"jsdom": "^31.0.1",
+		"jsdom": "^31.3.0",
 		"lightningcss": "^1.33.0",
-		"lint-staged": "^17.6.3",
-		"markdownlint-cli2": "^0.24.2",
+		"lint-staged": "^17.7.1",
+		"markdownlint-cli2": "^0.25.0",
 		"prettier": "^3.10.3",
 		"prettier-plugin-nginx": "^2.0.0",
-		"prettier-plugin-sh": "^0.20.2",
+		"prettier-plugin-sh": "^0.21.0",
 		"prettier-plugin-sql": "^0.20.0",
 		"vitepress": "^1.6.4",
 		"vitest": "^5.1.2",
-		"vue": "^3.5.46"
+		"vue": "^3.5.49"
 	},
 	"browserslist": [
 		"defaults"
@@ -59,7 +59,7 @@
 		"postcss": {
 			"nanoid": "^6.0.2"
 		},
-		"katex": "^0.19.1"
+		"katex": "^0.19.8"
 	},
 	"allowScripts": {
 		"fsevents@2.3.3": true,

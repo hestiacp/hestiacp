@@ -54,15 +54,13 @@
 		}
 
 		$country_iplists = generate_iplist($country, "IPv4");
-		// Uncomment below for IPv6
-		// $country_ipv6lists = generate_iplist($country, 'IPv6');
+		$country_ipv6lists = generate_iplist($country, 'IPv6');
 
 		$blacklist_iplists = [
 			["name" => "[IPv4] " . _("Block Malicious IPs"), "source" => "script:/usr/local/hestia/install/common/firewall/ipset/blacklist.sh"],
 			["name" => "[IPv4] " . _("Block Tor Exit Nodes"), "source" => "https://github.com/internetdata/tor-ip-database/releases/latest/download/tor-exit-ipv4.txt"],
 			["name" => "[IPv6] " . _("Block Tor Exit Nodes"), "source" => "https://github.com/internetdata/tor-ip-database/releases/latest/download/tor-exit-ipv6.txt"],
-			// Uncomment below for IPv6
-			// array('name' => "[IPv6] " . _("Block Malicious IPs"), 'source' => "script:/usr/local/hestia/install/common/firewall/ipset/blacklist.ipv6.sh"),
+			["name" => "[IPv6] " . _("Block Malicious IPs"), 'source' => "script:/usr/local/hestia/install/common/firewall/ipset/blacklist.ipv6.sh"],
 		];
 		?>
 

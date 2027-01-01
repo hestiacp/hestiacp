@@ -4,7 +4,8 @@
 #
 # example: v-delete-web-domain-proxy alice lookinglass.com
 #
-# This function of deleting the virtualhost proxy configuration.
+# This function of deleting the virtualhost proxy configuration. The additional
+# nginx directives of the domain (v-change-web-domain-directives) are deleted too.
 
 #----------------------------------------------------------#
 #                Variables & Functions                     #
@@ -25,6 +26,8 @@ source $HESTIA/func/main.sh
 source $HESTIA/func/domain.sh
 # shellcheck source=/usr/local/hestia/func/app.sh
 source $HESTIA/func/app.sh
+# shellcheck source=/usr/local/hestia/func/directives.sh
+source $HESTIA/func/directives.sh
 # load config file
 source_conf "$HESTIA/conf/hestia.conf"
 
@@ -70,6 +73,9 @@ fi
 # Update config
 update_object_value 'web' 'DOMAIN' "$domain" '$PROXY' ''
 update_object_value 'web' 'DOMAIN' "$domain" '$PROXY_EXT' ''
+
+# Deleting the directives that are not used without the proxy
+delete_web_directives "$(PROXY='' directives_fields)"
 
 # Restart proxy server
 $BIN/v-restart-proxy "$restart"

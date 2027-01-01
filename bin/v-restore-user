@@ -44,6 +44,8 @@ source $HESTIA/func/ip.sh
 source $HESTIA/func/db.sh
 # shellcheck source=/usr/local/hestia/func/rebuild.sh
 source $HESTIA/func/rebuild.sh
+# shellcheck source=/usr/local/hestia/func/directives.sh
+source $HESTIA/func/directives.sh
 # shellcheck source=/usr/local/hestia/func/syshealth.sh
 source $HESTIA/func/syshealth.sh
 # load config file
@@ -428,6 +430,10 @@ if [ "$web" != 'no' ] && [ -n "$WEB_SYSTEM" ]; then
 			if [[ "$file" == *.ca ]] || [[ "$file" == *.crt ]] || [[ "$file" == *.key ]] || [[ "$file" == *.pem ]] || [[ "$file" == *.conf ]]; then
 				continue
 			fi
+			if [[ "$file" == *.conf_directives ]]; then
+				# Symlinks to the additional directives, see below
+				continue
+			fi
 			if grep "fastcgi_pass" "$file"; then
 				# Do not allow to run php under a different user
 				continue
@@ -478,6 +484,9 @@ if [ "$web" != 'no' ] && [ -n "$WEB_SYSTEM" ]; then
 
 		# Rebuilding web config for the second time to make sure ftp users keep working
 		rebuild_web_domain_conf
+
+		# Restoring additional directives
+		restore_web_directives "$tmpdir/web/$domain/$backup_system/directives"
 	done
 
 	# Adding user to traffic queue

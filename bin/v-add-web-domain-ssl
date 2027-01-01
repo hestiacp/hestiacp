@@ -34,6 +34,8 @@ source $HESTIA/func/main.sh
 source $HESTIA/func/domain.sh
 # shellcheck source=/usr/local/hestia/func/ip.sh
 source $HESTIA/func/ip.sh
+# shellcheck source=/usr/local/hestia/func/directives.sh
+source $HESTIA/func/directives.sh
 # load config file
 source_conf "$HESTIA/conf/hestia.conf"
 
@@ -121,6 +123,9 @@ increase_user_value "$user" '$U_WEB_SSL'
 # Adding ssl values
 update_object_value 'web' 'DOMAIN' "$domain" '$SSL_HOME' "$SSL_HOME"
 update_object_value 'web' 'DOMAIN' "$domain" '$SSL' "yes"
+
+# Testing the additional directives with the new configuration
+verify_web_directives
 
 # Restarting web server
 $BIN/v-restart-web "$restart"

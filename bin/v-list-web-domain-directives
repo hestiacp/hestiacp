@@ -1,0 +1,97 @@
+#!/bin/bash
+# info: list additional web server directives of a web domain
+# options: USER DOMAIN [FORMAT]
+#
+# example: v-list-web-domain-directives admin example.com json
+#
+# This function for obtaining the additional directives of a web domain. ERROR
+# is the reason why the directives are saved but not active, it is empty if
+# they are active.
+
+#----------------------------------------------------------#
+#                Variables & Functions                     #
+#----------------------------------------------------------#
+
+# Argument definition
+user=$1
+domain=$2
+format=${3-shell}
+
+# Includes
+# shellcheck source=/etc/hestiacp/hestia.conf
+source /etc/hestiacp/hestia.conf
+# shellcheck source=/usr/local/hestia/func/main.sh
+source $HESTIA/func/main.sh
+# shellcheck source=/usr/local/hestia/func/directives.sh
+source $HESTIA/func/directives.sh
+# load config file
+source_conf "$HESTIA/conf/hestia.conf"
+
+# JSON list function
+json_list() {
+	# As files, a field can be longer than an argument may be
+	jq -n --arg domain "$domain" --arg error "$error" \
+		--rawfile http <(cat "$dir/nginx_http" 2> /dev/null) \
+		--rawfile server <(cat "$dir/nginx_server" 2> /dev/null) \
+		--rawfile apache <(cat "$dir/apache" 2> /dev/null) \
+		'{($domain): {NGINX_HTTP: $http, NGINX_SERVER: $server, APACHE: $apache, ERROR: $error}}'
+}
+
+# SHELL list function
+shell_list() {
+	echo "NGINX_HTTP:"
+	echo "$nginx_http"
+	echo "NGINX_SERVER:"
+	echo "$nginx_server"
+	echo "APACHE:"
+	echo "$apache"
+	echo "ERROR:"
+	echo "$error"
+}
+
+# PLAIN list function
+plain_list() {
+	echo "$nginx_http"
+	echo "$nginx_server"
+	echo "$apache"
+	echo "$error"
+}
+
+# CSV list function
+csv_list() {
+	echo "NGINX_HTTP,NGINX_SERVER,APACHE,ERROR"
+	echo "\"${nginx_http//\"/\"\"}\",\"${nginx_server//\"/\"\"}\",\"${apache//\"/\"\"}\",\"${error//\"/\"\"}\""
+}
+
+#----------------------------------------------------------#
+#                    Verifications                         #
+#----------------------------------------------------------#
+
+check_args '2' "$#" 'USER DOMAIN [FORMAT]'
+is_format_valid 'user' 'domain'
+is_object_valid 'user' 'USER' "$user"
+is_object_valid 'web' 'DOMAIN' "$domain"
+
+#----------------------------------------------------------#
+#                       Action                             #
+#----------------------------------------------------------#
+
+dir=$(directives_path)
+nginx_http=$(cat "$dir/nginx_http" 2> /dev/null)
+nginx_server=$(cat "$dir/nginx_server" 2> /dev/null)
+apache=$(cat "$dir/apache" 2> /dev/null)
+error=$(cat "$dir/error" 2> /dev/null)
+
+# Listing data
+case $format in
+	json) json_list ;;
+	plain) plain_list ;;
+	csv) csv_list ;;
+	shell) shell_list ;;
+esac
+
+#----------------------------------------------------------#
+#                       Hestia                             #
+#----------------------------------------------------------#
+
+exit

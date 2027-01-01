@@ -30,6 +30,8 @@ source $HESTIA/func/domain.sh
 source $HESTIA/func/app.sh
 # shellcheck source=/usr/local/hestia/func/ip.sh
 source $HESTIA/func/ip.sh
+# shellcheck source=/usr/local/hestia/func/directives.sh
+source $HESTIA/func/directives.sh
 # load config file
 source_conf "$HESTIA/conf/hestia.conf"
 
@@ -118,6 +120,9 @@ fi
 rm -f /var/log/$WEB_SYSTEM/domains/$domain.log*
 rm -f /var/log/$WEB_SYSTEM/domains/$domain.bytes
 rm -f /var/log/$WEB_SYSTEM/domains/$domain.error*
+
+# Deleting additional directives, nginx does not start with a broken symlink
+delete_web_directives
 
 # Deleting directory
 # Delete relative to the verified root-owned web directory, so a swapped "web"

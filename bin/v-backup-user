@@ -277,6 +277,11 @@ if [ -n "$WEB_SYSTEM" ] && [ "$WEB" != '*' ]; then
 		conf="$USER_DATA/web.conf"
 		grep -F "DOMAIN='$domain'" $conf > hestia/web.conf
 
+		# Backup additional directives
+		if [ -d "$HOMEDIR/$user/conf/web/$domain/directives" ]; then
+			cp -r "$HOMEDIR/$user/conf/web/$domain/directives" hestia/
+		fi
+
 		# Backup vhost config
 		if [ -e "$HOMEDIR/$user/conf/web/$domain/$WEB_SYSTEM.conf" ]; then
 			cp $HOMEDIR/$user/conf/web/$domain/$WEB_SYSTEM.conf* conf/

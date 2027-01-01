@@ -173,6 +173,36 @@ if ($v_suspended == "yes") {
 $v_time = $data[$v_domain]["TIME"];
 $v_date = $data[$v_domain]["DATE"];
 
+// Additional directives, only the ones of web servers that serve the domain
+$v_directives = [];
+$v_directives_error = "";
+$v_directives_changed = false;
+if ($_SESSION["userContext"] === "admin") {
+	exec(
+		HESTIA_CMD .
+			"v-list-web-domain-directives " .
+			$user .
+			" " .
+			quoteshellarg($v_domain) .
+			" json",
+		$output,
+		$return_var,
+	);
+	$directives = json_decode(implode("", $output), true)[$v_domain] ?? [];
+	unset($output);
+	if (
+		$_SESSION["WEB_SYSTEM"] == "nginx" ||
+		($_SESSION["PROXY_SYSTEM"] == "nginx" && !empty($v_proxy))
+	) {
+		$v_directives["NGINX_HTTP"] = $directives["NGINX_HTTP"] ?? "";
+		$v_directives["NGINX_SERVER"] = $directives["NGINX_SERVER"] ?? "";
+	}
+	if ($_SESSION["WEB_SYSTEM"] == "apache2") {
+		$v_directives["APACHE"] = $directives["APACHE"] ?? "";
+	}
+	$v_directives_error = $directives["ERROR"] ?? "";
+}
+
 // List IP addresses — split into IPv4 and IPv6 for separate dropdowns
 exec(HESTIA_CMD . "v-list-user-ips " . $user . " json", $output, $return_var);
 $ips = json_decode(implode("", $output), true);
@@ -1831,6 +1861,52 @@ if (!empty($_POST["save"]) && $read_only !== true) {
 		exec(HESTIA_CMD . "v-restart-dns", $output, $return_var);
 		check_return_code($return_var, $output);
 		unset($output);
+	}
+
+	// Change additional directives. This is the last change, the web server may
+	// refuse them and that must not keep the other changes from being applied
+	if ($_SESSION["WEB_SYSTEM"] != "nginx" && empty($v_proxy)) {
+		// Deleted with the proxy
+		unset($v_directives["NGINX_HTTP"], $v_directives["NGINX_SERVER"]);
+	}
+	$v_directives_changed = !empty($v_directives) && !empty($_POST["v_directives_activate"]);
+	foreach ($v_directives as $field => $directives) {
+		$v_directives[$field] = str_replace(
+			"\r\n",
+			"\n",
+			$_POST["v_directives"][$field] ?? $directives,
+		);
+		if ($v_directives[$field] !== $directives) {
+			$v_directives_changed = true;
+		}
+	}
+	if ($v_directives_changed && empty($_SESSION["error_msg"])) {
+		$command =
+			HESTIA_CMD . "v-change-web-domain-directives " . $user . " " . quoteshellarg($v_domain);
+		$tmpfiles = [];
+		foreach (["NGINX_HTTP", "NGINX_SERVER", "APACHE"] as $field) {
+			$tmpfile = "";
+			if (!empty($v_directives[$field])) {
+				$tmpfile = tempnam("/tmp", "hst_");
+				$tmpfiles[] = $tmpfile;
+				// An empty file would delete the directives
+				if (
+					file_put_contents($tmpfile, $v_directives[$field]) !==
+					strlen($v_directives[$field])
+				) {
+					$_SESSION["error_msg"] = _(
+						"Unable to write a temporary file. The additional directives have not been changed.",
+					);
+				}
+			}
+			$command .= " " . quoteshellarg($tmpfile);
+		}
+		if (empty($_SESSION["error_msg"])) {
+			exec($command, $output, $return_var);
+			check_return_code($return_var, [implode(" ", $output)]);
+			unset($output);
+		}
+		array_map("unlink", $tmpfiles);
 	}
 
 	// Set success message

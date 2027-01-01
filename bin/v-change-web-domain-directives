@@ -1,0 +1,139 @@
+#!/bin/bash
+# info: change additional web server directives of a web domain
+# options: USER DOMAIN NGINX_HTTP NGINX_SERVER APACHE [RESTART]
+#
+# example: v-change-web-domain-directives admin example.com /tmp/http.conf /tmp/server.conf /tmp/apache.conf
+# example: v-change-web-domain-directives admin example.com '' /tmp/server.conf ''
+#
+# This function replaces the additional directives of a web domain with the
+# content of the given files, which must be regular files directly under /tmp.
+# An empty argument removes the directives of that level. NGINX_HTTP is loaded
+# outside of the server block (map, limit_req_zone, upstream), NGINX_SERVER
+# inside of it for HTTP and HTTPS (location, rewrite, add_header). APACHE is
+# loaded inside of the VirtualHost for HTTP and HTTPS (RewriteMap, Header).
+# All levels are tested and applied together. If a test fails nothing is
+# changed and the error of the web server is shown. Directives for a web server
+# that the domain does not use are refused.
+
+#----------------------------------------------------------#
+#                Variables & Functions                     #
+#----------------------------------------------------------#
+
+# Argument definition
+user=$1
+domain=$2
+# shellcheck disable=SC2034 # the fields are read by their name
+{
+	nginx_http=$3
+	nginx_server=$4
+	apache=$5
+}
+restart=$6
+
+# Includes
+# shellcheck source=/etc/hestiacp/hestia.conf
+source /etc/hestiacp/hestia.conf
+# shellcheck source=/usr/local/hestia/func/main.sh
+source $HESTIA/func/main.sh
+# shellcheck source=/usr/local/hestia/func/domain.sh
+source $HESTIA/func/domain.sh
+# shellcheck source=/usr/local/hestia/func/directives.sh
+source $HESTIA/func/directives.sh
+# load config file
+source_conf "$HESTIA/conf/hestia.conf"
+
+# Additional argument formatting
+format_domain
+
+# Go back to the previous directives, unless the new ones were accepted
+cleanup() {
+	local field
+	if [ -n "$changing" ]; then
+		for field in $DIRECTIVES_FIELDS error; do
+			if [ -e "$tmpdir/old/$field" ]; then
+				mv -f "$tmpdir/old/$field" "$dir/$field"
+			else
+				# Empty instead of removed, a symlink may still point to it
+				[ "$field" = 'error' ] || : > "$dir/$field"
+			fi
+		done
+		link_web_directives
+	fi
+	rm -rf "$tmpdir"
+	remove_empty_directives
+}
+
+#----------------------------------------------------------#
+#                    Verifications                         #
+#----------------------------------------------------------#
+
+check_args '5' "$#" 'USER DOMAIN NGINX_HTTP NGINX_SERVER APACHE [RESTART]'
+is_format_valid 'user' 'domain' 'restart'
+is_system_enabled "$WEB_SYSTEM" 'WEB_SYSTEM'
+# Before the domain is read, it may change while this waits
+directives_lock
+check_result $? "another change of web domain directives is in progress" "$E_INUSE"
+is_object_valid 'user' 'USER' "$user"
+is_object_unsuspended 'user' 'USER' "$user"
+is_object_valid 'web' 'DOMAIN' "$domain"
+is_object_unsuspended 'web' 'DOMAIN' "$domain"
+get_domain_values 'web'
+used=" $(directives_fields | xargs) "
+for field in $DIRECTIVES_FIELDS; do
+	if [ -n "${!field}" ] && [[ "$used" != *" $field "* ]]; then
+		check_result "$E_DISABLED" "$domain is not served by ${field%%_*}"
+	fi
+done
+
+# Perform verification if read-only mode is enabled
+check_hestia_demo_mode
+
+#----------------------------------------------------------#
+#                       Action                             #
+#----------------------------------------------------------#
+
+# Hidden from other users of the server. The user of the site can still read them
+# in a backup.
+dir=$(directives_path)
+mkdir -p -m 700 "$dir"
+tmpdir=$(mktemp -d "$dir.XXXXXX")
+check_result $? "unable to create a folder next to $dir" "$E_DISK"
+trap cleanup EXIT
+mkdir "$tmpdir/old" "$tmpdir/new"
+cp -a "$dir/." "$tmpdir/old/"
+check_result $? "unable to save the current directives" "$E_DISK"
+for field in $DIRECTIVES_FIELDS; do
+	read_directives_file "${!field}" "$tmpdir/new/$field"
+done
+
+# From here on every way out restores the previous directives
+changing='yes'
+for field in $DIRECTIVES_FIELDS; do
+	mv -f "$tmpdir/new/$field" "$dir/$field"
+	check_result $? "unable to write $dir/$field" "$E_DISK"
+done
+rm -f "$dir/error"
+link_web_directives
+
+# nginx is not running with the previous directives if they were inactive
+[ -e "$tmpdir/old/error" ] || running="$tmpdir/old/nginx_http"
+errors=$(test_web_directives "$running")
+check_result $? "$errors" "$E_INVALID"
+changing=''
+
+#----------------------------------------------------------#
+#                       Hestia                             #
+#----------------------------------------------------------#
+
+# Reloading web and proxy server, they must not inherit the lock
+$BIN/v-restart-web "$restart" 9>&-
+check_result $? "Web restart failed" > /dev/null
+
+$BIN/v-restart-proxy "$restart" 9>&-
+check_result $? "Proxy restart failed" > /dev/null
+
+# Logging
+$BIN/v-log-action "$user" "Info" "Web" "Additional directives changed (Domain: $domain)."
+log_event "$OK" "$ARGUMENTS"
+
+exit

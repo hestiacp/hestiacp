@@ -29,6 +29,8 @@ source $HESTIA/func/domain.sh
 source $HESTIA/func/app.sh
 # shellcheck source=/usr/local/hestia/func/ip.sh
 source $HESTIA/func/ip.sh
+# shellcheck source=/usr/local/hestia/func/directives.sh
+source $HESTIA/func/directives.sh
 # load config file
 source_conf "$HESTIA/conf/hestia.conf"
 
@@ -82,6 +84,9 @@ fi
 
 # Changing tpl in config
 update_object_value 'web' 'DOMAIN' "$domain" '$TPL' "$template"
+
+# Testing the additional directives with the new configuration
+verify_web_directives
 
 # Restarting web
 $BIN/v-restart-web "$restart"

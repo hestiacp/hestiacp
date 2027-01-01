@@ -5387,3 +5387,39 @@ msgstr ""
 #: ../../web/add/ip/index.php:32 ../../web/templates/pages/add_ip.php:39
 msgid "Netmask / Prefix Length"
 msgstr ""
+
+#: ../../web/edit/web/index.php:1902
+msgid "Unable to write a temporary file. The additional directives have not been changed."
+msgstr ""
+
+#: ../../web/templates/pages/edit_web.php:412
+msgid "Additional directives"
+msgstr ""
+
+#: ../../web/templates/pages/edit_web.php:414
+msgid "They are added to the configuration of this domain with every template. They are only applied if the web server accepts all of them."
+msgstr ""
+
+#: ../../web/templates/pages/edit_web.php:420
+msgid "The web server does not use these directives:"
+msgstr ""
+
+#: ../../web/templates/pages/edit_web.php:427
+msgid "I have reviewed them, activate them when I save"
+msgstr ""
+
+#: ../../web/templates/pages/edit_web.php:434
+msgid "Outside of the server block"
+msgstr ""
+
+#: ../../web/templates/pages/edit_web.php:438
+msgid "Warning: these directives are loaded for the whole server. Only define maps, zones and upstreams here, and include the name of the domain in their names. Other directives, like add_header, would affect all domains."
+msgstr ""
+
+#: ../../web/templates/pages/edit_web.php:443
+msgid "Inside of the server block, for HTTP and HTTPS"
+msgstr ""
+
+#: ../../web/templates/pages/edit_web.php:451
+msgid "Inside of the VirtualHost, for HTTP and HTTPS"
+msgstr ""

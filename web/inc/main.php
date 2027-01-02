@@ -314,9 +314,9 @@ function show_alert_message($data) {
 	}
 }
 
-function get_user_data($user) {
+function get_user_data($user, $refresh = false) {
 	static $cache = [];
-	if (array_key_exists($user, $cache)) {
+	if (!$refresh && array_key_exists($user, $cache)) {
 		return $cache[$user];
 	}
 
@@ -336,7 +336,9 @@ function get_user_data($user) {
 }
 
 function top_panel($user, $TAB) {
-	$panel = get_user_data($user);
+	// A POST may have just added or removed something (an add page answers with the
+	// form again), so read the counters again instead of the copy cached at the start
+	$panel = get_user_data($user, ($_SERVER["REQUEST_METHOD"] ?? "") === "POST");
 	// Load user's selected theme and do not change it when impersonting user
 	if (isset($panel[$user]["THEME"]) && !isset($_SESSION["look"])) {
 		$_SESSION["userTheme"] = $panel[$user]["THEME"];

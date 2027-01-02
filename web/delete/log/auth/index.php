@@ -6,6 +6,12 @@ include $_SERVER["DOCUMENT_ROOT"] . "/inc/main.php";
 // Check token
 verify_csrf($_GET);
 
+// The Delete button is hidden when the policy is off; refuse direct requests too
+if ($_SESSION["userContext"] !== "admin" && ($_SESSION["POLICY_USER_DELETE_LOGS"] ?? "") === "no") {
+	header("Location: /list/log/auth/");
+	exit();
+}
+
 // Check if administrator is viewing system log (currently 'admin' user)
 if ($_SESSION["userContext"] === "admin" && isset($_GET["user"])) {
 	$user = quoteshellarg($_GET["user"]);

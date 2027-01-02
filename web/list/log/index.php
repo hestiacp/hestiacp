@@ -19,6 +19,12 @@ if ($_SESSION["userContext"] !== "admin" && !empty($_GET["user"])) {
 	exit();
 }
 
+// The Logs button is hidden when the policy is off; refuse direct requests too
+if ($_SESSION["userContext"] !== "admin" && ($_SESSION["POLICY_USER_VIEW_LOGS"] ?? "") === "no") {
+	header("Location: /");
+	exit();
+}
+
 // Data
 if ($_SESSION["userContext"] === "admin" && !empty($_GET["user"])) {
 	// Check token

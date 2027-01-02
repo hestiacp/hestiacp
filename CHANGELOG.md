@@ -54,6 +54,7 @@ All notable changes to this project will be documented in this file.
 - Restore mail domains with a Let's Encrypt certificate from restic backups. A link in their configuration made the restore of the domain, or of the whole user, fail. The CA certificate is now restored too, so mail clients and webmail can verify the certificate again, and Dovecot is reloaded to use it #6242
 - Always send an email to the administrator when a database dump fails during a backup. The scheduled backups stopped at the failed dump without any notification, so users could be left without backups unnoticed #6253
 - Disable APCu by default for PHP-FPM, in `99-hestia-opcache-isolation.ini`. All pools of one PHP version share the APCu cache, and APCu does not check permissions, so every user could read and change what other users' sites and phpMyAdmin, phpPgAdmin and webmail stored there. To use APCu for a site anyway, add `php_admin_flag[apc.enabled] = on` to its pool configuration
+- Replace the nginx config of each IP address in the Nginx + Apache2 to Nginx migration script. Unknown hosts were still proxied to Apache and got a 502 error once Apache was stopped #6249
 
 ## [1.10.11] - Service Release
 

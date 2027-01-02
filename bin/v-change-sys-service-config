@@ -97,7 +97,19 @@ case $service in
 	exim4) dst='/etc/exim4/exim4.conf.template' ;;
 	vsftpd) dst=$(find /etc/vsftpd* -name 'vsftpd.conf') ;;
 	proftpd) dst=$(find /etc/proftpd* -name 'proftpd.conf') ;;
-	php) dst=$(find /etc/php* -name php.ini) ;;
+	php)
+		# The same files as v-list-sys-php-config: the ones of the command line have
+		# other limits and disabled functions (Composer needs proc_open)
+		dst=$(find /etc/php* -name php.ini)
+		if [ "$(echo "$dst" | wc -l)" -gt 1 ]; then
+			multiphp_versions=$(ls -d /etc/php/*/fpm/pool.d 2> /dev/null | wc -l)
+			if [ "$WEB_BACKEND" = 'php-fpm' ] || [ "$multiphp_versions" -gt 0 ]; then
+				dst=$(echo "$dst" | grep fpm)
+			else
+				dst=$(echo "$dst" | grep apache)
+			fi
+		fi
+		;;
 	mysql) dst=$(find /etc/my* -name my.cnf) ;;
 	mysqld) dst=$(find /etc/my* -name my.cnf) ;;
 	mariadb) dst=$(find /etc/my* -name my.cnf) ;;

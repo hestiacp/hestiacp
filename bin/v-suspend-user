@@ -41,16 +41,9 @@ check_hestia_demo_mode
 #                       Action                             #
 #----------------------------------------------------------#
 
-# Do not restrict access to SFTP/FTP/SSH if POLICY_USER_VIEW_SUSPENDED is set to yes
-if [ -z "$POLICY_USER_VIEW_SUSPENDED" ] || [ "$POLICY_USER_VIEW_SUSPENDED" != 'yes' ]; then
-	# Adding '!' in front of the password
-	/usr/sbin/usermod --lock "$user"
-
-	# Suspending ftp accounts
-	for ftp in $(grep "^${user}_" /etc/passwd | cut -f 1 -d :); do
-		/usr/sbin/usermod --lock "$ftp" 2> /dev/null
-	done
-fi
+# Lock SFTP/FTP/SSH access, unless POLICY_USER_VIEW_SUSPENDED is set to yes
+lock_user_login "$user"
+lock_status=$?
 
 # Suspending web domains
 if [ -n "$WEB_SYSTEM" ] && [ "$WEB_SYSTEM" != 'no' ]; then
@@ -98,8 +91,24 @@ check_result $? "Cron restart failed" > /dev/null
 update_user_value "$user" '$SUSPENDED' 'yes'
 increase_user_value "$ROOT_USER" '$SUSPENDED_USERS'
 
+# Lock again, an FTP account could have been added in the meantime
+lock_user_login "$user" || lock_status=1
+
+# End open SSH, SFTP, FTP and web terminal sessions
+uid=$(id -u "$user")
+if [ "$POLICY_USER_VIEW_SUSPENDED" != 'yes' ] && [ "$uid" -ge 1000 ]; then
+	# Don't kill all processes of the UID, a running restore or a container can use it too
+	loginctl terminate-user "$uid" > /dev/null 2>&1
+	pkill -KILL --ns $$ --nslist pid -u "$uid" '^(sshd|proftpd|vsftpd)' 2> /dev/null
+	terminal_pid=$(systemctl show -p MainPID --value hestia-web-terminal 2> /dev/null)
+	if [ "${terminal_pid:-0}" -gt 0 ]; then
+		pkill -KILL -u "$uid" -P "$terminal_pid"
+	fi
+fi
+
 # Logging
 $BIN/v-log-action "system" "Info" "Users" "Suspended user account (Name: $user)."
+check_result "$lock_status" "user $user is suspended, but not all of its SSH and FTP logins could be locked" "$E_UPDATE"
 log_event "$OK" "$ARGUMENTS"
 
 exit

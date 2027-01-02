@@ -85,6 +85,7 @@ fi
 restic_check_staged_tree "$tmpdir" "home/$user/backup"
 check_result $? "Unable to restore user data"
 
+was_suspended=$(get_user_value '$SUSPENDED')
 cp "$tmpdir/home/$user/backup/hestia/user.conf" "$USER_DATA/"
 cp -r "$tmpdir/home/$user/backup/hestia/ssl" "$USER_DATA/" > /dev/null 2>&1
 cp -r "$tmpdir/home/$user/backup/hestia/backup-excludes.conf" "$USER_DATA/" > /dev/null 2>&1
@@ -107,6 +108,11 @@ if ! [[ "$old_uid" =~ ^[0-9]+$ ]] || [ "$old_uid" -lt "$uid_min" ] \
 fi
 # Rebuilding user
 rebuild_user_conf
+
+# The user was suspended, but not when the snapshot was made
+if [ "$was_suspended" = 'yes' ] && [ "$(get_user_value '$SUSPENDED')" != 'yes' ]; then
+	unlock_user_login "$user"
+fi
 
 # Restore web domains
 echo "[ * ] Restore Web domains"

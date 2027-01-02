@@ -127,6 +127,14 @@ if [ -d /var/cache/nginx/micro ]; then
 	find /var/cache/nginx/micro -mindepth 1 -maxdepth 1 -type d -exec chmod 700 {} +
 fi
 
+# Suspended users could still log in with an SSH key, and users suspended with
+# Hestia 1.10.4 or older were not always locked. Lock them, unless the policy allows it.
+for suspended_conf in $(grep -ls "^SUSPENDED='yes'" "$HESTIA"/data/users/*/user.conf); do
+	suspended_user="$(basename "$(dirname "$suspended_conf")")"
+	lock_user_login "$suspended_user" || echo "[ ! ] The login of the suspended user $suspended_user could not be locked"
+done
+unset suspended_conf suspended_user
+
 # The 1.10.11 upgrade gave smtp_relay.conf of every mail domain to root:mail 640.
 # The smtp transport reads it as the exim user without its supplementary groups,
 # so relayed mail was deferred with "Permission denied". Give it back to the exim

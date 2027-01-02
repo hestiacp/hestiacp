@@ -598,6 +598,55 @@ function is_it_mysql_or_mariadb() {
 	return $mysqltype;
 }
 
+/**
+ * Tells whether the Hestia firewall lets clients reach a TCP port.
+ *
+ * Looks at the ACCEPT rules that are not suspended. A rule with port 0 opens
+ * every port. When the Hestia firewall is not used, or its rules can't be read,
+ * every port counts as open, because the panel can't know better.
+ *
+ * @param int $port
+ * @return bool
+ */
+function is_firewall_tcp_port_open($port) {
+	static $ranges = null;
+	if ($ranges === null) {
+		$ranges = false;
+		if (!empty($_SESSION["FIREWALL_SYSTEM"])) {
+			exec(HESTIA_CMD . "v-list-firewall json", $output, $return_var);
+			$rules = json_decode(implode("", $output), true);
+			unset($output);
+			if ($return_var === 0 && is_array($rules)) {
+				$ranges = [];
+				foreach ($rules as $rule) {
+					if (
+						$rule["ACTION"] !== "ACCEPT" ||
+						$rule["PROTOCOL"] !== "TCP" ||
+						$rule["SUSPENDED"] === "yes"
+					) {
+						continue;
+					}
+					foreach (explode(",", $rule["PORT"]) as $item) {
+						$bounds = preg_split("/[-:]/", trim($item));
+						$from = (int) $bounds[0];
+						$to = isset($bounds[1]) ? (int) $bounds[1] : $from;
+						$ranges[] = $from === 0 ? [0, 65535] : [$from, $to];
+					}
+				}
+			}
+		}
+	}
+	if ($ranges === false) {
+		return true;
+	}
+	foreach ($ranges as [$from, $to]) {
+		if ($port >= $from && $port <= $to) {
+			return true;
+		}
+	}
+	return false;
+}
+
 function load_hestia_config() {
 	// Check system configuration
 	exec(HESTIA_CMD . "v-list-sys-config json", $output, $return_var);

@@ -65,6 +65,16 @@ if [[ "$DNS_SYSTEM" =~ named|bind ]]; then
 	rebuild_dns_domain_conf
 fi
 
+# The webmail record can't be added while the zone is suspended. Add it now if the mail
+# domain is online and has a webmail client. The user can still be suspended.
+if [ -n "$MAIL_SYSTEM" ] && [ -n "$IMAP_SYSTEM" ] && [ -n "$WEB_SYSTEM" ]; then
+	webmail=$(grep -sF "DOMAIN='$domain'" "$USER_DATA/mail.conf" | grep "SUSPENDED='no'" \
+		| sed -n "s/.* WEBMAIL='\([^']*\)'.*/\1/p")
+	if [ -n "$webmail" ]; then
+		IGNORE_SUSPENDED_USER='yes' $BIN/v-add-mail-domain-webmail "$user" "$domain" "$webmail" 'no' 'yes'
+	fi
+fi
+
 # Logging
 $BIN/v-log-action "system" "Info" "DNS" "Unsuspended DNS zone (User: $user, Domain: $domain)."
 log_event "$OK" "$ARGUMENTS"

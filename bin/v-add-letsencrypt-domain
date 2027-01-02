@@ -203,6 +203,8 @@ if [ "$aliases" = "*.$domain" ]; then
 	if [ ! -e "$HESTIA/data/users/$user/dns/$domain.conf" ]; then
 		check_result "$E_NOTEXIST" "DNS domain $domain doesn't exist"
 	fi
+	# The challenge record can't be added to a suspended zone
+	is_object_unsuspended 'dns' 'DOMAIN' "$domain"
 else
 	proto="http-01"
 fi
@@ -226,6 +228,11 @@ if [ "$proto" = "http-01" ]; then
 			fi
 		fi
 	done
+fi
+
+# Leave the records of a suspended DNS zone alone: they can be deleted, but not added again
+if is_dns_zone_suspended "$domain"; then
+	DNS_SYSTEM=''
 fi
 
 # Ensure DNS CAA record exists for Let's Encrypt before requesting certificate

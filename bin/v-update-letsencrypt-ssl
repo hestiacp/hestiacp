@@ -27,6 +27,9 @@ check_hestia_demo_mode
 #                       Action                             #
 #----------------------------------------------------------#
 
+# Also renew the online domains of suspended users, for this script and the ones it calls
+export IGNORE_SUSPENDED_USER='yes'
+
 # Force UTF-8 so idn2 can handle non-ASCII domains
 export LC_ALL=C.UTF-8
 
@@ -40,6 +43,28 @@ User: $2
 $4
 
 "
+}
+
+# Check if one of the names (comma separated) can't be validated because its DNS zone is
+# suspended. If the DNS is hosted elsewhere a name still resolves and can be renewed,
+# except a wildcard: its challenge record can't be added to a suspended zone.
+is_dns_offline() {
+	local names name zone
+	mapfile -t names < <(echo "$1" | tr ',' '\n' | sort -u)
+	for name in "${names[@]}"; do
+		zone="$name"
+		until grep -qsF "DOMAIN='$zone'" "$USER_DATA/dns.conf"; do
+			[[ "$zone" == *.* ]] || continue 2
+			zone="${zone#*.}"
+		done
+		is_dns_zone_suspended "$zone" || continue
+		[[ "$name" == "*."* ]] && return 0
+		name=$(idn2 --quiet "$name" 2> /dev/null || echo "$name")
+		if ! nslookup "$name" > /dev/null 2>&1 && ! nslookup "$name" 1.1.1.1 > /dev/null 2>&1; then
+			return 0
+		fi
+	done
+	return 1
 }
 
 # Set LE counter
@@ -75,11 +100,6 @@ for user in $("$BIN/v-list-users" list); do
 		seconds_valid=$((expiration - now))
 		days_valid=$((seconds_valid / 86400))
 		if [[ "$days_valid" -lt "$days_valid_setting" ]]; then
-			if [ $lecounter -gt 0 ]; then
-				sleep 10
-			fi
-			((lecounter++))
-
 			# Convert main domain to punycode, as it is stored that way in the certificate
 			domain_idn=$(idn2 --quiet "${domain,,}" 2> /dev/null || echo "${domain,,}")
 
@@ -119,6 +139,17 @@ for user in $("$BIN/v-list-users" list); do
 
 			# Write the filtered alias list to the default var
 			aliases=$f_aliases
+
+			# Not a failure: try again when the zone is online
+			if is_dns_offline "$domain,$aliases"; then
+				log_event "$E_SUSPENDED" "$user $domain web certificate not renewed, DNS zone is suspended"
+				continue
+			fi
+
+			if [ $lecounter -gt 0 ]; then
+				sleep 10
+			fi
+			((lecounter++))
 
 			# Preserve the key algorithm the domain was issued with.
 			# Domains created before SSL_KEY_ALGO existed fall back to
@@ -177,6 +208,16 @@ for user in $("$BIN/v-list-users" list); do
 		seconds_valid=$((expiration - now))
 		days_valid=$((seconds_valid / 86400))
 		if [[ "$days_valid" -lt "$days_valid_setting" ]]; then
+			# Not a failure: try again when the zone is online
+			names="mail.$domain"
+			if [ -n "$(get_object_value 'mail' 'DOMAIN' "$domain" '$WEBMAIL')" ]; then
+				names+=",$WEBMAIL_ALIAS.$domain"
+			fi
+			if is_dns_offline "$names"; then
+				log_event "$E_SUSPENDED" "$user $domain mail certificate not renewed, DNS zone is suspended"
+				continue
+			fi
+
 			if [ $lecounter -gt 0 ]; then
 				sleep 10
 			fi

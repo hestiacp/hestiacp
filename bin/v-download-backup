@@ -43,6 +43,8 @@ source_conf "$HESTIA/conf/hestia.conf"
 
 check_args '2' "$#" 'USER BACKUP'
 is_format_valid 'user' 'backup'
+is_object_valid 'user' 'USER' "$user"
+is_object_valid 'backup' 'BACKUP' "$backup"
 
 # Perform verification if read-only mode is enabled
 check_hestia_demo_mode
@@ -109,7 +111,7 @@ if [ -e "$BACKUP/$backup" ]; then
 fi
 
 # Cleaning restore queue
-sed -i "/v-download-backup $user /d" $HESTIA/data/queue/backup.pipe
+sed -i "/v-download-backup \"$user\" /d" $HESTIA/data/queue/backup.pipe
 
 # Logging
 $BIN/v-log-action "system" "Info" "Backup" "Backup download requested (User: $user, Archive: $backup)."

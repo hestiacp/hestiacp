@@ -45,7 +45,6 @@ while [[ "$domain" =~ ^(www\.|\.) ]] || [[ "$domain" =~ \.$ ]]; do
 	format_domain
 done
 format_domain_idn
-# TODO: $domain_idn not used in this script - maybe $domain should be converted to $doman_idn ?
 
 #----------------------------------------------------------#
 #                    Verifications                         #
@@ -160,8 +159,54 @@ fi
 #                       Hestia                             #
 #----------------------------------------------------------#
 
-# Rebuilding vhosts
-$BIN/v-rebuild-web-domains "$user" "$restart"
+# Remove the statistics of the old name
+if [ -n "$STATS" ] && [ "$STATS" != 'no' ]; then
+	domain_idn=$domain
+	format_domain_idn
+	rm -f "/etc/awstats/$STATS.$domain_idn.conf"
+	sed -i "/ ${domain//./[.]}$/d" "$HESTIA/data/queue/webstats.pipe"
+fi
+
+# Remove the caches of the old name, a new domain with that name would serve
+# the pages of this one
+if [ -f '/etc/nginx/conf.d/fastcgi_cache_pool.conf' ]; then
+	sed -i "/ keys_zone=${domain//./[.]}:/d" /etc/nginx/conf.d/fastcgi_cache_pool.conf
+fi
+rm -rf "/var/cache/nginx/micro/$domain" "/var/cache/nginx/$domain"
+
+# Move the configuration directory, it can hold custom files (*.conf_*)
+old_conf="$HOMEDIR/$user/conf/web/$domain"
+new_conf="$HOMEDIR/$user/conf/web/$new_domain"
+if [ -d "$old_conf" ]; then
+	# Left by an earlier rename, it can hold custom files too
+	if [ -e "$new_conf" ]; then
+		mv -T "$new_conf" "$new_conf.old.$(date +%s)"
+	fi
+	mv -T "$old_conf" "$new_conf"
+	for file in "$new_conf/"*.conf_*; do
+		if [ -L "$file" ]; then
+			target=$(readlink "$file")
+			ln -sfn "${target/#"$old_conf/"/"$new_conf/"}" "$file"
+		elif [ -f "$file" ]; then
+			sed -i -e "s|/web/${domain//./[.]}/|/web/$new_domain/|g" \
+				-e "s|\(/conf/web/$new_domain/ssl/\)${domain//./[.]}[.]|\1$new_domain.|g" \
+				-e "s|\"${domain//./[.]} \(password \)\{0,1\}access\"|\"$new_domain \1access\"|" "$file"
+		fi
+	done
+fi
+
+# Update the custom document roots that point to the renamed domain
+for other in $(grep -E "CUSTOM_(DOC|PHP)ROOT='$HOMEDIR/$user/web/${domain//./[.]}[/']" "$USER_DATA/web.conf" \
+	| grep -o "^DOMAIN='[^']*'" | cut -d "'" -f 2); do
+	sed -i -E "/^DOMAIN='${other//./[.]}'/s#(CUSTOM_(DOC|PHP)ROOT='$HOMEDIR/$user/web/)${domain//./[.]}([/'])#\1$new_domain\3#g" "$USER_DATA/web.conf"
+	if [ "$other" != "$new_domain" ]; then
+		$BIN/v-rebuild-web-domain "$user" "$other" "$restart"
+	fi
+done
+
+# Rebuilding vhost, this also restarts the backend, web server and proxy
+$BIN/v-rebuild-web-domain "$user" "$new_domain" "$restart"
+check_result $? "Unable to rebuild $new_domain" > /dev/null
 
 # Logging
 $BIN/v-log-action "$user" "Info" "Web" "Renamed web domain (Old Domain: $domain, New Domain: $new_domain)."

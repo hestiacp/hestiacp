@@ -155,7 +155,7 @@ ftp_backup() {
 	ferror=$(echo $fconn | grep -i -e failed -e error -e "Can't" -e "not conn")
 	if [ -n "$ferror" ]; then
 		error="Error: can't login to ftp ftp://$USERNAME@$HOST"
-		echo "$error" | $SENDMAIL -s "$subj" $email $notify
+		echo "$error" | $SENDMAIL -s "$subj" $email "yes"
 		sed -i "/ $user /d" $HESTIA/data/queue/backup.pipe
 		echo "$error"
 		errorcode="$E_CONNECT"
@@ -173,7 +173,7 @@ ftp_backup() {
 	ftp_result=$(ftpc "mkdir $ftmpdir" "rm $ftmpdir" | grep -v Trying)
 	if [ -n "$ftp_result" ]; then
 		error="Can't create ftp backup folder ftp://$HOST$BPATH"
-		echo "$error" | $SENDMAIL -s "$subj" $email $notify
+		echo "$error" | $SENDMAIL -s "$subj" $email "yes"
 		sed -i "/ $user /d" $HESTIA/data/queue/backup.pipe
 		echo "$error"
 		errorcode="$E_FTP"
@@ -520,6 +520,17 @@ sftp_backup() {
 	fi
 }
 
+# Report a failed remote backup. It must not stop the script: the local backup
+# still has to be registered, and the other remote systems have to run.
+remote_backup_failed() {
+	error="$2"
+	echo "$error" | $SENDMAIL -s "$subj" $email "yes"
+	sed -i "/ $user /d" $HESTIA/data/queue/backup.pipe
+	echo "$error"
+	log_event "$1" "$ARGUMENTS"
+	errorcode="$1"
+}
+
 # BackBlaze B2 backup function
 b2_backup() {
 	# Defining backblaze b2 settings
@@ -534,6 +545,7 @@ b2_backup() {
 	if [ "$localbackup" = 'yes' ]; then
 		cd $BACKUP
 		b2 file upload $BUCKET $user.$backup_new_date.tar $user/$user.$backup_new_date.tar > /dev/null 2>&1
+		rc=$?
 	else
 		cd $tmpdir
 		tar -cf $BACKUP/$user.$backup_new_date.tar .
@@ -541,9 +553,10 @@ b2_backup() {
 		b2 file upload $BUCKET $user.$backup_new_date.tar $user/$user.$backup_new_date.tar > /dev/null 2>&1
 		rc=$?
 		rm -f $user.$backup_new_date.tar
-		if [ "$rc" -ne 0 ]; then
-			check_result "$E_CONNECT" "b2 failed to upload $user.$backup_new_date.tar"
-		fi
+	fi
+	if [ "$rc" -ne 0 ]; then
+		remote_backup_failed "$E_CONNECT" "Error: b2 failed to upload $user.$backup_new_date.tar"
+		return "$E_CONNECT"
 	fi
 
 	# Checking retention
@@ -596,9 +609,11 @@ rclone_backup() {
 	cd $BACKUP/
 
 	if [ -z "$BPATH" ]; then
-		rclone copy -v $user.$backup_new_date.tar $HOST:$backup
+		rclone copy -v $user.$backup_new_date.tar $HOST:
 		if [ "$?" -ne 0 ]; then
-			check_result "$E_CONNECT" "Unable to upload backup"
+			[ "$localbackup" = 'yes' ] || rm -f $user.$backup_new_date.tar
+			remote_backup_failed "$E_CONNECT" "Error: rclone failed to upload $user.$backup_new_date.tar to $HOST"
+			return "$E_CONNECT"
 		fi
 
 		# Only include *.tar files
@@ -614,7 +629,9 @@ rclone_backup() {
 	else
 		rclone copy -v $user.$backup_new_date.tar $HOST:$BPATH
 		if [ "$?" -ne 0 ]; then
-			check_result "$E_CONNECT" "Unable to upload backup"
+			[ "$localbackup" = 'yes' ] || rm -f $user.$backup_new_date.tar
+			remote_backup_failed "$E_CONNECT" "Error: rclone failed to upload $user.$backup_new_date.tar to $HOST"
+			return "$E_CONNECT"
 		fi
 
 		# Only include *.tar files

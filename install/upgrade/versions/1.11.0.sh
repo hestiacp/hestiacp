@@ -206,6 +206,19 @@ if [ "$WEB_BACKEND" = "php-fpm" ]; then
 	unset php_fpm_dir
 fi
 
+# hestia-sso.php detected the IP of the visitor differently than the panel, so phpMyAdmin
+# SSO failed with a token mismatch behind Cloudflare or a reverse proxy (#5068). The
+# deployed copy is not updated with the package: reinstall it.
+if [ -s /usr/share/phpmyadmin/hestia-sso.php ] \
+	&& ! grep -q 'hestia-cloudflare-ip.php' /usr/share/phpmyadmin/hestia-sso.php; then
+	echo "[ * ] Reinstalling phpMyAdmin SSO to fix the IP detection"
+	"$BIN/v-delete-sys-pma-sso" quiet > /dev/null 2>&1
+	if ! "$BIN/v-add-sys-pma-sso" quiet > /dev/null 2>&1; then
+		echo "[ ! ] phpMyAdmin SSO could not be reinstalled"
+		add_upgrade_message "phpMyAdmin: Single Sign-On could not be reinstalled and may be disabled.\nOnce phpMyAdmin and the API are available, run 'v-delete-sys-pma-sso' and then 'v-add-sys-pma-sso'."
+	fi
+fi
+
 # The legacy API (admin user/password and keys from v-generate-api-key) has been
 # removed: drop its setting and the old key store.
 # phpMyAdmin SSO set up before access keys existed uses an old key and stops working.

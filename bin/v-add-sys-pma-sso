@@ -69,6 +69,12 @@ cp -f $HESTIA_INSTALL_DIR/phpmyadmin/hestia-sso.php $PMA_INSTALL/hestia-sso.php
 chmod 640 $PMA_INSTALL/hestia-sso.php
 chown root:hestiamail $PMA_INSTALL/hestia-sso.php
 
+# hestia-sso.php can not read files in $HESTIA (open_basedir), so give it a copy of the
+# class the panel uses to detect Cloudflare
+cp -f "$HESTIA/web/inc/vendor/divinity76/cloudflare-ip-validator/src/CloudflareIpValidator.php" "$PMA_INSTALL/hestia-cloudflare-ip.php"
+chmod 640 "$PMA_INSTALL/hestia-cloudflare-ip.php"
+chown root:hestiamail "$PMA_INSTALL/hestia-cloudflare-ip.php"
+
 sed -i "s/%PHPMYADMIN_KEY%/$phpmyadminkey/g" $PMA_INSTALL/hestia-sso.php
 sed -i "s/%API_KEY%/$apikey/g" $PMA_INSTALL/hestia-sso.php
 sed -i "s/%API_HOST_NAME%/$(hostname -f)/g" $PMA_INSTALL/hestia-sso.php

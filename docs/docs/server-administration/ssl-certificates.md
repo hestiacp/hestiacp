@@ -94,5 +94,6 @@ Yes, you are able to use Let’s Encrypt certificates with Cloudflare’s proxy,
 
 1. Create an Origin CA certificate by [following these steps](https://developers.cloudflare.com/ssl/origin-configuration/origin-ca#1-create-an-origin-ca-certificate).
 2. Once generated, enter your SSL keys in the **Edit Web Domain** page.
-3. In the **SSL Certificate Authority / Intermediate** box, enter [this certificate](https://developers.cloudflare.com/ssl/static/origin_ca_rsa_root.pem).
+3. In the **SSL Certificate Authority / Intermediate** box, enter [this certificate](https://developers.cloudflare.com/ssl/static/origin_ca_rsa_root.pem) when using RSA and 
+[this certificate](https://developers.cloudflare.com/ssl/static/origin_ca_ecc_root.pem) when using ECC.
 4. In Cloudflare’s **SSL/TLS** tab, switch over to **Full (strict)**.

@@ -81,7 +81,9 @@ if [ ! -f "${AUTHKEY_FILE}" ] || [ "$new_privkey" = true ]; then
 	expire=0
 	if [[ "$ttl" -gt 0 ]]; then
 		expire=$(date +%s -d "+${ttl} min")
-		printf 'runuser -u %q -- rm -f -- %q\n' "$user" "${PRVKEY_FILE}" | at "now +${ttl} minute" > /dev/null 2>&1
+		# Skip if the user was deleted in the meantime, so at mails no runuser error to root
+		printf 'id -u %q > /dev/null 2>&1 && runuser -u %q -- rm -f -- %q\n' "$user" "$user" "${PRVKEY_FILE}" \
+			| at "now +${ttl} minute" > /dev/null 2>&1
 	fi
 	echo "from=\"127.0.0.1\",command=\"internal-sftp\",restrict ${pubkey_str} TS:${expire} ${pubkey_desc}" \
 		| user_exec tee -a -- "${AUTHKEY_FILE}" > /dev/null

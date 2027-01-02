@@ -81,19 +81,21 @@ add_tnftp_apparmor_rules() {
 	for rule in "${rules[@]}"; do
 		grep -qsxF -- "$rule" "$rules_file" || missing='yes'
 	done
-	[ -n "$missing" ] || return 0
+	if [ -n "$missing" ]; then
+		echo "[ + ] Adding AppArmor rules for ftp backups"
+		mkdir -p "$(dirname "$rules_file")"
+		{
+			# Don't join our first line to a last line without line break
+			if [ -s "$rules_file" ] && [ -n "$(tail -c1 "$rules_file")" ]; then
+				echo
+			fi
+			echo "# Configuration added by Hestia"
+			printf '%s\n' "${rules[@]}"
+		} >> "$rules_file" || return 1
+	fi
 
-	echo "[ + ] Adding AppArmor rules for ftp backups"
-	mkdir -p "$(dirname "$rules_file")"
-	{
-		# Don't join our first line to a last line without line break
-		if [ -s "$rules_file" ] && [ -n "$(tail -c1 "$rules_file")" ]; then
-			echo
-		fi
-		echo "# Configuration added by Hestia"
-		printf '%s\n' "${rules[@]}"
-	} >> "$rules_file" || return 1
-
+	# Reload even when the rules were already on disk: an earlier run may have
+	# added them and then failed to load them.
 	# If AppArmor is off, the rules are loaded when it is turned on
 	if [ "$(cat /sys/module/apparmor/parameters/enabled 2> /dev/null)" = 'Y' ] \
 		&& ! apparmor_parser -r "$profile" > /dev/null; then
@@ -230,14 +232,22 @@ ftp_download() {
 	if [ -z "$PORT" ]; then
 		PORT='21'
 	fi
-	# ftp runs as hestiaweb, which can't write to $BACKUP directly
-	local ftp_tmpdir
-	if ! ftp_tmpdir=$(mktemp -p "$BACKUP" -d); then
+	# ftp runs as hestiaweb, which can't write to $BACKUP directly.
+	# Layout: $stage (root, 711) holds $stage/ftp (hestiaweb, the download
+	# folder) and $stage/file (root only). hestiaweb can change anything in
+	# $stage/ftp at any time, so root never runs chmod or mv on a path in it:
+	# the entry is first renamed into $stage, where hestiaweb can't swap it,
+	# and only checked and published from there.
+	local stage file rc=0
+	if ! stage=$(mktemp -p "$BACKUP" -d) || [ -z "$stage" ]; then
 		echo "Error: can't create a temporary folder in $BACKUP"
 		return "$E_NOTEXIST"
 	fi
-	if ! chown hestiaweb:hestiaweb "$ftp_tmpdir" || ! cd "$ftp_tmpdir"; then
-		rm -rf "$ftp_tmpdir"
+	if ! chmod 711 "$stage" || ! mkdir -m 700 "$stage/ftp" \
+		|| ! chown hestiaweb:hestiaweb "$stage/ftp" || ! cd "$stage/ftp"; then
+		echo "Error: can't prepare the temporary folder $stage"
+		cd "$BACKUP"
+		rm -rf "$stage"
 		return "$E_NOTEXIST"
 	fi
 	if [ -z $BPATH ]; then
@@ -246,12 +256,33 @@ ftp_download() {
 		ftpc "cd $BPATH" "get $1"
 	fi
 	cd "$BACKUP"
-	# hestiaweb owns this folder, so don't trust links in it
-	if [ -f "$ftp_tmpdir/$1" ] && [ ! -L "$ftp_tmpdir/$1" ]; then
-		chmod 640 "$ftp_tmpdir/$1"
-		mv "$ftp_tmpdir/$1" "$BACKUP/$1"
+
+	# rename(2) moves the entry itself and never follows a link, whatever
+	# hestiaweb puts there in the meantime
+	file="$stage/file"
+	if [ -e "$stage/ftp/$1" ] || [ -L "$stage/ftp/$1" ]; then
+		mv -T -- "$stage/ftp/$1" "$file" > /dev/null 2>&1 || rc=1
+	else
+		rc=1
 	fi
-	rm -rf "$ftp_tmpdir"
+	# Accept only a regular file with no other hard links: a link to another
+	# hestiaweb owned file would publish that file under this backup's name
+	if [ "$rc" -eq 0 ] && { [ -L "$file" ] || [ ! -f "$file" ] \
+		|| [ "$(stat -c '%h' -- "$file")" != 1 ]; }; then
+		echo "Error: the downloaded file $1 is not a regular file"
+		rc=1
+	fi
+	# $BACKUP is root owned, so the destination can't be a planted link;
+	# -T stops mv from moving the file into a directory with that name
+	if [ "$rc" -eq 0 ]; then
+		if ! chown root:root -- "$file" || ! chmod 640 -- "$file" \
+			|| ! mv -T -- "$file" "$BACKUP/$1"; then
+			echo "Error: can't move the downloaded file $1 to $BACKUP"
+			rc=1
+		fi
+	fi
+	rm -rf "$stage"
+	return "$rc"
 }
 
 #FTP Delete function

@@ -739,7 +739,7 @@ errorcode="0"
 # Switching on backup system types
 for backup_type in $(echo -e "${BACKUP_SYSTEM//,/\\n}"); do
 	case $backup_type in
-		local) local_backup ;;
+		local) local_backup || break ;;
 		ftp) ftp_backup ;;
 		sftp) sftp_backup ;;
 		b2) b2_backup ;;
@@ -750,15 +750,17 @@ done
 # Removing tmpdir
 rm -rf $tmpdir
 if [[ "$errorcode" != "0" ]]; then
-	if [[ "$BACKUP_SYSTEM" =~ "local" ]]; then
+	if [[ "$BACKUP_SYSTEM" =~ "local" ]] && [ "$localbackup" = 'yes' ]; then
 		echo -e "$(date "+%F %T") *** Local backup was successfully executed. Remote backup failed ***" \
 			| tee -a $BACKUP/$user.log
 		BACKUP_SYSTEM="local"
 	else
-		echo -e "$(date "+%F %T") *** Remote backup failed ***" \
+		failed='Remote'
+		[ "$localbackup" = 'no' ] && failed='Local'
+		echo -e "$(date "+%F %T") *** $failed backup failed ***" \
 			| tee -a $BACKUP/$user.log
 
-		exit $error_code
+		exit "$errorcode"
 	fi
 fi
 # Calculation run time

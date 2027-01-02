@@ -1777,6 +1777,42 @@ function passkey_login_response() {
     refute_output
 }
 
+@test "WEB: Web domain stats of a month include its last day" {
+    local stats="$HOMEDIR/$user/web/$domain/stats"
+    local conf="$HOMEDIR/$user/conf/web/$domain/awstats.conf"
+    local month=$(date +%Y-%m)
+    local last_month=$(date -d "$month-15 1 month ago" +%Y-%m)
+    local last_day=$(LC_ALL=C date -d "$month-01 1 day ago" +%d/%b/%Y)
+    local log=$(mktemp /tmp/hst-stats-log.XXXXXX)
+
+    # The last update of the previous month ran before this request, and there
+    # was no update in this month yet
+    echo "192.0.2.10 - - [$last_day:23:50:00 +0000] \"GET /last-day.html HTTP/1.1\" 200 100 \"-\" \"Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0\"" > "$log"
+    chmod 644 "$log"
+    cp -p "$conf" "$conf.orig"
+    sed -i "s|^LogFile=.*|LogFile=\"$log\"|" "$conf"
+    rm -rf "$stats/$month" "$stats"/awstats*.txt
+    mkdir "$stats/$last_month"
+    echo 'page without the last day' > "$stats/$last_month/urldetail.html"
+
+    run v-update-web-domain-stat $user $domain
+    mv "$conf.orig" "$conf"
+    rm -f "$log"
+    assert_success
+    refute_output
+    assert_file_exist "$stats/$month/index.html"
+    assert_file_exist "$stats/$last_month/index.html"
+    assert_file_contains "$stats/$last_month/urldetail.html" '/last-day.html'
+
+    # The pages of a finished month are not created again
+    echo 'finished' > "$stats/$last_month/urldetail.html"
+    run v-update-web-domain-stat $user $domain
+    assert_success
+    assert_file_contains "$stats/$last_month/urldetail.html" '^finished$'
+
+    rm -rf "$stats/$last_month"
+}
+
 @test "WEB: HTTP auth uses the whole password" {
     local htpasswd="$HOMEDIR/$user/conf/web/$domain/htpasswd"
     local check='exit(password_verify($argv[1], explode(":", trim(file_get_contents($argv[2])), 2)[1]) ? 0 : 1);'

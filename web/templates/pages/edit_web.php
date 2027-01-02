@@ -15,6 +15,11 @@
 					<i class="fas fa-magic icon-blue"></i><?= tohtml( _("Quick Install App")) ?>
 				</a>
 			<?php } ?>
+			<?php if (!empty($git)) { ?>
+				<a href="/list/web/git/?<?= tohtml(http_build_query(["domain" => $v_domain, "user" => $user_plain])) ?>" class="button button-secondary">
+					<i class="fas fa-code-branch icon-green"></i><?= tohtml( _("Git Deployments")) ?>
+				</a>
+			<?php } ?>
 			<button type="submit" class="button" form="main-form">
 				<i class="fas fa-floppy-disk icon-purple"></i><?= tohtml( _("Save")) ?>
 			</button>
@@ -31,6 +36,7 @@
 			"sslEnabled" => $v_ssl == "yes",
 			"letsEncryptEnabled" => $v_letsencrypt == "yes" || $v_letsencrypt == "on",
 			"showCertificates" => !($v_letsencrypt == "yes" || $v_letsencrypt == "on"),
+			"gitEnabled" => $v_git,
 			"showAdvanced" => false,
 			"nginxCacheEnabled" => $v_nginx_cache == "yes",
 			"proxySupportEnabled" => !empty($v_proxy),
@@ -306,6 +312,90 @@
 						</p>
 					</ul>
 				<?php } ?>
+			</div>
+			<div class="form-check u-mb10">
+				<input x-model="gitEnabled" class="form-check-input" type="checkbox" name="v_git" id="v_git">
+				<label for="v_git">
+					<?= tohtml( _("Deploy this domain from a Git repository")) ?>
+				</label>
+			</div>
+			<?php if (!empty($git)) { ?>
+				<div x-cloak x-show="!gitEnabled" class="alert alert-info u-mb10" role="alert">
+					<i class="fas fa-exclamation"></i>
+					<p><?= tohtml( _("The deploy key and the history will be deleted. The deployed files will be kept.")) ?></p>
+				</div>
+			<?php } ?>
+			<div x-cloak x-show="gitEnabled" class="u-pl30">
+				<div class="u-mb10">
+					<label for="v_git_repo" class="form-label"><?= tohtml( _("Repository")) ?></label>
+					<input type="text" class="form-control" name="v_git_repo" id="v_git_repo" value="<?= tohtml($v_git_repo) ?>" placeholder="git@github.com:owner/repository.git">
+					<small class="hint">
+						<?= tohtml( _("SSH or https address. Private repositories need SSH and the deploy key, which is shown under Git Deployments after saving.")) ?>
+					</small>
+				</div>
+				<div class="u-mb10">
+					<label for="v_git_branch" class="form-label"><?= tohtml( _("Branch")) ?></label>
+					<input type="text" class="form-control" name="v_git_branch" id="v_git_branch" value="<?= tohtml($v_git_branch) ?>" placeholder="main">
+				</div>
+				<div class="u-mb10">
+					<label for="v_git_path" class="form-label"><?= tohtml( _("Directory")) ?></label>
+					<input type="text" class="form-control" name="v_git_path" id="v_git_path" value="<?= tohtml($v_git_path) ?>" placeholder="public_html">
+					<small class="hint"><?= tohtml(sprintf(_("Relative to %s"), "/home/" . $user_plain . "/web/" . $v_domain . "/")) ?></small>
+				</div>
+				<div class="u-mb10">
+					<label for="v_git_mode" class="form-label"><?= tohtml( _("Mode")) ?></label>
+					<select class="form-select" name="v_git_mode" id="v_git_mode">
+						<option value="auto" <?= $v_git_mode === "auto" ? "selected" : "" ?>><?= tohtml( _("Automatic")) ?></option>
+						<option value="manual" <?= $v_git_mode === "manual" ? "selected" : "" ?>><?= tohtml( _("Manual")) ?></option>
+						<option value="off" <?= $v_git_mode === "off" ? "selected" : "" ?>><?= tohtml( _("Off")) ?></option>
+					</select>
+					<small class="hint">
+						<?= tohtml( _("Automatic deploys on every push to the branch and needs a webhook, which is shown here after saving. Manual deploys only with the button. Off blocks both.")) ?>
+					</small>
+				</div>
+				<?php if (!empty($git) && $git["MODE"] === "auto") {
+					// nginx passes this address to the panel, see write_git_webhook_conf in func/git.sh
+					$git_webhook_ssl = $v_ssl == "yes" && ($_SESSION["WEB_SYSTEM"] === "nginx" || !empty($v_proxy));
+					$git_webhook = $git_webhook_ssl
+						? "https://" . $v_domain . "/.well-known/git"
+						: "https://" . $_SERVER["HTTP_HOST"] . "/webhook/git/?" . http_build_query(["domain" => $v_domain]);
+					?>
+					<div class="u-mb10">
+						<label for="v_git_webhook" class="form-label"><?= tohtml( _("Webhook URL")) ?></label>
+						<div class="clipboard">
+							<input type="text" class="form-control clipboard-input js-copy-input" id="v_git_webhook" value="<?= tohtml($git_webhook) ?>" readonly>
+							<button type="button" class="clipboard-button js-copy-button" title="<?= tohtml( _("Copy to clipboard")) ?>">
+								<i class="fas fa-copy"></i>
+							</button>
+						</div>
+						<?php if (!$git_webhook_ssl) { ?>
+							<small class="hint">
+								<?= tohtml( _("Enable SSL for this domain to get an address without the port of the panel.")) ?>
+							</small>
+						<?php } ?>
+					</div>
+					<div class="u-mb10">
+						<label for="v_git_secret" class="form-label"><?= tohtml( _("Webhook Secret")) ?></label>
+						<div class="clipboard">
+							<input type="text" class="form-control clipboard-input js-copy-input" id="v_git_secret" value="<?= tohtml($git["SECRET"]) ?>" readonly>
+							<button type="button" class="clipboard-button js-copy-button" title="<?= tohtml( _("Copy to clipboard")) ?>">
+								<i class="fas fa-copy"></i>
+							</button>
+						</div>
+						<small class="hint">
+							<?= tohtml( _("Add a webhook for push events with this URL and secret to the repository in GitHub, GitLab, Gitea or Forgejo.")) ?>
+						</small>
+					</div>
+				<?php } ?>
+				<div class="u-mb20">
+					<label for="v_git_action" class="form-label">
+						<?= tohtml( _("Command After Deployment")) ?> <span class="optional">(<?= tohtml( _("Optional")) ?>)</span>
+					</label>
+					<input type="text" class="form-control u-console" name="v_git_action" id="v_git_action" value="<?= tohtml($v_git_action) ?>" placeholder="composer install --no-dev">
+					<small class="hint">
+						<?= tohtml( _("Runs in the directory as the owner of the domain after every deployment and rollback.")) ?>
+					</small>
+				</div>
 			</div>
 			<div class="u-mt15 u-mb20">
 				<button x-on:click="showAdvanced = !showAdvanced" type="button" class="button button-secondary">

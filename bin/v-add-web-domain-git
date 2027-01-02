@@ -1,0 +1,98 @@
+#!/bin/bash
+# info: add git deployment to web domain
+# options: USER DOMAIN REPO [BRANCH] [PATH] [MODE] [ACTION]
+#
+# example: v-add-web-domain-git admin example.com git@github.com:acme/site.git
+# example: v-add-web-domain-git admin example.com https://github.com/acme/site.git main public_html auto 'php8.3 ~/.composer/composer install --no-dev'
+#
+# This function connects a branch of a remote Git repository to a web domain and
+# creates a deploy key for it. Nothing is deployed yet, see
+# v-deploy-web-domain-git. BRANCH defaults to main. PATH is relative to the
+# domain folder and defaults to public_html. MODE is auto (deploy on a webhook
+# call), manual (default) or off. ACTION is a command that runs in PATH as the
+# domain owner after every deployment.
+
+#----------------------------------------------------------#
+#                Variables & Functions                     #
+#----------------------------------------------------------#
+
+# Argument definition
+user=$1
+domain=$2
+repo=$3
+branch=${4:-main}
+path=${5:-public_html}
+mode=${6:-manual}
+action=$7
+
+# Includes
+# shellcheck source=/etc/hestiacp/hestia.conf
+source /etc/hestiacp/hestia.conf
+# shellcheck source=/usr/local/hestia/func/main.sh
+source $HESTIA/func/main.sh
+# shellcheck source=/usr/local/hestia/func/domain.sh
+source $HESTIA/func/domain.sh
+# shellcheck source=/usr/local/hestia/func/git.sh
+source $HESTIA/func/git.sh
+# load config file
+source_conf "$HESTIA/conf/hestia.conf"
+
+# Additional argument formatting
+format_domain
+
+#----------------------------------------------------------#
+#                    Verifications                         #
+#----------------------------------------------------------#
+
+check_args '3' "$#" 'USER DOMAIN REPO [BRANCH] [PATH] [MODE] [ACTION]'
+is_format_valid 'user' 'domain'
+is_system_enabled "$WEB_SYSTEM" 'WEB_SYSTEM'
+is_object_valid 'user' 'USER' "$user"
+is_object_unsuspended 'user' 'USER' "$user"
+is_object_valid 'web' 'DOMAIN' "$domain"
+is_object_unsuspended 'web' 'DOMAIN' "$domain"
+is_git_installed
+is_git_new "$domain"
+path="${path%/}"
+is_git_repo_valid "$repo"
+is_git_branch_valid "$branch"
+is_git_path_valid "$path"
+is_git_mode_valid "$mode"
+is_app_command_valid "$action" 'action'
+
+# Perform verification if read-only mode is enabled
+check_hestia_demo_mode
+
+#----------------------------------------------------------#
+#                       Action                             #
+#----------------------------------------------------------#
+
+create_git_data_dir
+create_git_key "$domain"
+
+GIT_REPO="$repo"
+GIT_BRANCH="$branch"
+GIT_PATH="$path"
+GIT_MODE="$mode"
+GIT_SECRET=$(openssl rand -hex 32)
+GIT_ACTION="$action"
+GIT_COMMIT=''
+with_git_conf_lock add_git_conf
+
+if [ "$mode" = 'auto' ]; then
+	write_git_webhook_conf "$user" "$domain"
+	$BIN/v-restart-web
+	check_result $? "Web restart failed" > /dev/null
+	$BIN/v-restart-proxy
+	check_result $? "Proxy restart failed" > /dev/null
+fi
+
+#----------------------------------------------------------#
+#                       Hestia                             #
+#----------------------------------------------------------#
+
+# Logging
+$BIN/v-log-action "$user" "Info" "Web" "Git deployment added (Domain: $domain, Repository: $repo)."
+log_event "$OK" "$ARGUMENTS"
+
+exit

@@ -91,6 +91,10 @@ From the command line, use `v-add-web-domain-ssl-http3` and `v-delete-web-domain
 HTTP/3 needs nginx with the `http_v3_module`. The nginx packages Hestia installs include it.
 :::
 
+### Deploying from a Git repository
+
+Check **Deploy this domain from a Git repository** to deploy the domain with a button or on every push. See [Git deployment](./git-deployment).
+
 ### Changing PHP version
 
 ::: info

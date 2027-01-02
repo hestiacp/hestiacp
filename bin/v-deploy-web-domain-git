@@ -1,0 +1,67 @@
+#!/bin/bash
+# info: deploy web domain from git
+# options: USER DOMAIN [FORCE]
+#
+# example: v-deploy-web-domain-git admin example.com
+# example: v-deploy-web-domain-git admin example.com yes
+#
+# This function deploys the last commit of the configured branch and runs the
+# post-deployment command. Local changes to files of the repository are
+# overwritten, files that are not in the repository are kept. The first
+# deployment stops when the folder already has files, unless FORCE is yes.
+
+#----------------------------------------------------------#
+#                Variables & Functions                     #
+#----------------------------------------------------------#
+
+# Argument definition
+user=$1
+domain=$2
+force=${3:-no}
+
+# Includes
+# shellcheck source=/etc/hestiacp/hestia.conf
+source /etc/hestiacp/hestia.conf
+# shellcheck source=/usr/local/hestia/func/main.sh
+source $HESTIA/func/main.sh
+# shellcheck source=/usr/local/hestia/func/domain.sh
+source $HESTIA/func/domain.sh
+# shellcheck source=/usr/local/hestia/func/git.sh
+source $HESTIA/func/git.sh
+# load config file
+source_conf "$HESTIA/conf/hestia.conf"
+
+# Additional argument formatting
+format_domain
+
+#----------------------------------------------------------#
+#                    Verifications                         #
+#----------------------------------------------------------#
+
+check_args '2' "$#" 'USER DOMAIN [FORCE]'
+is_format_valid 'user' 'domain'
+is_type_valid 'yes no' "$force"
+is_object_valid 'user' 'USER' "$user"
+is_object_unsuspended 'user' 'USER' "$user"
+is_object_valid 'web' 'DOMAIN' "$domain"
+is_object_unsuspended 'web' 'DOMAIN' "$domain"
+is_git_installed
+is_git_valid "$domain"
+
+# Perform verification if read-only mode is enabled
+check_hestia_demo_mode
+
+#----------------------------------------------------------#
+#                       Action                             #
+#----------------------------------------------------------#
+
+run_git_deploy 'deploy' '' "$force"
+
+#----------------------------------------------------------#
+#                       Hestia                             #
+#----------------------------------------------------------#
+
+# Logging
+log_event "$OK" "$ARGUMENTS"
+
+exit

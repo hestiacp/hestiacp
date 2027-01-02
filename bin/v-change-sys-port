@@ -86,6 +86,12 @@ else
 		sed -i "/CHAIN='HESTIA'/c\CHAIN='HESTIA' PORT='$PORT' PROTOCOL='TCP'" "$HESTIA/data/firewall/chains.conf"
 	fi
 
+	# Webhooks of git deployments
+	if sed -i "s|127\.0\.0\.1:[0-9]*/webhook/|127.0.0.1:$PORT/webhook/|" "$HOMEDIR"/*/conf/web/*/nginx.ssl.conf_git 2> /dev/null; then
+		"$BIN/v-restart-web"
+		"$BIN/v-restart-proxy"
+	fi
+
 	# Restart services
 	if [ -n "$FIREWALL_SYSTEM" ] && [ "$FIREWALL_SYSTEM" != no ]; then
 		"$BIN/v-restart-service" iptables

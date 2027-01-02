@@ -23,6 +23,8 @@ source $HESTIA/func/main.sh
 source $HESTIA/func/ip.sh
 # shellcheck source=/usr/local/hestia/func/app.sh
 source $HESTIA/func/app.sh
+# shellcheck source=/usr/local/hestia/func/git.sh
+source $HESTIA/func/git.sh
 # load config file
 source_conf "$HESTIA/conf/hestia.conf"
 
@@ -79,6 +81,11 @@ fi
 # The app would stay with the old user
 if app_exists "$owner" "$domain"; then
 	check_result "$E_INUSE" "delete the application of $domain first (v-delete-web-domain-app)"
+fi
+
+# The new user must not get the deploy key of the repository
+if git_exists "$owner" "$domain"; then
+	check_result "$E_INUSE" "delete the git deployment of $domain first (v-delete-web-domain-git)"
 fi
 
 # Fail before anything is changed if the data can't be moved

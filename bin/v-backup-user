@@ -23,6 +23,8 @@ source $HESTIA/func/main.sh
 source $HESTIA/func/domain.sh
 # shellcheck source=/usr/local/hestia/func/app.sh
 source $HESTIA/func/app.sh
+# shellcheck source=/usr/local/hestia/func/git.sh
+source $HESTIA/func/git.sh
 # shellcheck source=/usr/local/hestia/func/db.sh
 source $HESTIA/func/db.sh
 # shellcheck source=/usr/local/hestia/func/backup.sh
@@ -363,6 +365,9 @@ if [ -n "$WEB_SYSTEM" ] && [ "$WEB" != '*' ]; then
 
 		# Backup web domain application settings
 		backup_app_conf "$user" "$domain" hestia
+
+		# Backup git deployment settings
+		backup_git_conf "$user" "$domain" hestia
 
 		# Changin dir to documentroot
 		# A user who owns $HOMEDIR/$user can replace "web" with a symlink, so

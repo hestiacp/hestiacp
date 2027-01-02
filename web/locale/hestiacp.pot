@@ -5349,6 +5349,7 @@ msgstr ""
 
 #: ../../web/templates/pages/edit_mail.php:134
 msgid "Enable HTTP/3 (QUIC) for webmail"
+msgstr ""
 
 #: ../../web/templates/pages/list_firewall.php:20
 msgid "IPv6 Firewall"
@@ -5386,4 +5387,188 @@ msgstr ""
 
 #: ../../web/add/ip/index.php:32 ../../web/templates/pages/add_ip.php:39
 msgid "Netmask / Prefix Length"
+msgstr ""
+
+#: ../../web/update/web/git/index.php:42
+msgid "The deployment has finished."
+msgstr ""
+
+#: ../../web/update/web/git/index.php:46
+msgid ""
+"The directory already has files that do not come from the repository. "
+"Nothing has been changed."
+msgstr ""
+
+#: ../../web/update/web/git/index.php:51
+#, php-format
+msgid "The deployment failed (error code %s). See the log below."
+msgstr ""
+
+#: ../../web/templates/pages/list_web_git.php:4
+#: ../../web/templates/pages/edit_web.php:348
+msgid "Automatic"
+msgstr ""
+
+#: ../../web/templates/pages/list_web_git.php:4
+#: ../../web/templates/pages/edit_web.php:349
+msgid "Manual"
+msgstr ""
+
+#: ../../web/templates/pages/list_web_git.php:4
+#: ../../web/templates/pages/edit_web.php:350
+msgid "Off"
+msgstr ""
+
+#: ../../web/templates/pages/list_web_git.php:24
+#: ../../web/templates/pages/list_web_git.php:27
+msgid "Deploy Now"
+msgstr ""
+
+#: ../../web/templates/pages/list_web_git.php:25
+#, php-format
+msgid "Deploy the last commit of branch %s now? This can take a few minutes."
+msgstr ""
+
+#: ../../web/templates/pages/list_web_git.php:38
+#: ../../web/templates/pages/edit_web.php:20
+#: ../../web/templates/pages/list_web.php:308
+#: ../../web/templates/pages/list_web.php:311
+msgid "Git Deployments"
+msgstr ""
+
+#: ../../web/templates/pages/list_web_git.php:46
+msgid "Overwrite Files"
+msgstr ""
+
+#: ../../web/templates/pages/list_web_git.php:47
+#, php-format
+msgid ""
+"Files in %s that are also in the repository will be overwritten. The others "
+"are kept. Continue?"
+msgstr ""
+
+#: ../../web/templates/pages/list_web_git.php:49
+msgid "Deploy and Overwrite Files"
+msgstr ""
+
+#: ../../web/templates/pages/list_web_git.php:64
+#: ../../web/templates/pages/edit_web.php:337
+msgid "Branch"
+msgstr ""
+
+#: ../../web/templates/pages/list_web_git.php:72
+#: ../../web/templates/pages/edit_web.php:346
+msgid "Mode"
+msgstr ""
+
+#: ../../web/templates/pages/list_web_git.php:76
+#: ../../web/templates/pages/list_web_git.php:100
+#: ../../web/templates/pages/list_web_git.php:113
+msgid "Commit"
+msgstr ""
+
+#: ../../web/templates/pages/list_web_git.php:77
+msgid "Not deployed yet"
+msgstr ""
+
+#: ../../web/templates/pages/list_web_git.php:82
+msgid "Deploy Key"
+msgstr ""
+
+#: ../../web/templates/pages/list_web_git.php:90
+msgid ""
+"Add this public key to the deploy keys of the repository, read access is "
+"enough. Public repositories with an https address do not need it."
+msgstr ""
+
+#: ../../web/templates/pages/list_web_git.php:94
+msgid "History"
+msgstr ""
+
+#: ../../web/templates/pages/list_web_git.php:96
+msgid "No deployments yet."
+msgstr ""
+
+#: ../../web/templates/pages/list_web_git.php:104
+#: ../../web/templates/pages/list_web_git.php:143
+msgid "Result"
+msgstr ""
+
+#: ../../web/templates/pages/list_web_git.php:123
+#: ../../web/templates/pages/list_web_git.php:124
+#: ../../web/templates/pages/list_web_git.php:128
+msgid "Return to this commit"
+msgstr ""
+
+#: ../../web/templates/pages/list_web_git.php:125
+#, php-format
+msgid ""
+"Return the files to commit %s? Changes made to the database are not reverted."
+msgstr ""
+
+#: ../../web/templates/pages/list_web_git.php:140
+msgid "Rollback"
+msgstr ""
+
+#: ../../web/templates/pages/list_web_git.php:140
+msgid "Deployment"
+msgstr ""
+
+#: ../../web/templates/pages/list_web_git.php:155
+msgid "Log of the Last Deployment"
+msgstr ""
+
+#: ../../web/templates/pages/edit_web.php:319
+msgid "Deploy this domain from a Git repository"
+msgstr ""
+
+#: ../../web/templates/pages/edit_web.php:325
+msgid ""
+"The deploy key and the history will be deleted. The deployed files will be "
+"kept."
+msgstr ""
+
+#: ../../web/templates/pages/edit_web.php:333
+msgid ""
+"SSH or https address. Private repositories need SSH and the deploy key, "
+"which is shown under Git Deployments after saving."
+msgstr ""
+
+#: ../../web/templates/pages/edit_web.php:343
+#, php-format
+msgid "Relative to %s"
+msgstr ""
+
+#: ../../web/templates/pages/edit_web.php:353
+msgid ""
+"Automatic deploys on every push to the branch and needs a webhook, which is "
+"shown here after saving. Manual deploys only with the button. Off blocks both."
+msgstr ""
+
+#: ../../web/templates/pages/edit_web.php:392
+msgid "Command After Deployment"
+msgstr ""
+
+#: ../../web/templates/pages/edit_web.php:362
+msgid ""
+"Runs in the directory as the owner of the domain after every deployment and "
+"rollback."
+msgstr ""
+
+#: ../../web/templates/pages/edit_web.php:364
+msgid "Webhook URL"
+msgstr ""
+
+#: ../../web/templates/pages/edit_web.php:373
+msgid "Enable SSL for this domain to get an address without the port of the panel."
+msgstr ""
+
+#: ../../web/templates/pages/edit_web.php:378
+msgid "Webhook Secret"
+msgstr ""
+
+#: ../../web/templates/pages/edit_web.php:375
+msgid ""
+"Add a webhook for push events with this URL and secret to the repository in "
+"GitHub, GitLab, Gitea or Forgejo."
 msgstr ""

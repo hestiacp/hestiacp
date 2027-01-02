@@ -25,6 +25,11 @@ $apps_can_add = $return_var == 0 && can_add_web_apps($user_plain);
 $apps_enabled = $apps_can_add || !empty($apps);
 unset($output);
 
+// Web domains with git deployment
+exec(HESTIA_CMD . "v-list-web-domains-git " . $user . " json", $output, $return_var);
+$git_domains = $return_var == 0 ? json_decode(implode("", $output), true) : [];
+unset($output);
+
 // Render page
 render_page($user, $TAB, "list_web");
 

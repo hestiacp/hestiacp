@@ -1,0 +1,99 @@
+#!/bin/bash
+# info: change git deployment of web domain
+# options: USER DOMAIN [REPO] [BRANCH] [PATH] [MODE] [ACTION]
+#
+# example: v-change-web-domain-git admin example.com '' production
+# example: v-change-web-domain-git admin example.com '' '' '' auto
+#
+# This function changes the Git settings of a web domain. Empty arguments keep
+# the current value, ACTION 'none' removes the command. The files deployed so
+# far stay where they are when PATH changes.
+
+#----------------------------------------------------------#
+#                Variables & Functions                     #
+#----------------------------------------------------------#
+
+# Argument definition
+user=$1
+domain=$2
+repo=$3
+branch=$4
+path=$5
+mode=$6
+action=$7
+
+# Includes
+# shellcheck source=/etc/hestiacp/hestia.conf
+source /etc/hestiacp/hestia.conf
+# shellcheck source=/usr/local/hestia/func/main.sh
+source $HESTIA/func/main.sh
+# shellcheck source=/usr/local/hestia/func/domain.sh
+source $HESTIA/func/domain.sh
+# shellcheck source=/usr/local/hestia/func/git.sh
+source $HESTIA/func/git.sh
+# load config file
+source_conf "$HESTIA/conf/hestia.conf"
+
+# Additional argument formatting
+format_domain
+
+#----------------------------------------------------------#
+#                    Verifications                         #
+#----------------------------------------------------------#
+
+check_args '3' "$#" 'USER DOMAIN [REPO] [BRANCH] [PATH] [MODE] [ACTION]'
+is_format_valid 'user' 'domain'
+is_object_valid 'user' 'USER' "$user"
+is_object_unsuspended 'user' 'USER' "$user"
+is_object_valid 'web' 'DOMAIN' "$domain"
+is_object_unsuspended 'web' 'DOMAIN' "$domain"
+is_git_installed
+is_git_valid "$domain"
+get_git_values "$domain"
+repo="${repo:-$GIT_REPO}"
+branch="${branch:-$GIT_BRANCH}"
+path="${path:-$GIT_PATH}"
+path="${path%/}"
+mode="${mode:-$GIT_MODE}"
+action="${action:-$GIT_ACTION}"
+[ "$action" = 'none' ] && action=''
+is_git_repo_valid "$repo"
+is_git_branch_valid "$branch"
+is_git_path_valid "$path"
+is_git_mode_valid "$mode"
+is_app_command_valid "$action" 'action'
+
+# Perform verification if read-only mode is enabled
+check_hestia_demo_mode
+
+#----------------------------------------------------------#
+#                       Action                             #
+#----------------------------------------------------------#
+
+# A running deployment stores the commit of the old path when it ends
+lock_git_deploy
+
+update_git_values "$domain" '$GIT_REPO' "$repo" '$GIT_BRANCH' "$branch" \
+	'$GIT_PATH' "$path" '$GIT_MODE' "$mode" '$GIT_ACTION' "$action"
+if [ "$path" != "$GIT_PATH" ]; then
+	# Nothing has been deployed to the new path
+	update_git_values "$domain" '$GIT_COMMIT' ''
+fi
+
+if [ "$mode" != "$GIT_MODE" ]; then
+	write_git_webhook_conf "$user" "$domain"
+	$BIN/v-restart-web
+	check_result $? "Web restart failed" > /dev/null
+	$BIN/v-restart-proxy
+	check_result $? "Proxy restart failed" > /dev/null
+fi
+
+#----------------------------------------------------------#
+#                       Hestia                             #
+#----------------------------------------------------------#
+
+# Logging
+$BIN/v-log-action "$user" "Info" "Web" "Git deployment changed (Domain: $domain, Repository: $repo)."
+log_event "$OK" "$ARGUMENTS"
+
+exit

@@ -28,6 +28,8 @@ source $HESTIA/func/main.sh
 source $HESTIA/func/domain.sh
 # shellcheck source=/usr/local/hestia/func/app.sh
 source $HESTIA/func/app.sh
+# shellcheck source=/usr/local/hestia/func/git.sh
+source $HESTIA/func/git.sh
 # shellcheck source=/usr/local/hestia/func/ip.sh
 source $HESTIA/func/ip.sh
 # load config file
@@ -63,6 +65,11 @@ local_ipv6=$(get_real_ip "$IP6")
 # Deleting web domain application
 if app_exists "$user" "$domain"; then
 	remove_app "$user" "$domain"
+fi
+
+# Deleting git deployment
+if git_exists "$user" "$domain"; then
+	remove_git "$user" "$domain"
 fi
 
 # Deleting ftp users

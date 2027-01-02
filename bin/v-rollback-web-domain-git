@@ -1,0 +1,74 @@
+#!/bin/bash
+# info: roll back git deployment of web domain
+# options: USER DOMAIN [COMMIT]
+#
+# example: v-rollback-web-domain-git admin example.com
+# example: v-rollback-web-domain-git admin example.com 1a2b3c4
+#
+# This function deploys an earlier commit from the deployment history again. By
+# default that is the last successful deployment before the current commit. Only
+# files are rolled back: changes that the post-deployment command made to a
+# database stay, and the command runs again after the rollback.
+
+#----------------------------------------------------------#
+#                Variables & Functions                     #
+#----------------------------------------------------------#
+
+# Argument definition
+user=$1
+domain=$2
+commit=$3
+
+# Includes
+# shellcheck source=/etc/hestiacp/hestia.conf
+source /etc/hestiacp/hestia.conf
+# shellcheck source=/usr/local/hestia/func/main.sh
+source $HESTIA/func/main.sh
+# shellcheck source=/usr/local/hestia/func/domain.sh
+source $HESTIA/func/domain.sh
+# shellcheck source=/usr/local/hestia/func/git.sh
+source $HESTIA/func/git.sh
+# load config file
+source_conf "$HESTIA/conf/hestia.conf"
+
+# Additional argument formatting
+format_domain
+
+#----------------------------------------------------------#
+#                    Verifications                         #
+#----------------------------------------------------------#
+
+check_args '2' "$#" 'USER DOMAIN [COMMIT]'
+is_format_valid 'user' 'domain'
+if [ -n "$commit" ] && ! [[ "$commit" =~ ^[0-9a-f]{7,64}$ ]]; then
+	check_result "$E_INVALID" "invalid commit format :: $commit"
+fi
+is_object_valid 'user' 'USER' "$user"
+is_object_unsuspended 'user' 'USER' "$user"
+is_object_valid 'web' 'DOMAIN' "$domain"
+is_object_unsuspended 'web' 'DOMAIN' "$domain"
+is_git_installed
+is_git_valid "$domain"
+get_git_values "$domain"
+target=$(get_git_rollback_commit "$commit")
+if [ -z "$target" ]; then
+	check_result "$E_NOTEXIST" "no earlier deployment ${commit:+of commit $commit }in the history of $domain"
+fi
+
+# Perform verification if read-only mode is enabled
+check_hestia_demo_mode
+
+#----------------------------------------------------------#
+#                       Action                             #
+#----------------------------------------------------------#
+
+run_git_deploy 'rollback' "$target"
+
+#----------------------------------------------------------#
+#                       Hestia                             #
+#----------------------------------------------------------#
+
+# Logging
+log_event "$OK" "$ARGUMENTS"
+
+exit

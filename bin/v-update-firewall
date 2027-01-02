@@ -84,6 +84,15 @@ if [[ "$sshport" =~ ^[0-9]+(,[0-9]+)*$ ]]; then
 	fi
 fi
 
+# Detect custom Hestia port and update HESTIA rule and chain
+hestiaport=$(sed -ne "/listen/{s/.*listen[^0-9]*\([0-9][0-9]*\)[ \t]*ssl\;/\1/p;q}" "$HESTIA/nginx/conf/nginx.conf")
+if [[ "$hestiaport" =~ ^[0-9]+$ ]]; then
+	sed -i -E "s/(PORT=')[0-9]+('.*COMMENT='HESTIA')/\1${hestiaport}\2/" "$rules"
+	if [[ -f "$chains" ]]; then
+		sed -i "/CHAIN='HESTIA'/c\\CHAIN='HESTIA' PORT='${hestiaport}' PROTOCOL='TCP'" "$chains"
+	fi
+fi
+
 # Load ipset lists before adding Hestia iptables rules
 "$BIN/v-update-firewall-ipset" load
 

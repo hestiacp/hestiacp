@@ -206,6 +206,33 @@ if [ "$WEB_BACKEND" = "php-fpm" ]; then
 	unset php_fpm_dir
 fi
 
+# The phpMyAdmin button above the database list now logs in with access to all databases
+# of the user. Allow the SSO access key to run the new commands, and reinstall the
+# deployed hestia-sso.php, as it is not updated with the package.
+if [ -f "$HESTIA/data/api/phpmyadmin-sso" ] \
+	&& ! grep -q 'v-add-database-temp-user-all' "$HESTIA/data/api/phpmyadmin-sso"; then
+	echo "[ * ] Updating phpMyAdmin SSO API permissions"
+	cp -f "$HESTIA/install/common/api/phpmyadmin-sso" "$HESTIA/data/api/phpmyadmin-sso"
+fi
+if [ -s /usr/share/phpmyadmin/hestia-sso.php ] \
+	&& ! grep -q '"__all__"' /usr/share/phpmyadmin/hestia-sso.php; then
+	echo "[ * ] Reinstalling phpMyAdmin SSO to support access to all databases"
+	"$BIN/v-delete-sys-pma-sso" quiet > /dev/null 2>&1
+	if ! "$BIN/v-add-sys-pma-sso" quiet > /dev/null 2>&1; then
+		echo "[ ! ] phpMyAdmin SSO could not be reinstalled"
+		add_upgrade_message "phpMyAdmin: Single Sign-On could not be reinstalled and may be disabled.\nOnce phpMyAdmin and the API are available, run 'v-delete-sys-pma-sso' and then 'v-add-sys-pma-sso'."
+	fi
+fi
+
+# With SSO to a remote database host, phpMyAdmin also looked for its configuration
+# storage on that host. The phpmyadmin database and the pma user only exist on localhost.
+pma_localhost_conf="/etc/phpmyadmin/conf.d/01-localhost.php"
+if [ -f "$pma_localhost_conf" ] && ! grep -q "controlhost" "$pma_localhost_conf"; then
+	echo "[ * ] Pinning phpMyAdmin configuration storage to localhost"
+	echo "\$cfg['Servers'][\$i]['controlhost'] = 'localhost';" >> "$pma_localhost_conf"
+fi
+unset pma_localhost_conf
+
 # The legacy API (admin user/password and keys from v-generate-api-key) has been
 # removed: drop its setting and the old key store.
 # phpMyAdmin SSO set up before access keys existed uses an old key and stops working.

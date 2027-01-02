@@ -186,6 +186,40 @@ teardown() {
 	assert_line "DROP USER 'mysql_sso_johnv_shop_x'@'%'"
 }
 
+@test "MySQL grants: temp user for all databases gets only escaped names" {
+	host=db2 databases=$'johnv_shop\njohnv_a_b' dbuser=hestia_sso_x dbpass="pa'ss"
+	add_mysql_database_temp_user_all
+	run cat "$QUERY_LOG"
+	assert_line 'CONNECT db2'
+	assert_line "CREATE USER \`hestia_sso_x\`@\`%\` IDENTIFIED BY 'pa''ss'"
+	assert_line 'GRANT ALL ON `johnv\_shop`.* TO `hestia_sso_x`@`%`'
+	assert_line 'GRANT ALL ON `johnv\_a\_b`.* TO `hestia_sso_x`@`%`'
+	refute_output --partial 'GRANT ALL ON `johnv_'
+}
+
+@test "MySQL grants: temp user for all databases uses literal names with partial revokes" {
+	host=db2 databases=$'johnv_shop\njohnv_a_b' dbuser=hestia_sso_x
+	mysql_fork=mysql mysql_ver=8.0.36
+	mysql_query_raw() { printf 'partial_revokes\tON\n'; }
+	add_mysql_database_temp_user_all
+	run cat "$QUERY_LOG"
+	assert_line 'GRANT ALL ON `johnv_shop`.* TO `hestia_sso_x`@`%`'
+	assert_line 'GRANT ALL ON `johnv_a_b`.* TO `hestia_sso_x`@`%`'
+}
+
+@test "MySQL grants: one failed grant removes the temp user for all databases" {
+	host=db2 databases=$'johnv_shop\njohnv_bad\njohnv_last' dbuser=hestia_sso_x
+	mysql_query() {
+		printf '%s\n' "$1" >> "$QUERY_LOG"
+		[[ "$1" != 'GRANT ALL '*bad* ]]
+	}
+	run add_mysql_database_temp_user_all
+	assert_failure
+	run cat "$QUERY_LOG"
+	assert_line "DROP USER 'hestia_sso_x'@'%'"
+	refute_output --partial 'last'
+}
+
 @test "MySQL grants: temp user removal revokes both grant forms" {
 	host=localhost database="johnv_shop" dbuser="mysql_sso_johnv_shop_x"
 	delete_mysql_database_temp_user

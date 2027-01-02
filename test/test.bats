@@ -4379,6 +4379,34 @@ function mysql_add_legacy_grant() {
     assert_success
 }
 
+@test "SSO temp user: access to all databases of the user only" {
+    run v-add-database-temp-user-all $user localhost 0
+    assert_success
+    local tmpuser tmppass
+    tmpuser=$(echo "$output" | grep -o '"user": *"[^"]*"' | cut -d'"' -f4)
+    tmppass=$(echo "$output" | grep -o '"password": *"[^"]*"' | cut -d'"' -f4)
+    refute [ -z "$tmpuser" ]
+    refute [ -z "$tmppass" ]
+
+    run mysql_user_can_use "$tmpuser" "$tmppass" "${user}_wc_db"
+    assert_success
+    run mysql_user_can_use "$tmpuser" "$tmppass" "${user}_wcxdb"
+    assert_failure
+
+    run v-delete-database-temp-user-all $user "$tmpuser" localhost
+    assert_success
+    run mysql_user_can_use "$tmpuser" "$tmppass" "${user}_wc_db"
+    assert_failure
+}
+
+@test "SSO temp user: access to all databases needs a configured host" {
+    run v-add-database-temp-user-all $user "not-configured.example.com" 0
+    assert_failure $E_NOTEXIST
+    run v-add-database-temp-user-all $user "localhost';touch /tmp/hestia_sso_rce;#" 0
+    assert_failure
+    assert_output --partial "invalid host format"
+}
+
 @test "SSO temp user: rejects a host with shell metacharacters" {
     # The host reaches a root-run "at" line; a value with shell metacharacters
     # must be refused outright, never scheduled (GHSA SSO chain).

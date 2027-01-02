@@ -528,6 +528,33 @@ delete_mysql_database_temp_user() {
 	mysql_query "$query" > /dev/null
 }
 
+# Same as add_mysql_database_temp_user(), but grants access to every database in
+# $databases (separated by whitespace). The names must come from v-list-databases.
+# Fails without leaving a user behind if one of the grants can not be added.
+add_mysql_database_temp_user_all() {
+	local db_name db_grant
+	mysql_connect $host
+
+	dbpass_esc=$(mysql_sql_escape "$dbpass")
+
+	query="CREATE USER \`$dbuser\`@\`%\` IDENTIFIED BY '$dbpass_esc'"
+	mysql_query "$query" > /dev/null || return 1
+
+	for db_name in $databases; do
+		if ! db_grant=$(mysql_grant_db_name "$db_name") \
+			|| ! mysql_query "GRANT ALL ON \`$db_grant\`.* TO \`$dbuser\`@\`%\`" > /dev/null; then
+			mysql_query "DROP USER '$dbuser'@'%'" > /dev/null
+			return 1
+		fi
+	done
+}
+
+# Dropping the user also removes all of its grants
+delete_mysql_database_temp_user_all() {
+	mysql_connect $host
+	mysql_query "DROP USER '$dbuser'@'%'" > /dev/null
+}
+
 # Check if database host do not exist in config
 is_dbhost_new() {
 	if [ -e "$HESTIA/conf/$type.conf" ]; then
